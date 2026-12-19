@@ -66,6 +66,7 @@ class UsageEventsCollector(
             var maxBatchTs: Long? = null
             var scanned = 0
 
+            var lastOrientation = 0
             while (usageEvents.hasNextEvent()) {
                 usageEvents.getNextEvent(event)
                 scanned++
@@ -125,6 +126,19 @@ class UsageEventsCollector(
                             kind = mappedKind,
                             packageName = pkg
                         )
+                    }
+                    EventKind.ORIENTATION_CHANGE -> {
+                        val orient = event.configuration?.orientation ?: 0
+                        if ((orient == 1 || orient == 2) && orient != lastOrientation) {
+                            lastOrientation = orient
+                            parsed += RawTelemetryEvent(
+                                tsMs = ts,
+                                tzOffsetMin = TelemetryRepository.currentTzOffsetMin(ts),
+                                kind = EventKind.ORIENTATION_CHANGE,
+                                packageName = null,
+                                valInt = orient.toLong()
+                            )
+                        }
                     }
                     else -> {
                         parsed += RawTelemetryEvent(
@@ -197,6 +211,7 @@ class UsageEventsCollector(
             UsageEvents.Event.SCREEN_NON_INTERACTIVE -> EventKind.SCREEN_NON_INTERACTIVE
             UsageEvents.Event.KEYGUARD_SHOWN -> EventKind.KEYGUARD_SHOWN
             UsageEvents.Event.KEYGUARD_HIDDEN -> EventKind.KEYGUARD_HIDDEN
+            UsageEvents.Event.CONFIGURATION_CHANGE -> EventKind.ORIENTATION_CHANGE
             UsageEvents.Event.DEVICE_SHUTDOWN -> EventKind.DEVICE_SHUTDOWN
             UsageEvents.Event.DEVICE_STARTUP -> EventKind.DEVICE_STARTUP
             else -> null

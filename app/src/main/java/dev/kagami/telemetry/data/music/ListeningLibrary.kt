@@ -20,7 +20,13 @@ internal const val SOURCE_VIDEO = ":video"
 internal const val SOURCE_NO_VIDEO = ":other"
 
 data class ListeningSession(
-    val endMs: Long, val durationMs: Long, val startedHere: Boolean, val continues: Boolean = false
+    val endMs: Long,
+    val durationMs: Long,
+    val startedHere: Boolean,
+    val continues: Boolean = false,
+    val volumePct: Int? = null,
+    val volumePeakPct: Int? = null,
+    val audioOut: String? = null
 )
 
 data class LibraryTrack(
@@ -35,6 +41,8 @@ data class LibraryTrack(
     val totalMs = sessions.sumOf { it.durationMs }
     val starts = sessions.count { it.startedHere }
     val lastMs = sessions.first().endMs
+    val avgVolumePct: Int? = sessions.mapNotNull { it.volumePct }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+    val peakVolumePct: Int? = sessions.mapNotNull { it.volumePeakPct ?: it.volumePct }.maxOrNull()
     val search = listOf(artist, title, player).joinToString(" ").lowercase(Locale.ROOT)
 }
 
@@ -176,7 +184,15 @@ internal fun listeningLibrary(
         if (meta?.liked == true || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
             song.liked = true
         }
-        song.sessions += ListeningSession(last, played, spans.first().from >= from, row.tsMs > until)
+        song.sessions += ListeningSession(
+            endMs = last,
+            durationMs = played,
+            startedHere = spans.first().from >= from,
+            continues = row.tsMs > until,
+            volumePct = meta?.volumePct,
+            volumePeakPct = meta?.volumePeakPct,
+            audioOut = meta?.audioOut
+        )
     }
     val tracks = bySong.map { (key, s) ->
         LibraryTrack(

@@ -105,7 +105,8 @@ class LanSyncClient(
     private val store: LanSyncStore,
     private val vespianBridge: VespianBridgeClient,
     private val discovery: LanDiscoveryClient = LanDiscoveryClient(context),
-    private val prefsStore: KagamiPrefsStore? = null
+    private val prefsStore: KagamiPrefsStore? = null,
+    private val pcActivityStore: PcActivityStore? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -383,12 +384,58 @@ class LanSyncClient(
             if (batchEvents.size < BATCH_SIZE) break
         }
 
+        // Pull fresh PC activity intervals from hitaru over the same pinned-TLS LAN link
+        val pcPulled = if (pcActivityStore != null) {
+            runCatching {
+                val (code, body) = getPinnedHttps(
+                    host = host,
+                    port = port,
+                    path = "/v1/pc-activity?days=14",
+                    expectedPinSha256 = pin,
+                    headers = mapOf(
+                        "X-Kagami-Device-Id" to cfg.deviceId,
+                        "X-Kagami-Device-Secret" to secret
+                    )
+                )
+                code == 200 && pcActivityStore.saveFromRawJson(body)
+            }.getOrDefault(false)
+        } else false
+
+        val suffix = if (pcPulled) " · ПК обновлён" else ""
         LanSyncOutcome(
             ok = true,
             pushedEvents = totalPushed,
             ackedEventId = cursorId,
-            message = if (totalPushed > 0) "отправлено событий: $totalPushed" else "все данные уже на ПК"
+            message = if (totalPushed > 0) "отправлено: $totalPushed$suffix" else "данные актуальны$suffix"
         )
+    }
+
+    private fun getPinnedHttps(
+        host: String,
+        port: Int,
+        path: String,
+        expectedPinSha256: String,
+        headers: Map<String, String>
+    ): Pair<Int, String> {
+        LanAddressGuard.requireAllowedLanEndpoint(host, port)
+
+        val url = URL("https://$host:$port$path")
+        val conn = (url.openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
+            hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            requestMethod = "GET"
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return code to text
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun postPinnedHttps(

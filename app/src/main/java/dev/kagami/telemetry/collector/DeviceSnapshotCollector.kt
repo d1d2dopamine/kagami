@@ -1,9 +1,16 @@
 package dev.kagami.telemetry.collector
 
+import android.app.NotificationManager
+import android.app.usage.NetworkStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Resources
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -11,18 +18,25 @@ import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.Display
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.SyncSource
 import dev.kagami.telemetry.data.db.SyncStateEntity
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -40,7 +54,17 @@ data class DeviceSnapshotMeta(
     @SerialName("net") val networkType: String,
     @SerialName("vpn") val vpnActive: Boolean,
     @SerialName("bssid") val bssidHash: String? = null,
-    @SerialName("aud") val audioOutput: String
+    @SerialName("aud") val audioOutput: String,
+    @SerialName("aud_detail") val audioDetail: String? = null,
+    @SerialName("vol_pct") val mediaVolumePct: Int? = null,
+    @SerialName("vol_ring_pct") val ringVolumePct: Int? = null,
+    @SerialName("dnd") val dndActive: Boolean? = null,
+    @SerialName("lux") val ambientLux: Int? = null,
+    @SerialName("watts") val batteryWattsDeci: Int? = null,
+    @SerialName("cyc") val batteryCycleCount: Int? = null,
+    @SerialName("hz") val displayRefreshHz: Int? = null,
+    @SerialName("wifi_mb") val dayWifiMb: Int? = null,
+    @SerialName("cell_mb") val dayCellMb: Int? = null
 )
 
 data class BrightnessReading(
@@ -80,7 +104,9 @@ class DeviceSnapshotCollector(
         nowMs: Long = System.currentTimeMillis(),
         force: Boolean = false
     ): SnapshotCollectionResult = collectMutex.withLock {
-        val snapshot = captureSnapshot()
+        val baseSnapshot = captureSnapshot()
+        val lux = readAmbientLuxOnce()
+        val snapshot = if (lux != null) baseSnapshot.copy(ambientLux = lux) else baseSnapshot
         val prevEvent = repository.getLatestEventByKind(EventKind.DEVICE_SNAPSHOT)
         val prevMeta = parseMeta(prevEvent?.metaJson)
 
@@ -142,11 +168,31 @@ class DeviceSnapshotCollector(
         }
 
         val audioOutput = detectAudioOutput(audioManager)
+        val audioDetail = detectAudioDetail(audioManager)
+        val mediaVolPct = readStreamVolumePct(audioManager, AudioManager.STREAM_MUSIC)
+        val ringVolPct = readStreamVolumePct(audioManager, AudioManager.STREAM_RING)
+        val dndActive = runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val filter = nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }.getOrNull()
+
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val powerSave = powerManager?.isPowerSaveMode == true
 
+        val wattsDeci = readBatteryWattsDeci(batteryIntent)
+        val cycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            batteryIntent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it >= 0 }
+        } else null
+        val refreshHz = runCatching {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.roundToInt()?.takeIf { it in 30..240 }
+        }.getOrNull()
+
         val brt = readBrightness(powerManager)
         val (networkType, vpnActive, netHash) = readNetworkState()
+        val (wifiMb, cellMb) = readTodayTrafficMb()
 
         return DeviceSnapshotMeta(
             batteryPct = batteryPct,
@@ -161,8 +207,97 @@ class DeviceSnapshotCollector(
             networkType = networkType,
             vpnActive = vpnActive,
             bssidHash = netHash,
-            audioOutput = audioOutput
+            audioOutput = audioOutput,
+            audioDetail = audioDetail,
+            mediaVolumePct = mediaVolPct,
+            ringVolumePct = ringVolPct,
+            dndActive = dndActive,
+            batteryWattsDeci = wattsDeci,
+            batteryCycleCount = cycleCount,
+            displayRefreshHz = refreshHz,
+            dayWifiMb = wifiMb,
+            dayCellMb = cellMb
         )
+    }
+
+    private fun readStreamVolumePct(audioManager: AudioManager?, stream: Int): Int? {
+        if (audioManager == null) return null
+        return runCatching {
+            val cur = audioManager.getStreamVolume(stream)
+            val max = audioManager.getStreamMaxVolume(stream)
+            if (max > 0) ((cur * 100f) / max.toFloat()).roundToInt().coerceIn(0, 100) else null
+        }.getOrNull()
+    }
+
+    private fun readBatteryWattsDeci(batteryIntent: Intent?): Int? {
+        return runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
+            val currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+            if (voltageMv <= 0 || currentUa == Int.MIN_VALUE || currentUa == 0) return null
+            // Some OEM kernels report mA instead of uA; normalize values with |cur| < 20_000 mA.
+            val currentMa = if (abs(currentUa) > 20_000) currentUa / 1000.0 else currentUa.toDouble()
+            val watts = (abs(currentMa) * voltageMv.toDouble()) / 1_000_000.0
+            if (watts in 0.1..260.0) (watts * 10.0).roundToInt() else null
+        }.getOrNull()
+    }
+
+    private fun readTodayTrafficMb(): Pair<Int?, Int?> {
+        return runCatching {
+            val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager
+                ?: return null to null
+            val zone = ZoneId.systemDefault()
+            val startMs = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+            val nowMs = System.currentTimeMillis()
+            if (nowMs <= startMs) return null to null
+
+            @Suppress("DEPRECATION")
+            val wifiBytes = runCatching {
+                val b = nsm.querySummaryForDevice(ConnectivityManager.TYPE_WIFI, "", startMs, nowMs)
+                (b.rxBytes + b.txBytes).coerceAtLeast(0L)
+            }.getOrNull()
+
+            @Suppress("DEPRECATION")
+            val cellBytes = runCatching {
+                val b = nsm.querySummaryForDevice(ConnectivityManager.TYPE_MOBILE, null, startMs, nowMs)
+                (b.rxBytes + b.txBytes).coerceAtLeast(0L)
+            }.getOrNull()
+
+            val wifiMb = wifiBytes?.let { (it / (1024L * 1024L)).toInt() }
+            val cellMb = cellBytes?.let { (it / (1024L * 1024L)).toInt() }
+            wifiMb to cellMb
+        }.getOrElse { null to null }
+    }
+
+    /**
+     * One-shot ambient light reading (zero polling): registers TYPE_LIGHT, captures the very first
+     * lux value within 350ms, and immediately unregisters the listener.
+     */
+    private suspend fun readAmbientLuxOnce(): Int? {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return null
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return null
+        return withTimeoutOrNull(350L) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent?) {
+                        val value = event?.values?.firstOrNull()
+                        sm.unregisterListener(this)
+                        if (cont.isActive) {
+                            cont.resume(value?.takeIf { it.isFinite() && it >= 0f }?.roundToInt())
+                        }
+                    }
+
+                    override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
+                }
+                val ok = runCatching {
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+                }.getOrDefault(false)
+                if (!ok && cont.isActive) {
+                    cont.resume(null)
+                }
+                cont.invokeOnCancellation { runCatching { sm.unregisterListener(listener) } }
+            }
+        }
     }
 
     /**
@@ -425,6 +560,29 @@ class DeviceSnapshotCollector(
                     AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> return "wired"
                     AudioDeviceInfo.TYPE_USB_HEADSET,
                     AudioDeviceInfo.TYPE_USB_DEVICE -> return "usb"
+                }
+            }
+            return "speaker"
+        }
+
+        fun detectAudioDetail(audioManager: AudioManager?): String {
+            val outputs = runCatching {
+                audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+            }.getOrDefault(emptyArray())
+            for (device in outputs) {
+                when (device.type) {
+                    AudioDeviceInfo.TYPE_BLE_HEADSET,
+                    AudioDeviceInfo.TYPE_BLE_SPEAKER -> return "bt_le_audio"
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> return "bt_a2dp"
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> return "bt_sco"
+                }
+            }
+            for (device in outputs) {
+                when (device.type) {
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_USB_DEVICE -> return "usb"
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> return "wired"
                 }
             }
             return "speaker"

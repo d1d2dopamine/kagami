@@ -3,6 +3,7 @@ package dev.kagami.telemetry
 import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionMeta
+import dev.kagami.telemetry.collector.MediaTrackKey
 import dev.kagami.telemetry.data.db.DailySummaryEntity
 import dev.kagami.telemetry.data.db.DayTimelineEventRow
 import dev.kagami.telemetry.data.db.EventEntity
@@ -14,9 +15,11 @@ import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.MediaArtCache
 import dev.kagami.telemetry.data.music.PlaylistImporter
 import dev.kagami.telemetry.data.music.listeningLibrary
+import dev.kagami.telemetry.data.profile.KagamiBadgeEngine
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.sync.DualScreenAnalyzer
 import dev.kagami.telemetry.ui.components.RecordingMask
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -258,5 +261,66 @@ class ProfileInsightsTest {
         )
         assertTrue(FavoriteTracksStore.matchesFavoriteSet("LeadArtist", "Collab Song", favKeys))
         assertTrue(FavoriteTracksStore.matchesFavoriteSet("LeadArtist, GuestOne", "Collab Song", favKeys))
+    }
+
+    @Test
+    fun mediaAccumulatorTracksAverageAndPeakVolume() {
+        val acc = MediaSessionAccumulator()
+        val track = MediaTrackKey("com.skiy.lane", "Artist", "Loud Song", "LP", 200_000L)
+        acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", 0L, 0L, false, 60, 9, 15)
+        acc.onVolumeSample("com.skiy.lane", 90, 14, 15)
+        val done = acc.onSessionRemoved("com.skiy.lane", 40_000L)!!
+        assertEquals(75, done.meta.volumePct)
+        assertEquals(90, done.meta.volumePeakPct)
+        assertEquals(14, done.meta.volumeStep)
+        assertEquals(15, done.meta.volumeMax)
+
+        val apps = mapOf(1L to PackageEntity(id = 1L, pkgName = "com.skiy.lane", label = "Lane"))
+        val row = EventEntity(
+            tsMs = midnight + 60_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION,
+            pkgId = 1L, valInt = done.playedMs,
+            metaJson = MediaSessionAccumulator.encodeMeta(done.meta)
+        )
+        val lib = listeningLibrary(listOf(row), emptyList(), apps, 0, midnight, midnight + 86_400_000L, zone)
+        assertEquals(75, lib.tracks.single().avgVolumePct)
+        assertEquals(90, lib.tracks.single().peakVolumePct)
+    }
+
+    @Test
+    fun dualScreenAnalyzerSeparatesPhonePcAndSimultaneousOverlap() {
+        val h10 = midnight + 10L * 3_600_000L
+        // PC active 10:00..10:40 (40m), Phone active 10:30..10:50 (20m) -> overlap 10m, union 50m
+        val split = DualScreenAnalyzer.computeFromIntervals(
+            phoneRaw = listOf((h10 + 30L * 60_000L) to (h10 + 50L * 60_000L)),
+            pcRaw = listOf(h10 to (h10 + 40L * 60_000L)),
+            dayStartMs = midnight,
+            dayEndMs = midnight + 86_400_000L
+        )
+        assertEquals(40L * 60_000L, split.pcTotalMs)
+        assertEquals(20L * 60_000L, split.phoneTotalMs)
+        assertEquals(10L * 60_000L, split.overlapMs)
+        assertEquals(30L * 60_000L, split.pcOnlyMs)
+        assertEquals(10L * 60_000L, split.phoneOnlyMs)
+        assertEquals(50L * 60_000L, split.unionTotalMs)
+        assertEquals(40L * 60_000L, split.pcHourlyMs[10])
+        assertEquals(10L * 60_000L, split.overlapHourlyMs[10])
+    }
+
+    @Test
+    fun badgeEngineEvaluatesDifficultyTiersAndUnlocks() {
+        val emptyPortrait = ProfileInsightsEngine.build(emptyList(), emptyList(), null, zone)
+        val badges = KagamiBadgeEngine.evaluate(
+            portrait = emptyPortrait,
+            musicLibrary = null,
+            importedPlaylistCount = 150,
+            pcPayload = null,
+            maxDailyOverlapMs = 70L * 60_000L
+        )
+        val collector = badges.first { it.id == "collector" }
+        val dual = badges.first { it.id == "dual_screen" }
+        val month = badges.first { it.id == "mirror_month" }
+        assertTrue(collector.unlocked)
+        assertTrue(dual.unlocked)
+        assertFalse(month.unlocked)
     }
 }

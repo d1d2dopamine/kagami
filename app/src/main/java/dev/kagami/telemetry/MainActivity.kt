@@ -122,7 +122,8 @@ private fun KagamiRootApp(
             app.repository,
             app.syncCoordinator,
             app.prefsStore,
-            app.favoriteTracksStore
+            app.favoriteTracksStore,
+            app.pcActivityStore
         )
     )
 
@@ -291,7 +292,9 @@ private fun KagamiRootApp(
                             factory = ProfileViewModel.Factory(
                                 app.database,
                                 app.repository,
-                                app.listeningStore
+                                app.listeningStore,
+                                app.favoriteTracksStore,
+                                app.pcActivityStore
                             )
                         )
                         val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
@@ -432,6 +435,7 @@ private fun SystemRoute(
         onSetGreyLighting = { app.prefsStore.setUseGreyLighting(it) },
         onSetRoundedCorners = { app.prefsStore.setRoundedCorners(it) },
         onSetRecordingModeEnabled = { app.prefsStore.setRecordingModeEnabled(it) },
+        onSetNotificationCountEnabled = { app.prefsStore.setNotificationCountEnabled(it) },
         onSetMoodTagsEnabled = { app.prefsStore.setMoodTagsEnabled(it) },
         onSetVespianBridgeEnabled = { app.prefsStore.setVespianBridgeEnabled(it) },
         onSetMediaTrackingEnabled = { enabled ->

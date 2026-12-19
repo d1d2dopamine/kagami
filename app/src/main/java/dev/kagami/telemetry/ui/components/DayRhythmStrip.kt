@@ -48,6 +48,8 @@ fun DayRhythmStrip(
     buckets: List<HourRhythmBucket>,
     isToday: Boolean,
     dateKey: String = "",
+    pcHourlyMs: List<Long> = emptyList(),
+    overlapHourlyMs: List<Long> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
@@ -58,13 +60,17 @@ fun DayRhythmStrip(
     val currentHour = remember(isToday) { if (isToday) LocalTime.now().hour else 23 }
     var selectedHour by rememberSaveable(dateKey) { mutableIntStateOf(-1) }
 
-    val peakBucket = remember(safeBuckets) {
-        safeBuckets.maxByOrNull { it.activeMs }?.takeIf { it.activeMs > 0L }
+    val peakBucket = remember(safeBuckets, pcHourlyMs) {
+        safeBuckets.maxByOrNull { it.activeMs + (pcHourlyMs.getOrElse(it.hour) { 0L }) }
+            ?.takeIf { it.activeMs > 0L || pcHourlyMs.getOrElse(it.hour) { 0L } > 0L }
     }
-    val scaleMaxMs = (peakBucket?.activeMs ?: 0L).coerceAtLeast(30L * 60_000L)
+    val scaleMaxMs = remember(safeBuckets, pcHourlyMs) {
+        safeBuckets.maxOfOrNull { maxOf(it.activeMs, pcHourlyMs.getOrElse(it.hour) { 0L }) }
+            ?.coerceAtLeast(30L * 60_000L) ?: (30L * 60_000L)
+    }
     val inspected = safeBuckets.getOrNull(selectedHour) ?: peakBucket
 
-    KagamiWell(modifier = modifier) {
+    KagamiMirrorCard(modifier = modifier) {
         // Stable single-line header
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -160,6 +166,19 @@ fun DayRhythmStrip(
                     )
                 }
 
+                // Subtle PC activity background column when PC LAN cache is present
+                val pcMs = pcHourlyMs.getOrElse(bucket.hour) { 0L }
+                if (pcMs > 0L) {
+                    val pcFrac = (pcMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
+                    val pcBarH = (pcFrac * maxBarH).coerceAtLeast(4.dp.toPx())
+                    drawRoundRect(
+                        color = if (isSelected) colors.ink.copy(alpha = 0.32f) else colors.ink.copy(alpha = 0.18f),
+                        topLeft = Offset(bucket.hour * cellW + cellW * 0.12f, baselineY - pcBarH),
+                        size = Size(cellW * 0.76f, pcBarH),
+                        cornerRadius = radius
+                    )
+                }
+
                 val fraction = (bucket.activeMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
                 val minStub = if (bucket.activeMs > 0L || bucket.unlocks > 0) 5.dp.toPx() else 2.dp.toPx()
                 val barH = if (fraction > 0f) (fraction * maxBarH).coerceAtLeast(minStub) else minStub
@@ -179,8 +198,15 @@ fun DayRhythmStrip(
                     cornerRadius = radius
                 )
 
-                // Tiny indicator dot under bar when music/media played in this hour
-                if (bucket.mediaMs >= 60_000L) {
+                // Tiny indicator dot under bar when music played or PC+Phone overlapped
+                val overlapMs = overlapHourlyMs.getOrElse(bucket.hour) { 0L }
+                if (overlapMs >= 60_000L) {
+                    drawCircle(
+                        color = colors.ink,
+                        radius = 2.dp.toPx(),
+                        center = Offset(x + barW * 0.5f, h - 2.dp.toPx())
+                    )
+                } else if (bucket.mediaMs >= 60_000L) {
                     drawCircle(
                         color = if (isSelected) colors.ink else colors.accent.copy(alpha = 0.85f),
                         radius = 1.8.dp.toPx(),
@@ -234,14 +260,22 @@ fun DayRhythmStrip(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
-                HourInspectorDetails(bucket = inspected)
+                HourInspectorDetails(
+                    bucket = inspected,
+                    pcHourMs = pcHourlyMs.getOrElse(inspected.hour) { 0L },
+                    overlapHourMs = overlapHourlyMs.getOrElse(inspected.hour) { 0L }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun HourInspectorDetails(bucket: HourRhythmBucket) {
+private fun HourInspectorDetails(
+    bucket: HourRhythmBucket,
+    pcHourMs: Long = 0L,
+    overlapHourMs: Long = 0L
+) {
     val colors = LocalKagamiColors.current
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -253,7 +287,13 @@ private fun HourInspectorDetails(bucket: HourRhythmBucket) {
                 add("сон")
             }
             if (bucket.activeMs > 0L) {
-                add("экран ${TelemetryFormatters.formatDurationCompact(bucket.activeMs)}")
+                add("тел ${TelemetryFormatters.formatDurationCompact(bucket.activeMs)}")
+            }
+            if (pcHourMs >= 60_000L) {
+                add("пк ${TelemetryFormatters.formatDurationCompact(pcHourMs)}")
+            }
+            if (overlapHourMs >= 60_000L) {
+                add("вместе ${TelemetryFormatters.formatDurationCompact(overlapHourMs)}")
             }
             if (bucket.unlocks > 0) add("${bucket.unlocks} разбл.")
             if (bucket.steps > 0) add("${TelemetryFormatters.formatCount(bucket.steps)} шаг.")

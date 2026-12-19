@@ -40,13 +40,36 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private val trackedControllers = ConcurrentHashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private val pauseFlushJobs = ConcurrentHashMap<String, Job>()
     private val discoveredQueueKeys = ConcurrentHashMap.newKeySet<String>()
+    private val lastNotifTsByPkg = ConcurrentHashMap<String, Long>()
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var sessionsChangedListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     private var settingsWatchJob: Job? = null
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        // Intentionally empty: ordinary notifications and message texts are NEVER read or stored.
+        // PRIVACY GUARANTEE: notification titles, texts, senders, and extras are NEVER read.
+        // Only when the user explicitly opts into the notification-noise counter do we record
+        // the bare packageName + timestamp (debounced per package).
+        if (sbn == null || sbn.isOngoing) return
+        val app = applicationContext as? KagamiApplication ?: return
+        if (!app.prefsStore.settings.value.notificationCountEnabled) return
+        val pkg = sbn.packageName?.takeIf { it.isNotBlank() } ?: return
+        if (pkg == packageName || UsageEventsCollector.isSystemNoisePackage(pkg)) return
+        val nowMs = System.currentTimeMillis()
+        val prev = lastNotifTsByPkg[pkg] ?: 0L
+        if (nowMs - prev < NOTIF_PULSE_DEBOUNCE_MS) return
+        lastNotifTsByPkg[pkg] = nowMs
+        scope.launch {
+            runCatching {
+                app.repository.insertSingleEvent(
+                    kind = EventKind.NOTIFICATION_PULSE,
+                    tsMs = nowMs,
+                    valInt = 1L,
+                    metaJson = null,
+                    packageName = pkg
+                )
+            }
+        }
     }
 
     override fun onNotificationRemoved(
@@ -152,6 +175,13 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                     harvestQueueIfAvailable(controller, queue)
                 }
 
+                override fun onAudioInfoChanged(info: MediaController.PlaybackInfo?) {
+                    val pkg = controller.packageName ?: return
+                    val vol = readMediaVolume(info)
+                    accumulator.onVolumeSample(pkg, vol.first, vol.second, vol.third)
+                    publishLiveSessions()
+                }
+
                 override fun onSessionDestroyed() {
                     val detached = trackedControllers.remove(token)
                     detached?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
@@ -192,6 +222,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             return
         }
         val audioOut = currentAudioOutput()
+        val vol = readMediaVolume(controller.playbackInfo)
         val detectedLike = detectLikedState(controller.metadata, pb)
         if (detectedLike) {
             app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title)
@@ -207,7 +238,10 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             audioOutput = audioOut,
             nowMs = nowMs,
             playbackPositionMs = positionMs,
-            isLiked = isLiked
+            isLiked = isLiked,
+            volumePct = vol.first,
+            volumeStep = vol.second,
+            volumeMax = vol.third
         )
 
         if (isPlaying || isTerminalStop) {
@@ -350,7 +384,8 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 playedMsSoFar = playedSoFar,
                 queueSize = queueSize,
                 isLiked = isLiked,
-                customActionsHint = customHint
+                customActionsHint = customHint,
+                volumePct = readMediaVolume(controller.playbackInfo).first
             )
         }.sortedByDescending { it.isPlaying }
         MediaSessionLiveRegistry.updateActiveSessions(live)
@@ -418,6 +453,18 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         return DeviceSnapshotCollector.detectAudioOutput(audioManager)
     }
 
+    private fun readMediaVolume(info: MediaController.PlaybackInfo?): Triple<Int?, Int?, Int?> {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val sysStep = runCatching { audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrNull()
+        val sysMax = runCatching { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrNull()
+        val step = sysStep ?: info?.currentVolume
+        val max = sysMax?.takeIf { it > 0 } ?: info?.maxVolume?.takeIf { it > 0 }
+        val pct = if (step != null && max != null && max > 0) {
+            ((step * 100f) / max.toFloat()).toInt().coerceIn(0, 100)
+        } else null
+        return Triple(pct, step, max)
+    }
+
     private fun persistIfEnabled(session: CompletedMediaSession) {
         val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.mediaTrackingEnabled) return
@@ -450,6 +497,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val QUEUE_RADIUS: Int = 15
         private const val MAX_QUEUE_HARVEST_ITEMS: Int = 30
+        private const val NOTIF_PULSE_DEBOUNCE_MS: Long = 5_000L
         private val LIKED_ACTION_KEYWORDS = listOf(
             "unlike",
             "unfavorite",

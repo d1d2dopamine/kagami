@@ -18,7 +18,8 @@ data class KagamiSettings(
     val scrollWatchlistPackages: Set<String> = emptySet(),
     val scrollLongSessionThresholdMin: Int = DEFAULT_SCROLL_THRESHOLD_MIN,
     val updateMainChannel: Boolean = false,
-    val recordingModeEnabled: Boolean = false
+    val recordingModeEnabled: Boolean = false,
+    val notificationCountEnabled: Boolean = false
 )
 
 const val DEFAULT_PALETTE_ID: String = "neutral"
@@ -59,7 +60,8 @@ class KagamiPrefsStore(context: Context) {
         scrollLongSessionThresholdMin = prefs.getInt(KEY_SCROLL_THRESHOLD_MIN, DEFAULT_SCROLL_THRESHOLD_MIN)
             .coerceIn(5, 120),
         updateMainChannel = prefs.getBoolean(KEY_UPDATE_MAIN_CHANNEL, false),
-        recordingModeEnabled = prefs.getBoolean(KEY_RECORDING_MODE, false)
+        recordingModeEnabled = prefs.getBoolean(KEY_RECORDING_MODE, false),
+        notificationCountEnabled = prefs.getBoolean(KEY_NOTIF_COUNT, false)
     )
 
     fun setPalette(id: String) = update { it.copy(paletteId = id) }
@@ -84,6 +86,7 @@ class KagamiPrefsStore(context: Context) {
     }
     fun setUpdateMainChannel(enabled: Boolean) = update { it.copy(updateMainChannel = enabled) }
     fun setRecordingModeEnabled(enabled: Boolean) = update { it.copy(recordingModeEnabled = enabled) }
+    fun setNotificationCountEnabled(enabled: Boolean) = update { it.copy(notificationCountEnabled = enabled) }
     fun setHomeNetworkHash(hash: String?) = update {
         it.copy(homeNetworkHash = hash?.trim()?.takeIf { value -> value.isNotEmpty() })
     }
@@ -129,6 +132,7 @@ class KagamiPrefsStore(context: Context) {
             .putInt(KEY_SCROLL_THRESHOLD_MIN, next.scrollLongSessionThresholdMin)
             .putBoolean(KEY_UPDATE_MAIN_CHANNEL, next.updateMainChannel)
             .putBoolean(KEY_RECORDING_MODE, next.recordingModeEnabled)
+            .putBoolean(KEY_NOTIF_COUNT, next.notificationCountEnabled)
             .apply {
                 if (next.homeNetworkHash == null) {
                     remove(KEY_HOME_NETWORK_HASH)
@@ -168,5 +172,6 @@ class KagamiPrefsStore(context: Context) {
         private const val KEY_SCROLL_THRESHOLD_MIN = "scroll_threshold_min"
         private const val KEY_UPDATE_MAIN_CHANNEL = "update_main_channel"
         private const val KEY_RECORDING_MODE = "recording_mode_enabled"
+        private const val KEY_NOTIF_COUNT = "notification_count_enabled"
     }
 }

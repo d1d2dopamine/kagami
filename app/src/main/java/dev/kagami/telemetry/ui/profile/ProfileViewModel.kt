@@ -4,12 +4,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.kagami.telemetry.data.db.KagamiDatabase
+import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.ListeningStore
 import dev.kagami.telemetry.data.music.SOURCE_NO_VIDEO
+import dev.kagami.telemetry.data.profile.KagamiBadge
+import dev.kagami.telemetry.data.profile.KagamiBadgeEngine
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
 import dev.kagami.telemetry.data.profile.ProfilePortrait
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.data.repo.WeekOverviewSnapshot
+import dev.kagami.telemetry.sync.DualScreenAnalyzer
+import dev.kagami.telemetry.sync.PcActivityStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,13 +27,18 @@ import java.time.ZoneId
 
 data class ProfileUiState(
     val portrait: ProfilePortrait? = null,
-    val weekOverview: WeekOverviewSnapshot? = null
+    val weekOverview: WeekOverviewSnapshot? = null,
+    val badges: List<KagamiBadge> = emptyList(),
+    val avgMusicVolumePct: Int? = null,
+    val peakMusicVolumePct: Int? = null
 )
 
 class ProfileViewModel(
     database: KagamiDatabase,
     repository: TelemetryRepository,
-    listeningStore: ListeningStore
+    listeningStore: ListeningStore,
+    favoriteTracksStore: FavoriteTracksStore,
+    pcActivityStore: PcActivityStore
 ) : ViewModel() {
 
     private val today = LocalDate.now()
@@ -38,21 +48,63 @@ class ProfileViewModel(
     private val hourlyFromMs = today.minusDays(13).atStartOfDay(zone).toInstant().toEpochMilli()
     private val hourlyToMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-    val uiState: StateFlow<ProfileUiState> = combine(
+    private val baseFlow = combine(
         database.summaryDao().observeDailyRange(fromDayKey, toDayKey),
         database.summaryDao().observeHourlyRange(hourlyFromMs, hourlyToMs),
         listeningStore.observe(today, 0, flowOf(SOURCE_NO_VIDEO)),
         repository.observeWeekOverview(today, zone)
     ) { dailies, hourlies, musicLib, week ->
+        ProfileBaseBundle(dailies, hourlies, musicLib, week)
+    }
+
+    val uiState: StateFlow<ProfileUiState> = combine(
+        baseFlow,
+        favoriteTracksStore.importedTracks,
+        pcActivityStore.payload
+    ) { base, imported, pcPayload ->
         val portrait = ProfileInsightsEngine.build(
-            dailies = dailies,
-            hourlies = hourlies,
-            musicLibrary = musicLib,
+            dailies = base.dailies,
+            hourlies = base.hourlies,
+            musicLibrary = base.musicLib,
             zoneId = zone
         )
+
+        var maxOverlapMs = 0L
+        if (pcPayload != null && pcPayload.days.isNotEmpty()) {
+            val rowsByDate = base.week.weekRows.groupBy {
+                java.time.Instant.ofEpochMilli(it.tsMs).atZone(zone).toLocalDate()
+            }
+            for ((dayKey, pcDay) in pcPayload.days) {
+                val d = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: continue
+                val rows = rowsByDate[d].orEmpty()
+                if (rows.isEmpty()) continue
+                val dStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
+                val dEnd = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val split = DualScreenAnalyzer.computeDaySplit(rows, pcDay, dStart, dEnd)
+                if (split != null && split.overlapMs > maxOverlapMs) {
+                    maxOverlapMs = split.overlapMs
+                }
+            }
+        }
+
+        val badges = KagamiBadgeEngine.evaluate(
+            portrait = portrait,
+            musicLibrary = base.musicLib,
+            importedPlaylistCount = imported.size,
+            pcPayload = pcPayload,
+            maxDailyOverlapMs = maxOverlapMs
+        )
+
+        val tracks = base.musicLib.tracks
+        val avgVol = tracks.mapNotNull { it.avgVolumePct }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+        val peakVol = tracks.mapNotNull { it.peakVolumePct }.maxOrNull()
+
         ProfileUiState(
             portrait = portrait,
-            weekOverview = week
+            weekOverview = base.week,
+            badges = badges,
+            avgMusicVolumePct = avgVol,
+            peakMusicVolumePct = peakVol
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -63,11 +115,26 @@ class ProfileViewModel(
     class Factory(
         private val database: KagamiDatabase,
         private val repository: TelemetryRepository,
-        private val listeningStore: ListeningStore
+        private val listeningStore: ListeningStore,
+        private val favoriteTracksStore: FavoriteTracksStore,
+        private val pcActivityStore: PcActivityStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ProfileViewModel(database, repository, listeningStore) as T
+            return ProfileViewModel(
+                database,
+                repository,
+                listeningStore,
+                favoriteTracksStore,
+                pcActivityStore
+            ) as T
         }
     }
 }
+
+private data class ProfileBaseBundle(
+    val dailies: List<dev.kagami.telemetry.data.db.DailySummaryEntity>,
+    val hourlies: List<dev.kagami.telemetry.data.db.HourlySummaryEntity>,
+    val musicLib: dev.kagami.telemetry.data.music.ListeningLibrary,
+    val week: WeekOverviewSnapshot
+)

@@ -77,6 +77,7 @@ fun HealthScreen(
     onSetGreyLighting: (Boolean) -> Unit,
     onSetRoundedCorners: (Boolean) -> Unit,
     onSetRecordingModeEnabled: (Boolean) -> Unit,
+    onSetNotificationCountEnabled: (Boolean) -> Unit,
     onSetMoodTagsEnabled: (Boolean) -> Unit,
     onSetVespianBridgeEnabled: (Boolean) -> Unit,
     onSetMediaTrackingEnabled: (Boolean) -> Unit,
@@ -321,6 +322,14 @@ fun HealthScreen(
                     subtitle = if (settings.moodTagsEnabled) "блок на вкладке «сегодня»" else "скрыто",
                     checked = settings.moodTagsEnabled,
                     onCheckedChange = onSetMoodTagsEnabled
+                )
+                KagamiListDivider(verticalPadding = 2.dp)
+
+                ToggleSettingRow(
+                    title = "Счётчик уведомлений",
+                    subtitle = "Только количество по приложениям, без текста",
+                    checked = settings.notificationCountEnabled,
+                    onCheckedChange = onSetNotificationCountEnabled
                 )
                 KagamiListDivider(verticalPadding = 2.dp)
 

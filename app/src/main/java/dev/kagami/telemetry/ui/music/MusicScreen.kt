@@ -152,11 +152,13 @@ fun MusicScreen(
         return
     }
 
-    LazyColumn(
-        state = list,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(KagamiSpace.edge)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        KagamiAuraHeaderBackdrop()
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(KagamiSpace.edge)
+        ) {
         item(key = "header") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -170,11 +172,18 @@ fun MusicScreen(
                 PlayerPicker(library?.players.orEmpty(), source, { source = it }, Modifier.weight(1f))
             }
             Spacer(Modifier.height(KagamiSpace.md))
-            KagamiSegmentedControl(
-                options = listOf(1 to "день", 7 to "7 дн.", 30 to "30 дн.", 0 to "всё"),
-                selected = days,
-                onSelect = onDays
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(1 to "день", 7 to "7 дн.", 30 to "30 дн.", 0 to "всё").forEach { (dVal, label) ->
+                    KagamiPill(
+                        label = label,
+                        selected = days == dVal,
+                        onClick = { onDays(dVal) }
+                    )
+                }
+            }
             if (days > 0) {
                 KagamiPeriodNavigator(endDay, days, onSelectPeriodEnd)
             } else {
@@ -433,6 +442,7 @@ fun MusicScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -516,6 +526,18 @@ private fun StableNowPlayingBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (playing.volumePct != null) {
+                        Text(
+                            text = "${playing.volumePct}%",
+                            style = type.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     if (playing.isLiked) {
                         KagamiGlyphIcon(
                             glyph = KagamiGlyph.HEART_FILLED,
@@ -632,13 +654,18 @@ private fun TrackHistory(
                         )
                     }
                 }
+                val volHint = track.avgVolumePct?.let { avg ->
+                    val peak = track.peakVolumePct?.takeIf { it > avg }?.let { "/$it%" } ?: "%"
+                    " · громк. $avg$peak"
+                }.orEmpty()
                 Text(
-                    text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков"),
+                    text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков") + volHint,
                     modifier = Modifier.padding(vertical = KagamiSpace.lg),
                     style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
                     color = colors.ink,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 KagamiDashedRule()
             }
@@ -657,11 +684,21 @@ private fun TrackHistory(
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (!session.startedHere) {
-                            Text("начался раньше", color = colors.muted, style = type.bodySmall, maxLines = 1, softWrap = false)
+                        val sessionMeta = buildList {
+                            session.volumePct?.let { add("громк. $it%") }
+                            session.audioOut?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            if (!session.startedHere) add("начался раньше")
+                            if (session.continues) add("продолжился дальше")
                         }
-                        if (session.continues) {
-                            Text("продолжился дальше", color = colors.muted, style = type.bodySmall, maxLines = 1, softWrap = false)
+                        if (sessionMeta.isNotEmpty()) {
+                            Text(
+                                text = sessionMeta.joinToString(" · "),
+                                color = colors.muted,
+                                style = type.bodySmall,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     Text(
@@ -688,7 +725,11 @@ private fun TrackRow(
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
-    val subtitle = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · ")
+    val subtitle = buildList {
+        if (track.artist.isNotBlank()) add(track.artist)
+        if (track.player.isNotBlank()) add(track.player)
+        track.avgVolumePct?.let { add("$it%") }
+    }.joinToString(" · ")
 
     Row(
         modifier = Modifier

@@ -44,12 +44,13 @@ import dev.kagami.telemetry.data.export.SmartMediaTrackSummary
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
 import dev.kagami.telemetry.ui.components.DayRhythmStrip
 import dev.kagami.telemetry.ui.components.DeviceStatusIconStrip
-import dev.kagami.telemetry.ui.components.KagamiBracketDirection
-import dev.kagami.telemetry.ui.components.KagamiDashedRule
-import dev.kagami.telemetry.ui.components.KagamiEditorialBracket
+import dev.kagami.telemetry.ui.components.DualScreenSplitCard
+import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
+import dev.kagami.telemetry.ui.components.KagamiHairline
 import dev.kagami.telemetry.ui.components.KagamiListDivider
+import dev.kagami.telemetry.ui.components.KagamiMirrorCard
 import dev.kagami.telemetry.ui.components.KagamiPeriodNavigator
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
@@ -58,6 +59,7 @@ import dev.kagami.telemetry.ui.components.KagamiWell
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.components.TrackCoverArt
+import dev.kagami.telemetry.ui.components.timeOfDayGreeting
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
@@ -94,15 +96,17 @@ fun HomeScreen(
         onRefresh = onCollectNow,
         modifier = modifier.fillMaxSize()
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = KagamiSpace.edge,
-                vertical = KagamiSpace.lg
-            ),
-            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-        ) {
-            // 1. Ultra-minimal header: wordmark + quiet status pill + single-day calendar navigator
+        Box(modifier = Modifier.fillMaxSize()) {
+            KagamiAuraHeaderBackdrop()
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    horizontal = KagamiSpace.edge,
+                    vertical = KagamiSpace.lg
+                ),
+                verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+            ) {
+            // 1. Kagami independent header: contextual greeting + wordmark + calendar navigator
             item(key = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                     Row(
@@ -110,23 +114,32 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
-                            KagamiGlyphIcon(
-                                glyph = KagamiGlyph.MIRROR,
-                                color = colors.ink,
-                                accentColor = colors.accent,
-                                size = 18.dp
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                text = "kagami",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                text = timeOfDayGreeting(),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.ink,
                                 maxLines = 1,
                                 softWrap = false
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                KagamiGlyphIcon(
+                                    glyph = KagamiGlyph.MIRROR,
+                                    color = colors.muted,
+                                    accentColor = colors.accent,
+                                    size = 13.dp
+                                )
+                                Text(
+                                    text = "kagami",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
 
                         if (recordingMode) {
@@ -199,122 +212,153 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Editorial bracketed day hero (Apple minimalism + ikna framing)
-            item(key = "hero_bracket_day") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = KagamiSpace.sm, vertical = KagamiSpace.sm)
+            // 2. Kagami mirror hero card (own visual identity, no ikna brackets)
+            item(key = "hero_mirror_day") {
+                KagamiMirrorCard(emphasized = true) {
+                    val currentScreenMs = attention?.screenTimeMs ?: 0L
+                    val screenDeltaLabel = state.baseline?.let { base ->
+                        if (currentScreenMs > 0L) {
+                            TelemetryFormatters.formatDeltaDuration(base.screenTimeDeltaMs(currentScreenMs))
+                        } else null
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        val currentScreenMs = attention?.screenTimeMs ?: 0L
-                        val screenDeltaLabel = state.baseline?.let { base ->
-                            if (currentScreenMs > 0L) {
-                                TelemetryFormatters.formatDeltaDuration(base.screenTimeDeltaMs(currentScreenMs))
-                            } else null
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
-                        ) {
+                        Text(
+                            text = TelemetryFormatters.formatDuration(currentScreenMs),
+                            style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                            color = colors.ink,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (screenDeltaLabel != null) {
+                            val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
                             Text(
-                                text = TelemetryFormatters.formatDuration(currentScreenMs),
-                                style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                                color = colors.ink,
+                                text = screenDeltaLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (deltaMs < -5L * 60_000L) colors.ok else colors.muted,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                modifier = Modifier.padding(bottom = 6.dp)
                             )
-                            if (screenDeltaLabel != null) {
-                                val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
-                                Text(
-                                    text = screenDeltaLabel,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = PlexMonoFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (deltaMs < -5L * 60_000L) colors.ok else colors.muted,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
-                            }
                         }
+                    }
 
-                        val sleep = attention?.sleepEstimate
-                        if (sleep != null) {
-                            Spacer(Modifier.height(KagamiSpace.sm))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                KagamiGlyphIcon(
-                                    glyph = KagamiGlyph.MOON,
-                                    color = colors.accent,
-                                    size = 14.dp
-                                )
-                                val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
-                                val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
-                                Text(
-                                    text = "$sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = PlexMonoFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else if (state.lastFeedback != null) {
-                            Spacer(Modifier.height(KagamiSpace.xs))
+                    val sleep = attention?.sleepEstimate
+                    if (sleep != null) {
+                        Spacer(Modifier.height(KagamiSpace.sm))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            KagamiGlyphIcon(
+                                glyph = KagamiGlyph.MOON,
+                                color = colors.accent,
+                                size = 14.dp
+                            )
+                            val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
+                            val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
                             Text(
-                                text = state.lastFeedback,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.danger,
+                                text = "$sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.muted,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        Spacer(Modifier.height(KagamiSpace.lg))
-
-                        val currentSteps = summary?.steps ?: 0
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            QuietFigure(
-                                value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
-                                label = "разбл.",
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuietFigure(
-                                value = if ((attention?.avgSessionMs ?: 0L) > 0L) {
-                                    TelemetryFormatters.formatDurationCompact(attention?.avgSessionMs ?: 0L)
-                                } else "—",
-                                label = "сессия",
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuietFigure(
-                                value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
-                                    "${attention?.switchesPerHour}"
-                                } else "0",
-                                label = "перекл.",
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuietFigure(
-                                value = TelemetryFormatters.formatCount(currentSteps),
-                                label = "шаги",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                    } else if (state.lastFeedback != null) {
+                        Spacer(Modifier.height(KagamiSpace.xs))
+                        Text(
+                            text = state.lastFeedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.danger,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    KagamiEditorialBracket(direction = KagamiBracketDirection.UP)
+
+                    Spacer(Modifier.height(KagamiSpace.lg))
+
+                    val currentSteps = summary?.steps ?: 0
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        QuietFigure(
+                            value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
+                            label = "разбл.",
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuietFigure(
+                            value = if ((attention?.avgSessionMs ?: 0L) > 0L) {
+                                TelemetryFormatters.formatDurationCompact(attention?.avgSessionMs ?: 0L)
+                            } else "—",
+                            label = "сессия",
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuietFigure(
+                            value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
+                                "${attention?.switchesPerHour}"
+                            } else "0",
+                            label = "перекл.",
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuietFigure(
+                            value = TelemetryFormatters.formatCount(currentSteps),
+                            label = "шаги",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Expanded passive telemetry strip (volume, lux, watts, traffic, landscape, notifications)
+                    val snap = state.latestSnapshotMeta
+                    val extra = state.extraTelemetry
+                    val sensorBits = buildList {
+                        if (state.isToday && snap?.mediaVolumePct != null) add("громк. ${snap.mediaVolumePct}%")
+                        if (state.isToday && snap?.ambientLux != null) add("${snap.ambientLux} lux")
+                        if (state.isToday && snap?.batteryWattsDeci != null) {
+                            add(String.format(Locale.US, "%.1f Вт", snap.batteryWattsDeci / 10.0))
+                        }
+                        val trafficMb = (snap?.dayWifiMb ?: 0) + (snap?.dayCellMb ?: 0)
+                        if (state.isToday && trafficMb > 0) add("$trafficMb МБ")
+                        if (extra.landscapeMinutes > 0) add("гориз. ${extra.landscapeMinutes}м")
+                        if (extra.notificationPulses > 0) add("увед. ${extra.notificationPulses}")
+                    }
+                    if (sensorBits.isNotEmpty()) {
+                        Spacer(Modifier.height(KagamiSpace.md))
+                        KagamiHairline()
+                        Spacer(Modifier.height(KagamiSpace.sm))
+                        Text(
+                            text = sensorBits.take(4).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 2b. PC vs Phone + Simultaneous dual-screen split (appears automatically after hitaru LAN sync)
+            val dualSplit = state.dualScreenSplit
+            if (dualSplit != null && dualSplit.hasPcData) {
+                item(key = "dual_screen_split") {
+                    DualScreenSplitCard(split = dualSplit)
                 }
             }
 
@@ -326,12 +370,14 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Scrubbable 24-hour rhythm mirror with fixed-height hour inspector
+            // 4. Scrubbable 24-hour rhythm mirror with PC layer + fixed-height hour inspector
             item(key = "day_rhythm") {
                 DayRhythmStrip(
                     buckets = summary?.hourlyRhythm.orEmpty(),
                     isToday = state.isToday,
-                    dateKey = state.selectedDate.toString()
+                    dateKey = state.selectedDate.toString(),
+                    pcHourlyMs = state.dualScreenSplit?.pcHourlyMs.orEmpty(),
+                    overlapHourlyMs = state.dualScreenSplit?.overlapHourlyMs.orEmpty()
                 )
             }
 
@@ -349,13 +395,11 @@ fun HomeScreen(
             // 6. Optional mood tags (hidden in Recording Mode to keep personal notes private)
             if (moodTagsEnabled && state.isToday && !recordingMode) {
                 item(key = "mood_opt_in") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        KagamiDashedRule()
+                    KagamiMirrorCard {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { moodComposerOpen = !moodComposerOpen }
-                                .padding(vertical = 6.dp),
+                                .clickable { moodComposerOpen = !moodComposerOpen },
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -384,31 +428,30 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "apps_divider") {
-                KagamiDashedRule()
-            }
-
             // 7. Day apps — lowercase names preceded by 15.dp rounded square icon badges
             val topApps = summary?.topApps.orEmpty()
             item(key = "apps_section") {
-                AppsUsageSection(
-                    apps = topApps,
-                    videoBreakdowns = if (mediaTrackingEnabled) {
-                        state.dayScrollSummary?.videoBreakdowns.orEmpty()
-                    } else {
-                        emptyMap()
-                    },
-                    emptyText = if (state.isToday) {
-                        "потяните вниз для обновления"
-                    } else {
-                        "за этот день записей нет"
-                    }
-                )
+                KagamiMirrorCard {
+                    AppsUsageSection(
+                        apps = topApps,
+                        videoBreakdowns = if (mediaTrackingEnabled) {
+                            state.dayScrollSummary?.videoBreakdowns.orEmpty()
+                        } else {
+                            emptyMap()
+                        },
+                        emptyText = if (state.isToday) {
+                            "потяните вниз для обновления"
+                        } else {
+                            "за этот день записей нет"
+                        }
+                    )
+                }
             }
 
             item(key = "bottom_space") {
                 Spacer(Modifier.height(KagamiSpace.lg))
             }
+        }
         }
     }
 }
@@ -420,9 +463,10 @@ private fun TodaySoundtrackShelf(
     onOpenMusic: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        KagamiDashedRule()
-        Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+    ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -553,7 +597,6 @@ private fun TodaySoundtrackShelf(
                     }
                 }
             }
-        }
     }
 }
 

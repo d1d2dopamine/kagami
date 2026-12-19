@@ -20,6 +20,10 @@ data class MediaSessionMeta(
     @SerialName("track_dur_ms") val trackDurMs: Long? = null,
     @SerialName("audio_out") val audioOut: String = "speaker",
     @SerialName("liked") val liked: Boolean = false,
+    @SerialName("vol_pct") val volumePct: Int? = null,
+    @SerialName("vol_peak_pct") val volumePeakPct: Int? = null,
+    @SerialName("vol_step") val volumeStep: Int? = null,
+    @SerialName("vol_max") val volumeMax: Int? = null,
     // Empty for contiguous sessions and legacy events.
     @SerialName("intervals") val intervals: List<PlayedInterval> = emptyList()
 )
@@ -65,7 +69,8 @@ data class ActiveMediaSessionInfo(
     val playedMsSoFar: Long = 0L,
     val queueSize: Int = 0,
     val isLiked: Boolean = false,
-    val customActionsHint: String? = null
+    val customActionsHint: String? = null,
+    val volumePct: Int? = null
 ) {
     fun displayTrack(): String {
         return when {
@@ -128,8 +133,33 @@ class MediaSessionAccumulator(
         var pausedAtMs: Long? = null,
         var lastPlaybackPosMs: Long? = null,
         var liked: Boolean = false,
+        var volumePctSum: Long = 0L,
+        var volumeSamples: Int = 0,
+        var volumePeakPct: Int? = null,
+        var lastVolumeStep: Int? = null,
+        var lastVolumeMax: Int? = null,
         val intervals: MutableList<PlayedInterval> = mutableListOf()
     )
+
+    private fun TrackState.recordVolume(volPct: Int?, volStep: Int?, volMax: Int?) {
+        if (volPct != null && volPct in 0..100) {
+            volumePctSum += volPct
+            volumeSamples++
+            val prevPeak = volumePeakPct
+            if (prevPeak == null || volPct > prevPeak) {
+                volumePeakPct = volPct
+            }
+        }
+        if (volStep != null && volMax != null && volMax > 0) {
+            lastVolumeStep = volStep
+            lastVolumeMax = volMax
+        }
+    }
+
+    @Synchronized
+    fun onVolumeSample(packageName: String, volumePct: Int?, volumeStep: Int?, volumeMax: Int?) {
+        sessionsByPkg[packageName]?.recordVolume(volumePct, volumeStep, volumeMax)
+    }
 
     private val sessionsByPkg = HashMap<String, TrackState>()
 
@@ -142,7 +172,10 @@ class MediaSessionAccumulator(
         audioOutput: String,
         nowMs: Long,
         playbackPositionMs: Long? = null,
-        isLiked: Boolean = false
+        isLiked: Boolean = false,
+        volumePct: Int? = null,
+        volumeStep: Int? = null,
+        volumeMax: Int? = null
     ): List<CompletedMediaSession> {
         val rawClean = trackKey.normalized()
         val emitted = ArrayList<CompletedMediaSession>()
@@ -189,7 +222,7 @@ class MediaSessionAccumulator(
 
         if (isPlaying) {
             if (current == null) {
-                sessionsByPkg[packageName] = TrackState(
+                val created = TrackState(
                     track = cleanTrack,
                     audioOutput = audioOutput,
                     accumulatedPlayedMs = 0L,
@@ -198,12 +231,14 @@ class MediaSessionAccumulator(
                     lastPlaybackPosMs = playbackPositionMs?.takeIf { it >= 0L },
                     liked = isLiked
                 )
+                created.recordVolume(volumePct, volumeStep, volumeMax)
+                sessionsByPkg[packageName] = created
             } else {
                 val pausedAt = current.pausedAtMs
                 if (pausedAt != null && nowMs - pausedAt >= pauseMergeThresholdMs) {
                     // Pause exceeded merge window -> finalize old session and start fresh
                     finalizeState(current, pausedAt)?.let { emitted += it }
-                    sessionsByPkg[packageName] = TrackState(
+                    val created = TrackState(
                         track = cleanTrack,
                         audioOutput = audioOutput,
                         accumulatedPlayedMs = 0L,
@@ -212,6 +247,8 @@ class MediaSessionAccumulator(
                         lastPlaybackPosMs = playbackPositionMs?.takeIf { it >= 0L },
                         liked = isLiked
                     )
+                    created.recordVolume(volumePct, volumeStep, volumeMax)
+                    sessionsByPkg[packageName] = created
                 } else {
                     // Still playing or resumed within the pause window -> seamlessly continue
                     if (current.playingSinceMs == null) {
@@ -220,6 +257,7 @@ class MediaSessionAccumulator(
                     current.pausedAtMs = null
                     current.audioOutput = audioOutput
                     if (isLiked) current.liked = true
+                    current.recordVolume(volumePct, volumeStep, volumeMax)
                     if (playbackPositionMs != null && playbackPositionMs >= 0L) {
                         current.lastPlaybackPosMs = playbackPositionMs
                     }
@@ -233,6 +271,7 @@ class MediaSessionAccumulator(
         } else if (isTerminalStop) {
             if (current != null) {
                 if (isLiked) current.liked = true
+                current.recordVolume(volumePct, volumeStep, volumeMax)
                 finalizeState(current, nowMs)?.let { emitted += it }
                 sessionsByPkg.remove(packageName)
             }
@@ -240,6 +279,7 @@ class MediaSessionAccumulator(
             // Paused or buffering: accumulate elapsed time and mark pausedAtMs
             if (current != null) {
                 if (isLiked) current.liked = true
+                current.recordVolume(volumePct, volumeStep, volumeMax)
                 val started = current.playingSinceMs
                 if (started != null) {
                     if (nowMs > started) {
@@ -312,6 +352,9 @@ class MediaSessionAccumulator(
         val intervals = if (state.intervals.isNotEmpty() && total == cappedTotal) {
             state.intervals + listOfNotNull(started?.takeIf { it < endTsMs }?.let { PlayedInterval(it, endTsMs) })
         } else emptyList()
+        val avgVol = if (state.volumeSamples > 0) {
+            (state.volumePctSum / state.volumeSamples).toInt().coerceIn(0, 100)
+        } else null
         return CompletedMediaSession(
             packageName = track.packageName,
             endTsMs = state.pausedAtMs ?: endTsMs,
@@ -323,6 +366,10 @@ class MediaSessionAccumulator(
                 trackDurMs = track.trackDurMs,
                 audioOut = state.audioOutput,
                 liked = state.liked,
+                volumePct = avgVol,
+                volumePeakPct = state.volumePeakPct,
+                volumeStep = state.lastVolumeStep,
+                volumeMax = state.lastVolumeMax,
                 intervals = intervals.takeIf { it.size > 1 }.orEmpty()
             )
         )

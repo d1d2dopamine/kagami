@@ -26,6 +26,9 @@ import dev.kagami.telemetry.data.repo.DaySummarySnapshot
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.diagnostics.PermissionAudit
 import dev.kagami.telemetry.diagnostics.PermissionInspector
+import dev.kagami.telemetry.sync.DualScreenAnalyzer
+import dev.kagami.telemetry.sync.DualScreenDaySplit
+import dev.kagami.telemetry.sync.PcActivityStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -44,12 +47,21 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class DayExtraTelemetry(
+    val landscapeMinutes: Int = 0,
+    val notificationPulses: Int = 0,
+    val firstAppLabel: String? = null,
+    val lastAppLabel: String? = null
+)
+
 data class HomeUiState(
     val selectedDate: LocalDate = LocalDate.now(),
     val isToday: Boolean = true,
     val daySummary: DaySummarySnapshot? = null,
     val baseline: BaselineComparison? = null,
     val dayScrollSummary: DailyScrollSummary? = null,
+    val dualScreenSplit: DualScreenDaySplit? = null,
+    val extraTelemetry: DayExtraTelemetry = DayExtraTelemetry(),
     val latestSnapshotMeta: DeviceSnapshotMeta? = null,
     val homePresence: HomePresenceSummary? = null,
     val syncStates: List<SyncStateEntity> = emptyList(),
@@ -64,7 +76,8 @@ class HomeViewModel(
     private val repository: TelemetryRepository,
     private val syncCoordinator: TelemetrySyncCoordinator,
     private val prefsStore: KagamiPrefsStore,
-    private val favoriteTracksStore: FavoriteTracksStore
+    private val favoriteTracksStore: FavoriteTracksStore,
+    private val pcActivityStore: PcActivityStore
 ) : ViewModel() {
 
     private var pinnedTodayDate: LocalDate = LocalDate.now()
@@ -123,8 +136,9 @@ class HomeViewModel(
         telemetryBundleFlow,
         chromeFlow,
         prefsStore.settings,
-        stableLiveMediaFlow
-    ) { bundle, chrome, settings, stableLive ->
+        stableLiveMediaFlow,
+        pcActivityStore.payload
+    ) { bundle, chrome, settings, stableLive, pcPayload ->
         val today = LocalDate.now()
         val isToday = chrome.date == today
         val rawSummary = bundle.day
@@ -187,12 +201,22 @@ class HomeViewModel(
             null
         }
 
+        val dualSplit = DualScreenAnalyzer.computeDaySplit(
+            dayRows = summary.dayRows,
+            pcDay = pcPayload?.days?.get(chrome.date.toString()),
+            dayStartMs = summary.dayStartMs,
+            dayEndMs = summary.dayEndMs
+        )
+        val extra = computeExtraTelemetry(summary.dayRows, pkgLabels)
+
         HomeUiState(
             selectedDate = chrome.date,
             isToday = isToday,
             daySummary = summary,
             baseline = bundle.baseline,
             dayScrollSummary = dayScroll,
+            dualScreenSplit = dualSplit,
+            extraTelemetry = extra,
             latestSnapshotMeta = DeviceSnapshotCollector.parseMeta(summary.latestDeviceSnapshot?.metaJson),
             homePresence = homePresence,
             syncStates = bundle.syncs,
@@ -296,12 +320,61 @@ class HomeViewModel(
         }
     }
 
+    private fun computeExtraTelemetry(
+        dayRows: List<DayTimelineEventRow>,
+        pkgLabels: Map<String, String>
+    ): DayExtraTelemetry {
+        var notifCount = 0
+        var firstApp: String? = null
+        var lastApp: String? = null
+        var landscapeMs = 0L
+        var landscapeStart: Long? = null
+
+        for (row in dayRows) {
+            when (row.kind) {
+                EventKind.NOTIFICATION_PULSE -> notifCount++
+                EventKind.ACTIVITY_PAUSED -> {
+                    val pkg = row.pkgName
+                    if (pkg != null && (row.valInt ?: 0L) >= 5_000L &&
+                        !dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage(pkg)
+                    ) {
+                        val lbl = (pkgLabels[pkg] ?: pkg.substringAfterLast('.')).lowercase()
+                        if (firstApp == null) firstApp = lbl
+                        lastApp = lbl
+                    }
+                }
+                EventKind.ORIENTATION_CHANGE -> {
+                    val orient = row.valInt ?: 0L
+                    if (orient == 2L && landscapeStart == null) {
+                        landscapeStart = row.tsMs
+                    } else if (orient == 1L && landscapeStart != null) {
+                        landscapeMs += (row.tsMs - landscapeStart).coerceIn(0L, 4L * 3_600_000L)
+                        landscapeStart = null
+                    }
+                }
+                EventKind.SCREEN_NON_INTERACTIVE -> {
+                    if (landscapeStart != null) {
+                        landscapeMs += (row.tsMs - landscapeStart).coerceIn(0L, 4L * 3_600_000L)
+                        landscapeStart = null
+                    }
+                }
+            }
+        }
+        return DayExtraTelemetry(
+            landscapeMinutes = (landscapeMs / 60_000L).toInt(),
+            notificationPulses = notifCount,
+            firstAppLabel = firstApp,
+            lastAppLabel = lastApp
+        )
+    }
+
     class Factory(
         private val context: Context,
         private val repository: TelemetryRepository,
         private val coordinator: TelemetrySyncCoordinator,
         private val prefsStore: KagamiPrefsStore,
-        private val favoriteTracksStore: FavoriteTracksStore
+        private val favoriteTracksStore: FavoriteTracksStore,
+        private val pcActivityStore: PcActivityStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -310,7 +383,8 @@ class HomeViewModel(
                 repository,
                 coordinator,
                 prefsStore,
-                favoriteTracksStore
+                favoriteTracksStore,
+                pcActivityStore
             ) as T
         }
     }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,15 +31,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.kagami.telemetry.data.profile.KagamiBadge
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
-import dev.kagami.telemetry.ui.components.KagamiBracketDirection
-import dev.kagami.telemetry.ui.components.KagamiDashedRule
-import dev.kagami.telemetry.ui.components.KagamiEditorialBracket
+import dev.kagami.telemetry.ui.components.Badge3DViewerSheet
+import dev.kagami.telemetry.ui.components.BadgeThumbnailTile
+import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
 import dev.kagami.telemetry.ui.components.KagamiListDivider
+import dev.kagami.telemetry.ui.components.KagamiMirrorCard
+import dev.kagami.telemetry.ui.components.KagamiPill
 import dev.kagami.telemetry.ui.components.KagamiSectionHeader
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.components.TrackCoverArt
@@ -57,58 +66,61 @@ fun ProfileScreen(
     val colors = LocalKagamiColors.current
     val portrait = state.portrait
     val weekDays = state.weekOverview?.summary?.days.orEmpty()
+    var onlyUnlockedBadges by rememberSaveable { mutableStateOf(false) }
+    var inspectedBadge by remember { mutableStateOf<KagamiBadge?>(null) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            horizontal = KagamiSpace.edge,
-            vertical = KagamiSpace.lg
-        ),
-        verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-    ) {
-        // 1. Minimal header
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Text(
-                    text = "профиль",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.ink,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                val trackedLabel = if (portrait != null && portrait.totalTrackedDays > 0) {
-                    TelemetryFormatters.formatDaysRu(portrait.totalTrackedDays)
-                } else {
-                    NA_LABEL
-                }
-                Text(
-                    text = trackedLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = PlexMonoFamily,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
-        }
+    val visibleBadges = remember(state.badges, onlyUnlockedBadges) {
+        if (onlyUnlockedBadges) state.badges.filter { it.unlocked } else state.badges
+    }
+    val unlockedCount = remember(state.badges) { state.badges.count { it.unlocked } }
 
-        // 2. Behavioral identity 2x2 grid (zero clipping, honest н/д)
-        item(key = "portrait_card") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = KagamiSpace.xs, vertical = KagamiSpace.sm),
-                    verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+    Box(modifier = modifier.fillMaxSize()) {
+        KagamiAuraHeaderBackdrop()
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                horizontal = KagamiSpace.edge,
+                vertical = KagamiSpace.lg
+            ),
+            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
+            // 1. Minimal header
+            item(key = "header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
                 ) {
+                    Text(
+                        text = "профиль",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    val trackedLabel = if (portrait != null && portrait.totalTrackedDays > 0) {
+                        TelemetryFormatters.formatDaysRu(portrait.totalTrackedDays)
+                    } else {
+                        NA_LABEL
+                    }
+                    Text(
+                        text = trackedLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = PlexMonoFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+            }
+
+            // 2. Behavioral identity 2x2 grid inside KagamiMirrorCard
+            item(key = "portrait_card") {
+                KagamiMirrorCard(emphasized = true) {
                     val chrono = portrait?.chronotype
                     val att = portrait?.attention
                     val mus = portrait?.music
@@ -135,6 +147,8 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    Spacer(Modifier.height(KagamiSpace.sm))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -164,162 +178,238 @@ fun ProfileScreen(
                         )
                     }
                 }
-                KagamiEditorialBracket(direction = KagamiBracketDirection.UP)
             }
-        }
 
-        // 3. 7-day rhythm matrix
-        item(key = "week_matrix") {
-            WeekRhythmMatrix(
-                days = weekDays,
-                onSelectDate = onSelectDateFromWeek
-            )
-        }
-
-        item(key = "div_music") { KagamiDashedRule() }
-
-        // 4. Music taste — editorial artist chips with micro-covers (distinct from Music tab list)
-        item(key = "music_taste") {
-            val mus = portrait?.music
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                KagamiSectionHeader(
-                    glyph = KagamiGlyph.VINYL,
-                    title = "музыкальный вкус",
-                    trailing = {
-                        Row(
-                            modifier = Modifier
-                                .clip(kagamiControlShape())
-                                .clickable(onClick = onOpenMusic)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "открыть",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            KagamiGlyphIcon(KagamiGlyph.ARROW_RIGHT, colors.accent, size = 13.dp)
-                        }
-                    }
-                )
-
-                val totalText = if (mus != null && mus.totalListeningMs > 0L) {
-                    TelemetryFormatters.formatDurationCompact(mus.totalListeningMs)
-                } else NA_LABEL
-                val freqText = if (mus != null && mus.activeMusicDays > 0) {
-                    val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                    "${mus.activeMusicDays} дн. · ~$avg/д"
-                } else NA_LABEL
-                val peakText = mus?.peakHour?.let {
-                    String.format(Locale.US, "%02d:00", it)
-                } ?: NA_LABEL
-                val catalogText = if (mus != null && mus.uniqueTracks > 0) {
-                    "${mus.uniqueTracks} трек. · ${mus.likedCount} люб."
-                } else NA_LABEL
-
-                KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("частота", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("каталог", catalogText, valueColor = if (catalogText != NA_LABEL) colors.ink else colors.faint)
-
-                val topArtists = mus?.topArtists.orEmpty().take(5)
-                if (topArtists.isNotEmpty()) {
-                    Spacer(Modifier.height(KagamiSpace.xs))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        topArtists.forEachIndexed { idx, artist ->
-                            val lead = artist.tracks.maxByOrNull { it.totalMs }
-                            val chipShape = kagamiCompactShape()
-                            Row(
-                                modifier = Modifier
-                                    .clip(chipShape)
-                                    .background(colors.panel)
-                                    .border(
-                                        width = 0.75.dp,
-                                        color = if (idx == 0) colors.accent.copy(alpha = 0.65f) else colors.line.copy(alpha = 0.5f),
-                                        shape = chipShape
-                                    )
-                                    .clickable(onClick = onOpenMusic)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                TrackCoverArt(
-                                    artist = lead?.artist ?: artist.name,
-                                    title = lead?.title,
-                                    packageName = lead?.packageName,
-                                    size = 20.dp
-                                )
+            // 3. Interactive 3D Badges Collection (Lane-inspired inspection, zero circulation)
+            if (state.badges.isNotEmpty()) {
+                item(key = "badges_collection") {
+                    Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+                        KagamiSectionHeader(
+                            glyph = KagamiGlyph.SPARK,
+                            title = "коллекция",
+                            trailing = {
                                 Text(
-                                    text = artist.name.lowercase(Locale.getDefault()),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.ink,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = TelemetryFormatters.formatDurationCompact(artist.totalMs),
-                                    style = MaterialTheme.typography.labelSmall.copy(
+                                    text = "$unlockedCount / ${state.badges.size}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = PlexMonoFamily,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = if (idx == 0) colors.accent else colors.muted,
+                                    color = if (unlockedCount > 0) colors.accent else colors.faint,
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KagamiPill(
+                                label = "все",
+                                selected = !onlyUnlockedBadges,
+                                onClick = { onlyUnlockedBadges = false }
+                            )
+                            KagamiPill(
+                                label = "получены ($unlockedCount)",
+                                selected = onlyUnlockedBadges,
+                                onClick = { onlyUnlockedBadges = true }
+                            )
+                        }
+
+                        if (visibleBadges.isEmpty()) {
+                            Text(
+                                text = "пока нет открытых бейджей",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.muted
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+                                visibleBadges.chunked(3).forEach { rowBadges ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                                    ) {
+                                        rowBadges.forEach { badge ->
+                                            BadgeThumbnailTile(
+                                                badge = badge,
+                                                onClick = { inspectedBadge = badge },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(3 - rowBadges.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "div_sleep_focus") { KagamiDashedRule() }
-
-        // 5. Sleep & focus profile metrics (short labels, zero clipping)
-        item(key = "sleep_focus_details") {
-            val chrono = portrait?.chronotype
-            val att = portrait?.attention
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                KagamiSectionHeader(
-                    glyph = KagamiGlyph.MOON,
-                    title = "сон и ритм"
+            // 4. 7-day rhythm matrix
+            item(key = "week_matrix") {
+                WeekRhythmMatrix(
+                    days = weekDays,
+                    onSelectDate = onSelectDateFromWeek
                 )
-                Spacer(Modifier.height(2.dp))
+            }
 
-                val bedText = chrono?.medianSleepStartMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
-                val wakeText = chrono?.medianWakeMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
-                val avgSleepText = chrono?.avgSleepMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                val peakActText = chrono?.peakActivityHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL
-                val avgScreenText = att?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                val nightShareText = att?.nightSharePct?.let { "$it%" } ?: NA_LABEL
+            // 5. Music taste — artist chips + volume stats inside Mirror Card
+            item(key = "music_taste") {
+                val mus = portrait?.music
+                KagamiMirrorCard {
+                    KagamiSectionHeader(
+                        glyph = KagamiGlyph.VINYL,
+                        title = "музыкальный вкус",
+                        trailing = {
+                            Row(
+                                modifier = Modifier
+                                    .clip(kagamiControlShape())
+                                    .clickable(onClick = onOpenMusic)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "открыть",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                KagamiGlyphIcon(KagamiGlyph.ARROW_RIGHT, colors.accent, size = 13.dp)
+                            }
+                        }
+                    )
+                    Spacer(Modifier.height(KagamiSpace.sm))
 
-                KagamiKeyValueRow("засыпание", bedText, valueColor = if (bedText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("подъём", wakeText, valueColor = if (wakeText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("средний сон", avgSleepText, valueColor = if (avgSleepText != NA_LABEL) colors.accent else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("экран / день", avgScreenText, valueColor = if (avgScreenText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("пик дня", peakActText, valueColor = if (peakActText != NA_LABEL) colors.ink else colors.faint)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("ночью (00–06)", nightShareText, valueColor = if (nightShareText != NA_LABEL) colors.ink else colors.faint)
+                    val totalText = if (mus != null && mus.totalListeningMs > 0L) {
+                        TelemetryFormatters.formatDurationCompact(mus.totalListeningMs)
+                    } else NA_LABEL
+                    val freqText = if (mus != null && mus.activeMusicDays > 0) {
+                        val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
+                        "${mus.activeMusicDays} дн. · ~$avg/д"
+                    } else NA_LABEL
+                    val peakText = mus?.peakHour?.let {
+                        String.format(Locale.US, "%02d:00", it)
+                    } ?: NA_LABEL
+                    val volumeText = when {
+                        state.avgMusicVolumePct != null && state.peakMusicVolumePct != null ->
+                            "ср. ${state.avgMusicVolumePct}% · пик ${state.peakMusicVolumePct}%"
+                        state.avgMusicVolumePct != null -> "${state.avgMusicVolumePct}%"
+                        else -> NA_LABEL
+                    }
+                    val catalogText = if (mus != null && mus.uniqueTracks > 0) {
+                        "${mus.uniqueTracks} трек. · ${mus.likedCount} люб."
+                    } else NA_LABEL
+
+                    KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("частота", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("громкость", volumeText, valueColor = if (volumeText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("каталог", catalogText, valueColor = if (catalogText != NA_LABEL) colors.ink else colors.faint)
+
+                    val topArtists = mus?.topArtists.orEmpty().take(5)
+                    if (topArtists.isNotEmpty()) {
+                        Spacer(Modifier.height(KagamiSpace.sm))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            topArtists.forEachIndexed { idx, artist ->
+                                val lead = artist.tracks.maxByOrNull { it.totalMs }
+                                val chipShape = kagamiCompactShape()
+                                Row(
+                                    modifier = Modifier
+                                        .clip(chipShape)
+                                        .background(colors.background.copy(alpha = 0.65f))
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = if (idx == 0) colors.accent.copy(alpha = 0.65f) else colors.line.copy(alpha = 0.5f),
+                                            shape = chipShape
+                                        )
+                                        .clickable(onClick = onOpenMusic)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TrackCoverArt(
+                                        artist = lead?.artist ?: artist.name,
+                                        title = lead?.title,
+                                        packageName = lead?.packageName,
+                                        size = 20.dp
+                                    )
+                                    Text(
+                                        text = artist.name.lowercase(Locale.getDefault()),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = TelemetryFormatters.formatDurationCompact(artist.totalMs),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = PlexMonoFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (idx == 0) colors.accent else colors.muted,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Sleep & focus profile metrics inside Mirror Card
+            item(key = "sleep_focus_details") {
+                val chrono = portrait?.chronotype
+                val att = portrait?.attention
+                KagamiMirrorCard {
+                    KagamiSectionHeader(
+                        glyph = KagamiGlyph.MOON,
+                        title = "сон и ритм"
+                    )
+                    Spacer(Modifier.height(KagamiSpace.sm))
+
+                    val bedText = chrono?.medianSleepStartMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
+                    val wakeText = chrono?.medianWakeMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
+                    val avgSleepText = chrono?.avgSleepMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
+                    val peakActText = chrono?.peakActivityHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL
+                    val avgScreenText = att?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
+                    val nightShareText = att?.nightSharePct?.let { "$it%" } ?: NA_LABEL
+
+                    KagamiKeyValueRow("засыпание", bedText, valueColor = if (bedText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("подъём", wakeText, valueColor = if (wakeText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("средний сон", avgSleepText, valueColor = if (avgSleepText != NA_LABEL) colors.accent else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("экран / день", avgScreenText, valueColor = if (avgScreenText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("пик дня", peakActText, valueColor = if (peakActText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("ночью (00–06)", nightShareText, valueColor = if (nightShareText != NA_LABEL) colors.ink else colors.faint)
+                }
+            }
+
+            item(key = "bottom_pad") {
+                Spacer(Modifier.height(KagamiSpace.lg))
             }
         }
+    }
 
-        item(key = "bottom_pad") {
-            Spacer(Modifier.height(KagamiSpace.lg))
-        }
+    inspectedBadge?.let { badge ->
+        Badge3DViewerSheet(
+            badge = badge,
+            onDismiss = { inspectedBadge = null }
+        )
     }
 }
 
@@ -336,7 +426,7 @@ private fun PortraitTile(
     Column(
         modifier = modifier
             .clip(kagamiControlShape())
-            .background(colors.panel)
+            .background(colors.background.copy(alpha = 0.60f))
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {

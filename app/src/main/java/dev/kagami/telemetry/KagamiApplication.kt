@@ -41,8 +41,18 @@ class KagamiApplication : Application() {
     }
     val vespianBridge: VespianBridgeClient by lazy { VespianBridgeClient(this, database) }
     val lanSyncStore: LanSyncStore by lazy { LanSyncStore(this) }
+    val pcActivityStore: dev.kagami.telemetry.sync.PcActivityStore by lazy {
+        dev.kagami.telemetry.sync.PcActivityStore(this)
+    }
     val lanSyncClient: LanSyncClient by lazy {
-        LanSyncClient(this, database, lanSyncStore, vespianBridge, prefsStore = prefsStore)
+        LanSyncClient(
+            this,
+            database,
+            lanSyncStore,
+            vespianBridge,
+            prefsStore = prefsStore,
+            pcActivityStore = pcActivityStore
+        )
     }
     val backupManager: BackupTransferManager by lazy {
         BackupTransferManager(this, database, repository, coldArchiver, vespianBridge, prefsStore)

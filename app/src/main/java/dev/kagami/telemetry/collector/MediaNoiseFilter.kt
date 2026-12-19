@@ -106,10 +106,10 @@ object MediaNoiseFilter {
         if (!isMessengerPackage(pkgName)) return false
 
         // Timestamp in artist/subtitle (classic Telegram voice note metadata)
-        if (cleanArtist.isNotEmpty() && TIMESTAMP_SUBTITLE_REGEX.containsMatchIn(cleanArtist)) {
+        if (lowerArtist.isNotEmpty() && TIMESTAMP_SUBTITLE_REGEX.containsMatchIn(lowerArtist)) {
             return true
         }
-        if (cleanTitle.isNotEmpty() && TIMESTAMP_SUBTITLE_REGEX.containsMatchIn(cleanTitle)) {
+        if (lowerTitle.isNotEmpty() && TIMESTAMP_SUBTITLE_REGEX.containsMatchIn(lowerTitle)) {
             return true
         }
 

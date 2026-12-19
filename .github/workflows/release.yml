@@ -40,6 +40,9 @@ jobs:
       - name: Build APK
         run: gradle --no-daemon --stacktrace assembleDebug
 
+      - name: Verify frozen Room v1 schema
+        run: python3 tools/verify_room_schema.py
+
       - name: Sign APK and verify the update certificate
         env:
           KAGAMI_KEYSTORE_BASE64: ${{ secrets.KAGAMI_KEYSTORE_BASE64 }}

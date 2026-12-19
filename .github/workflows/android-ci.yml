@@ -59,6 +59,9 @@ jobs:
           fi
           echo "Privacy gate passed: LAN-only networkSecurityConfig active, no forbidden FGS/location/accessibility."
 
+      - name: Verify frozen Room v1 schema
+        run: python3 tools/verify_room_schema.py
+
       - name: Sign APK and verify the update certificate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:

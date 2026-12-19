@@ -10,6 +10,7 @@ import dev.kagami.telemetry.data.music.ListeningLibrary
 import dev.kagami.telemetry.data.music.ListeningSession
 import dev.kagami.telemetry.data.music.TrackOrder
 import dev.kagami.telemetry.data.music.rankArtists
+import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.home.DayExtraTelemetry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -180,5 +181,19 @@ class V010AnalyticsTest {
         assertEquals(30, vol.speakerAvgPct)
         assertEquals(80, vol.dayAvgPct)
         assertEquals(30, vol.nightAvgPct)
+    }
+
+    @Test
+    fun baselineHintIsHumanReadableForTodayAndPastDays() {
+        val h = 3_600_000L
+        val m = 60_000L
+        // Unfinished today at 03:45 AM with 20m screen time vs 5h30m average: calm reference, NOT "-5ч 10м"
+        assertEquals("обычно 5ч 30м", TelemetryFormatters.formatBaselineHint(20 * m, 5 * h + 30 * m, isToday = true))
+        // Today already above daily average
+        assertEquals("+45м выше обычного", TelemetryFormatters.formatBaselineHint(6 * h + 15 * m, 5 * h + 30 * m, isToday = true))
+        // Finished past day
+        assertEquals("−1ч 30м от обычного", TelemetryFormatters.formatBaselineHint(4 * h, 5 * h + 30 * m, isToday = false))
+        assertEquals("+1ч к обычному", TelemetryFormatters.formatBaselineHint(6 * h + 30 * m, 5 * h + 30 * m, isToday = false))
+        assertEquals("как обычно", TelemetryFormatters.formatBaselineHint(5 * h + 25 * m, 5 * h + 30 * m, isToday = false))
     }
 }

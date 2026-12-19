@@ -14,10 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import dev.kagami.telemetry.data.profile.KagamiBadge
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
+import dev.kagami.telemetry.data.profile.ProfilePortrait
 import dev.kagami.telemetry.ui.components.Badge3DViewerSheet
 import dev.kagami.telemetry.ui.components.BadgeThumbnailTile
 import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
@@ -55,6 +60,8 @@ import dev.kagami.telemetry.ui.theme.kagamiControlShape
 import java.time.LocalDate
 import java.util.Locale
 
+private enum class PortraitTopic { CHRONOTYPE, FOCUS, MUSIC, MOVEMENT }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
@@ -68,6 +75,7 @@ fun ProfileScreen(
     val weekDays = state.weekOverview?.summary?.days.orEmpty()
     var onlyUnlockedBadges by rememberSaveable { mutableStateOf(false) }
     var inspectedBadge by remember { mutableStateOf<KagamiBadge?>(null) }
+    var inspectedTopic by remember { mutableStateOf<PortraitTopic?>(null) }
 
     val visibleBadges = remember(state.badges, onlyUnlockedBadges) {
         if (onlyUnlockedBadges) state.badges.filter { it.unlocked } else state.badges
@@ -136,6 +144,7 @@ fun ProfileScreen(
                             value = chrono?.label ?: NA_LABEL,
                             detail = chrono?.detail ?: NA_LABEL,
                             active = chrono?.hasData == true,
+                            onClick = { inspectedTopic = PortraitTopic.CHRONOTYPE },
                             modifier = Modifier.weight(1f)
                         )
                         PortraitTile(
@@ -144,6 +153,7 @@ fun ProfileScreen(
                             value = att?.label ?: NA_LABEL,
                             detail = att?.detail ?: NA_LABEL,
                             active = att?.hasData == true,
+                            onClick = { inspectedTopic = PortraitTopic.FOCUS },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -160,13 +170,14 @@ fun ProfileScreen(
                             value = mus?.label ?: NA_LABEL,
                             detail = mus?.detail ?: NA_LABEL,
                             active = mus?.hasData == true,
+                            onClick = { inspectedTopic = PortraitTopic.MUSIC },
                             modifier = Modifier.weight(1f)
                         )
                         val stepsValue = mov?.avgStepsPerDay?.let {
-                            "${TelemetryFormatters.formatCount(it)}/д"
+                            TelemetryFormatters.formatCount(it)
                         } ?: NA_LABEL
                         val stepsDetail = mov?.bestDaySteps?.let {
-                            "макс. ${TelemetryFormatters.formatCount(it)}"
+                            "шагов/д · макс. ${TelemetryFormatters.formatCount(it)}"
                         } ?: "нужно 2 дня"
                         PortraitTile(
                             glyph = KagamiGlyph.FOOTSTEPS,
@@ -174,6 +185,7 @@ fun ProfileScreen(
                             value = stepsValue,
                             detail = stepsDetail,
                             active = mov?.hasData == true,
+                            onClick = { inspectedTopic = PortraitTopic.MOVEMENT },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -287,7 +299,7 @@ fun ProfileScreen(
                     } else NA_LABEL
                     val freqText = if (mus != null && mus.activeMusicDays > 0) {
                         val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                        "${mus.activeMusicDays} дн. · ~$avg/д"
+                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)} · ~$avg в день"
                     } else NA_LABEL
                     val peakText = mus?.peakHour?.let {
                         String.format(Locale.US, "%02d:00", it)
@@ -295,22 +307,22 @@ fun ProfileScreen(
                     val vol = mus?.volumeProfile
                     val volumeText = when {
                         vol != null && vol.avgPct != null && vol.peakPct != null ->
-                            "ср. ${vol.avgPct}% · пик ${vol.peakPct}%"
+                            "в среднем ${vol.avgPct}% · пик ${vol.peakPct}%"
                         state.avgMusicVolumePct != null && state.peakMusicVolumePct != null ->
-                            "ср. ${state.avgMusicVolumePct}% · пик ${state.peakMusicVolumePct}%"
+                            "в среднем ${state.avgMusicVolumePct}% · пик ${state.peakMusicVolumePct}%"
                         state.avgMusicVolumePct != null -> "${state.avgMusicVolumePct}%"
                         else -> NA_LABEL
                     }
                     val volumeSplitText = buildList {
-                        vol?.headphonesAvgPct?.let { add("наушн. $it%") }
-                        vol?.speakerAvgPct?.let { add("динам. $it%") }
+                        vol?.headphonesAvgPct?.let { add("наушники $it%") }
+                        vol?.speakerAvgPct?.let { add("динамик $it%") }
                     }.joinToString(" · ").ifEmpty { null }
                     val volumeDayNightText = buildList {
-                        vol?.dayAvgPct?.let { add("день $it%") }
-                        vol?.nightAvgPct?.let { add("ночь $it%") }
+                        vol?.dayAvgPct?.let { add("днём $it%") }
+                        vol?.nightAvgPct?.let { add("ночью $it%") }
                     }.joinToString(" · ").ifEmpty { null }
                     val catalogText = if (mus != null && mus.uniqueTracks > 0) {
-                        "${mus.uniqueTracks} трек. · ${mus.likedCount} люб."
+                        "${mus.uniqueTracks} треков · ${mus.likedCount} любимых"
                     } else NA_LABEL
 
                     KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
@@ -324,7 +336,7 @@ fun ProfileScreen(
                     }
                     if (volumeDayNightText != null) {
                         KagamiListDivider(verticalPadding = 0.dp)
-                        KagamiKeyValueRow("громк. ритм", volumeDayNightText, valueColor = colors.muted)
+                        KagamiKeyValueRow("днём и ночью", volumeDayNightText, valueColor = colors.muted)
                     }
                     KagamiListDivider(verticalPadding = 0.dp)
                     KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
@@ -430,6 +442,199 @@ fun ProfileScreen(
             onDismiss = { inspectedBadge = null }
         )
     }
+
+    inspectedTopic?.let { topic ->
+        PortraitInsightSheet(
+            topic = topic,
+            portrait = portrait,
+            onDismiss = { inspectedTopic = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PortraitInsightSheet(
+    topic: PortraitTopic,
+    portrait: ProfilePortrait?,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.panel,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = KagamiSpace.edge, vertical = KagamiSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
+            when (topic) {
+                PortraitTopic.CHRONOTYPE -> {
+                    val c = portrait?.chronotype
+                    SheetTopicHeader(
+                        glyph = KagamiGlyph.MOON,
+                        title = "хронотип",
+                        value = c?.label ?: NA_LABEL
+                    )
+                    Text(
+                        text = "Определяется по обычному времени засыпания за последние ночи: «сова» — после 01:00, «поздний» — 23:30–01:00, «ровный» — до 23:30, «жаворонок» — до 21:30 с ранним подъёмом.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(kagamiControlShape())
+                            .background(colors.background.copy(alpha = 0.55f))
+                            .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.xs)
+                    ) {
+                        KagamiKeyValueRow("обычно засыпаете", c?.medianSleepStartMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("обычно встаёте", c?.medianWakeMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("средняя длительность", c?.avgSleepMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("пик активности", c?.peakActivityHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("ночей в расчёте", "${c?.sampleNights ?: 0} (нужно от ${ProfileInsightsEngine.MIN_NIGHTS_FOR_CHRONOTYPE})")
+                    }
+                }
+                PortraitTopic.FOCUS -> {
+                    val a = portrait?.attention
+                    SheetTopicHeader(
+                        glyph = KagamiGlyph.SPARK,
+                        title = "фокус и стиль внимания",
+                        value = a?.label ?: NA_LABEL
+                    )
+                    Text(
+                        text = "Показывает, как часто вы переключаетесь между приложениями за час экрана и сколько длится один непрерывный заход. «Глубокий» — заход от 6 мин и до 18 смен/ч, «рваный» — короткие заходы до 2 мин или от 36 смен/ч.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(kagamiControlShape())
+                            .background(colors.background.copy(alpha = 0.55f))
+                            .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.xs)
+                    ) {
+                        KagamiKeyValueRow("смен приложений в час", a?.avgSwitchesPerHour?.let { "$it / час" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("входов в телефон в день", a?.avgUnlocksPerDay?.let { "$it раз" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("средняя длина захода", a?.avgSessionMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("экранное время в день", a?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("доля ночью (00–06)", a?.nightSharePct?.let { "$it%" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("дней в расчёте", "${a?.sampleDays ?: 0}")
+                    }
+                }
+                PortraitTopic.MUSIC -> {
+                    val m = portrait?.music
+                    SheetTopicHeader(
+                        glyph = KagamiGlyph.VINYL,
+                        title = "профиль в музыке",
+                        value = m?.label ?: NA_LABEL
+                    )
+                    Text(
+                        text = "Считается по повторам, времени суток и разнообразию треков: «репитер» — любите гонять одни треки по кругу, «ночной» — более 42% музыки после 22:00, «искатель» — много новых уникальных треков, «марафон» — от часа в день.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(kagamiControlShape())
+                            .background(colors.background.copy(alpha = 0.55f))
+                            .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.xs)
+                    ) {
+                        KagamiKeyValueRow("всего прослушано", m?.totalListeningMs?.takeIf { it > 0L }?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("повторов на трек", m?.repeatRatio?.let { "${it}×" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("уникальных треков", if ((m?.uniqueTracks ?: 0) > 0) "${m?.uniqueTracks}" else NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("пиковый час", m?.peakHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("активных дней", if ((m?.activeMusicDays ?: 0) > 0) "${m?.activeMusicDays}" else NA_LABEL)
+                    }
+                }
+                PortraitTopic.MOVEMENT -> {
+                    val mv = portrait?.movement
+                    SheetTopicHeader(
+                        glyph = KagamiGlyph.FOOTSTEPS,
+                        title = "движение и шаги",
+                        value = mv?.avgStepsPerDay?.let { "${TelemetryFormatters.formatCount(it)} / день" } ?: NA_LABEL
+                    )
+                    Text(
+                        text = "Данные читаются разово напрямую из встроенного аппаратного шагомера Android без фонового GPS и без расхода батареи.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(kagamiControlShape())
+                            .background(colors.background.copy(alpha = 0.55f))
+                            .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.xs)
+                    ) {
+                        KagamiKeyValueRow("в среднем за день", mv?.avgStepsPerDay?.let { "${TelemetryFormatters.formatCount(it)} шагов" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("лучший день", mv?.bestDaySteps?.let { "${TelemetryFormatters.formatCount(it)} шагов" } ?: NA_LABEL)
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("дней с замерами", "${mv?.sampleDays ?: 0}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTopicHeader(
+    glyph: KagamiGlyph,
+    title: String,
+    value: String
+) {
+    val colors = LocalKagamiColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            KagamiGlyphIcon(glyph = glyph, color = colors.accent, accentColor = colors.accent, size = 16.dp)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = PlexMonoFamily,
+                fontFeatureSettings = "tnum"
+            ),
+            color = colors.accent,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }
 
 @Composable
@@ -439,6 +644,7 @@ private fun PortraitTile(
     value: String,
     detail: String,
     active: Boolean,
+    onClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
@@ -446,6 +652,7 @@ private fun PortraitTile(
         modifier = modifier
             .clip(kagamiControlShape())
             .background(colors.background.copy(alpha = 0.60f))
+            .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {

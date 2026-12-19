@@ -223,39 +223,54 @@ fun HomeScreen(
             item(key = "hero_mirror_day") {
                 KagamiMirrorCard(emphasized = true) {
                     val currentScreenMs = attention?.screenTimeMs ?: 0L
-                    val screenDeltaLabel = state.baseline?.let { base ->
-                        if (currentScreenMs > 0L) {
-                            TelemetryFormatters.formatDeltaDuration(base.screenTimeDeltaMs(currentScreenMs))
+                    val baselineHint = state.baseline?.let { base ->
+                        if (currentScreenMs > 0L || state.isToday) {
+                            TelemetryFormatters.formatBaselineHint(
+                                currentMs = currentScreenMs,
+                                avgMs = base.avgScreenTimeMs,
+                                isToday = state.isToday
+                            )
                         } else null
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = TelemetryFormatters.formatDuration(currentScreenMs),
-                            style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                            color = colors.ink,
+                            text = if (state.isToday) "экран сегодня" else "экран за день",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (screenDeltaLabel != null) {
+                        if (baselineHint != null) {
                             val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
+                            val isCalmLower = !state.isToday && deltaMs < -10L * 60_000L
                             Text(
-                                text = screenDeltaLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(
+                                text = baselineHint,
+                                style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = PlexMonoFamily,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = if (deltaMs < -5L * 60_000L) colors.ok else colors.muted,
+                                color = if (isCalmLower) colors.ok else colors.muted,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    Text(
+                        text = TelemetryFormatters.formatDuration(currentScreenMs),
+                        style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
+                    )
 
                     val sleep = attention?.sleepEstimate
                     if (sleep != null) {
@@ -270,9 +285,11 @@ fun HomeScreen(
                                 size = 14.dp
                             )
                             val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
-                            val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
+                            val nightNote = if (sleep.nightChecksCount > 0) {
+                                " · ${TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)}"
+                            } else ""
                             Text(
-                                text = "$sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
+                                text = "сон $sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = PlexMonoFamily,
                                     fontFeatureSettings = "tnum"
@@ -304,7 +321,7 @@ fun HomeScreen(
                     ) {
                         QuietFigure(
                             value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
-                            label = "разбл.",
+                            label = "входы",
                             modifier = Modifier.weight(1f)
                         )
                         QuietFigure(
@@ -318,7 +335,7 @@ fun HomeScreen(
                             value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
                                 "${attention?.switchesPerHour}"
                             } else "0",
-                            label = "перекл.",
+                            label = "смены/ч",
                             modifier = Modifier.weight(1f)
                         )
                         QuietFigure(
@@ -331,14 +348,14 @@ fun HomeScreen(
                     // Expanded passive telemetry strip — tap to open DayEnvironmentSheet ("среда и железо дня")
                     val env = state.dayEnvironment
                     val sensorBits = buildList {
-                        env.latestMediaVolPct?.let { add("громк. $it%") }
+                        env.latestMediaVolPct?.let { add("звук $it%") }
                         (env.latestLux ?: env.avgLux)?.let { add("$it lux") }
                         (env.peakChargeWatts ?: env.avgDischargeWatts)?.let {
                             add(String.format(Locale.US, "%.1f Вт", it))
                         }
                         if (env.totalTrafficMb > 0) add("${env.totalTrafficMb} МБ")
-                        if (env.landscapeMinutes > 0) add("гориз. ${env.landscapeMinutes}м")
-                        if (env.notificationPulses > 0) add("увед. ${env.notificationPulses}")
+                        if (env.landscapeMinutes > 0) add("горизонт ${env.landscapeMinutes}м")
+                        if (env.notificationPulses > 0) add("${env.notificationPulses} увед.")
                     }
                     if (env.hasAnyData && sensorBits.isNotEmpty()) {
                         Spacer(Modifier.height(KagamiSpace.md))

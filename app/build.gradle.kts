@@ -19,8 +19,8 @@ android {
         applicationId = "dev.kagami.telemetry"
         minSdk = 31
         targetSdk = 36
-        versionCode = 116
-        versionName = "0.10.0"
+        versionCode = 117
+        versionName = "0.10.1"
 
         buildConfigField("String", "GIT_SHA", "\"$buildGitSha\"")
 

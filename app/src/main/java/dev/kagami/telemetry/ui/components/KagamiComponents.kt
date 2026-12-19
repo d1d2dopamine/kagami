@@ -731,4 +731,49 @@ object TelemetryFormatters {
         val sign = if (deltaSteps > 0) "+" else "−"
         return "$sign${formatCount(abs)} к ср."
     }
+
+    /**
+     * Human-readable comparison against the user's multi-day average screen time.
+     * For an unfinished "today", shows the usual daily reference unless already exceeded
+     * (never shows a confusing "-5ч 8м" at 3 AM against a full 24h average).
+     */
+    fun formatBaselineHint(currentMs: Long, avgMs: Long, isToday: Boolean): String? {
+        if (avgMs <= 0L) return null
+        if (isToday) {
+            val overMs = currentMs - avgMs
+            return if (overMs >= 10L * 60_000L) {
+                "+${formatDurationCompact(overMs)} выше обычного"
+            } else {
+                "обычно ${formatDurationCompact(avgMs)}"
+            }
+        }
+        val deltaMs = currentMs - avgMs
+        val absMin = kotlin.math.abs(deltaMs) / 60_000L
+        if (absMin < 10L) return "как обычно"
+        return if (deltaMs > 0L) {
+            "+${formatDurationCompact(deltaMs)} к обычному"
+        } else {
+            "−${formatDurationCompact(-deltaMs)} от обычного"
+        }
+    }
+
+    fun formatWakeupsRu(count: Int): String {
+        val word = when {
+            count % 100 in 11..14 -> "просыпаний"
+            count % 10 == 1 -> "просыпание"
+            count % 10 in 2..4 -> "просыпания"
+            else -> "просыпаний"
+        }
+        return "$count $word"
+    }
+
+    fun formatEntriesRu(count: Int): String {
+        val word = when {
+            count % 100 in 11..14 -> "входов"
+            count % 10 == 1 -> "вход"
+            count % 10 in 2..4 -> "входа"
+            else -> "входов"
+        }
+        return "$count $word"
+    }
 }

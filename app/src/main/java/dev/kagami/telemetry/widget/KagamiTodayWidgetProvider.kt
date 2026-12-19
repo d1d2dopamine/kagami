@@ -122,8 +122,8 @@ object KagamiTodayWidgetUpdater {
         )
 
         val screenText = TelemetryFormatters.formatDurationCompact(screenTimeMs)
-        val stepsText = "${TelemetryFormatters.formatCount(steps)} шаг."
-        val metaText = if (unlocks > 0) "kagami · $unlocks разбл." else "kagami · сегодня"
+        val stepsText = "${TelemetryFormatters.formatCount(steps)} шагов"
+        val metaText = if (unlocks > 0) "kagami · ${TelemetryFormatters.formatEntriesRu(unlocks)}" else "kagami · сегодня"
 
         for (id in ids) {
             val views = RemoteViews(context.packageName, R.layout.widget_kagami_today).apply {

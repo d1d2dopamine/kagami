@@ -29,6 +29,7 @@ data class AttentionProfileInsight(
     val label: String,
     val detail: String,
     val avgScreenTimeMs: Long? = null,
+    val avgSessionMs: Long? = null,
     val avgUnlocksPerDay: Int? = null,
     val avgSwitchesPerHour: Double? = null,
     val nightSharePct: Int? = null,
@@ -165,7 +166,7 @@ object ProfileInsightsEngine {
             else -> "ровный"
         }
 
-        val detail = "${formatClockMin(medStartClock)}–${formatClockMin(medWakeClock)}"
+        val detail = "сон ${formatClockMin(medStartClock)}–${formatClockMin(medWakeClock)}"
 
         return ChronotypeInsight(
             label = label,
@@ -208,12 +209,18 @@ object ProfileInsightsEngine {
             avgSessionMs < 2L * 60_000L || switchesPerHour >= 36.0 -> "рваный"
             else -> "ровный"
         }
-        val detail = "$switchesPerHour/ч · $avgUnlocks/д"
+        val avgSessionMin = (avgSessionMs / 60_000L).toInt()
+        val detail = if (avgSessionMin >= 1) {
+            "заход ~${avgSessionMin}м · ${switchesPerHour.roundToInt()} смен/ч"
+        } else {
+            "${switchesPerHour.roundToInt()} смен/ч"
+        }
 
         return AttentionProfileInsight(
             label = label,
             detail = detail,
             avgScreenTimeMs = avgScreenMs,
+            avgSessionMs = avgSessionMs,
             avgUnlocksPerDay = avgUnlocks,
             avgSwitchesPerHour = switchesPerHour,
             nightSharePct = nightPct,
@@ -273,15 +280,14 @@ object ProfileInsightsEngine {
         }
 
         val freqNote = if (observedDays > 0) {
-            "${library.activeDays}/$observedDays дн."
+            "${library.activeDays} из $observedDays дн."
         } else {
             "${library.activeDays} дн."
         }
-        val peakNote = peakHour?.let { " · ${String.format(Locale.US, "%02d:00", it)}" }.orEmpty()
 
         return MusicPersonaInsight(
             label = label,
-            detail = "$freqNote$peakNote",
+            detail = freqNote,
             totalListeningMs = library.totalMs,
             activeMusicDays = library.activeDays,
             observedDays = observedDays,

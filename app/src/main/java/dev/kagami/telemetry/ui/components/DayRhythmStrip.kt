@@ -295,8 +295,8 @@ private fun HourInspectorDetails(
             if (overlapHourMs >= 60_000L) {
                 add("вместе ${TelemetryFormatters.formatDurationCompact(overlapHourMs)}")
             }
-            if (bucket.unlocks > 0) add("${bucket.unlocks} разбл.")
-            if (bucket.steps > 0) add("${TelemetryFormatters.formatCount(bucket.steps)} шаг.")
+            if (bucket.unlocks > 0) add(TelemetryFormatters.formatEntriesRu(bucket.unlocks))
+            if (bucket.steps > 0) add("${TelemetryFormatters.formatCount(bucket.steps)} шагов")
             if (bucket.mediaMs >= 60_000L) {
                 add("аудио ${TelemetryFormatters.formatDurationCompact(bucket.mediaMs)}")
             }

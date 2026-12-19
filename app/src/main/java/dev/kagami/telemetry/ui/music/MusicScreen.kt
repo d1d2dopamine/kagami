@@ -235,7 +235,7 @@ fun MusicScreen(
                             )
                             if (volProfile.hasData) {
                                 val volLabel = buildString {
-                                    append("ср. ${volProfile.avgPct}%")
+                                    append("звук ${volProfile.avgPct}%")
                                     volProfile.peakPct?.let { append(" · пик $it%") }
                                 }
                                 Text(
@@ -264,8 +264,8 @@ fun MusicScreen(
                         )
                         if (volProfile.headphonesAvgPct != null || volProfile.speakerAvgPct != null) {
                             val splitBits = buildList {
-                                volProfile.headphonesAvgPct?.let { add("наушн. $it%") }
-                                volProfile.speakerAvgPct?.let { add("динам. $it%") }
+                                volProfile.headphonesAvgPct?.let { add("наушники $it%") }
+                                volProfile.speakerAvgPct?.let { add("динамик $it%") }
                                 volProfile.nightAvgPct?.let { add("ночью $it%") }
                             }
                             if (splitBits.isNotEmpty()) {
@@ -380,7 +380,7 @@ fun MusicScreen(
                                 TrackOrder.TIME to "время",
                                 TrackOrder.COUNT to "запуски",
                                 TrackOrder.RECENT to "недавние",
-                                TrackOrder.LOUDEST to "громк."
+                                TrackOrder.LOUDEST to "звук"
                             ),
                             selected = order,
                             onSelect = { order = it }
@@ -704,7 +704,7 @@ private fun TrackHistory(
                 }
                 val volHint = track.avgVolumePct?.let { avg ->
                     val peak = track.peakVolumePct?.takeIf { it > avg }?.let { "/$it%" } ?: "%"
-                    " · громк. $avg$peak"
+                    " · звук $avg$peak"
                 }.orEmpty()
                 Text(
                     text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков") + volHint,
@@ -733,7 +733,7 @@ private fun TrackHistory(
                             softWrap = false
                         )
                         val sessionMeta = buildList {
-                            session.volumePct?.let { add("громк. $it%") }
+                            session.volumePct?.let { add("звук $it%") }
                             session.audioOut?.takeIf { it.isNotBlank() }?.let { add(it) }
                             if (!session.startedHere) add("начался раньше")
                             if (session.continues) add("продолжился дальше")

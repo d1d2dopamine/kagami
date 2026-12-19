@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,8 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -71,9 +76,11 @@ import dev.kagami.telemetry.ui.profile.ProfileViewModel
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.KagamiTheme
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
+import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 import dev.kagami.telemetry.ui.theme.kagamiControlShape
 import dev.kagami.telemetry.update.UpdateDownload
 import dev.kagami.telemetry.update.UpdateLogic
+import dev.kagami.telemetry.widget.KagamiTodayWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -234,6 +241,12 @@ private fun KagamiRootApp(
                             onOpenOnboarding = { showOnboarding = true },
                             onSaveMoodTag = { e, a, f, tags, note ->
                                 homeViewModel.saveMoodTag(e, a, f, tags, note)
+                            },
+                            onInspectApp = { pkg, label ->
+                                homeViewModel.analyzeAppDeepDive(pkg, label)
+                            },
+                            onToggleScrollWatchlist = { pkg ->
+                                homeViewModel.toggleScrollWatchlistPackage(pkg)
                             }
                         )
                     }
@@ -335,6 +348,7 @@ private fun OnboardingRoute(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val healthViewModel: HealthViewModel = viewModel(
         factory = HealthViewModel.Factory(
             context,
@@ -392,6 +406,7 @@ private fun SystemRoute(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val healthViewModel: HealthViewModel = viewModel(
         factory = HealthViewModel.Factory(
             context,
@@ -431,8 +446,14 @@ private fun SystemRoute(
     HealthScreen(
         state = healthState,
         settings = settings,
-        onSelectPalette = { app.prefsStore.setPalette(it) },
-        onSetGreyLighting = { app.prefsStore.setUseGreyLighting(it) },
+        onSelectPalette = {
+            app.prefsStore.setPalette(it)
+            scope.launch(Dispatchers.IO) { runCatching { KagamiTodayWidgetUpdater.refreshAll(context) } }
+        },
+        onSetGreyLighting = {
+            app.prefsStore.setUseGreyLighting(it)
+            scope.launch(Dispatchers.IO) { runCatching { KagamiTodayWidgetUpdater.refreshAll(context) } }
+        },
         onSetRoundedCorners = { app.prefsStore.setRoundedCorners(it) },
         onSetRecordingModeEnabled = { app.prefsStore.setRecordingModeEnabled(it) },
         onSetNotificationCountEnabled = { app.prefsStore.setNotificationCountEnabled(it) },
@@ -516,21 +537,42 @@ private fun KagamiBottomBar(
     onSelect: (KagamiTab) -> Unit
 ) {
     val colors = LocalKagamiColors.current
-    val shape = kagamiControlShape()
-    Column(
+    val rounded = LocalKagamiRounded.current
+    val dockShape = if (rounded) RoundedCornerShape(22.dp) else RoundedCornerShape(0.dp)
+    val pillShape = if (rounded) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp)
+    val dockBorder = Brush.verticalGradient(
+        colors = listOf(
+            colors.ink.copy(alpha = 0.14f),
+            colors.line.copy(alpha = 0.22f),
+            ComposeColor.Transparent
+        )
+    )
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.background)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        ComposeColor.Transparent,
+                        colors.background.copy(alpha = 0.94f),
+                        colors.background
+                    )
+                )
+            )
             .navigationBarsPadding()
+            .padding(horizontal = KagamiSpace.edge, vertical = 8.dp)
     ) {
-        KagamiHairline()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(dockShape)
+                .background(colors.panel.copy(alpha = 0.96f))
+                .border(0.85.dp, dockBorder, dockShape)
                 .selectableGroup()
-                .heightIn(min = 60.dp)
-                .padding(horizontal = KagamiSpace.sm, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             KagamiTab.entries.forEach { tab ->
@@ -538,11 +580,11 @@ private fun KagamiBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 50.dp)
-                        .clip(shape)
-                        .background(if (selected) colors.panel else colors.background)
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .background(if (selected) colors.panelRaised else ComposeColor.Transparent)
                         .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -552,10 +594,12 @@ private fun KagamiBottomBar(
                         accentColor = if (selected) colors.accent else colors.muted,
                         size = 18.dp
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        ),
                         color = if (selected) colors.ink else colors.muted,
                         maxLines = 1,
                         softWrap = false,

@@ -292,12 +292,23 @@ fun ProfileScreen(
                     val peakText = mus?.peakHour?.let {
                         String.format(Locale.US, "%02d:00", it)
                     } ?: NA_LABEL
+                    val vol = mus?.volumeProfile
                     val volumeText = when {
+                        vol != null && vol.avgPct != null && vol.peakPct != null ->
+                            "ср. ${vol.avgPct}% · пик ${vol.peakPct}%"
                         state.avgMusicVolumePct != null && state.peakMusicVolumePct != null ->
                             "ср. ${state.avgMusicVolumePct}% · пик ${state.peakMusicVolumePct}%"
                         state.avgMusicVolumePct != null -> "${state.avgMusicVolumePct}%"
                         else -> NA_LABEL
                     }
+                    val volumeSplitText = buildList {
+                        vol?.headphonesAvgPct?.let { add("наушн. $it%") }
+                        vol?.speakerAvgPct?.let { add("динам. $it%") }
+                    }.joinToString(" · ").ifEmpty { null }
+                    val volumeDayNightText = buildList {
+                        vol?.dayAvgPct?.let { add("день $it%") }
+                        vol?.nightAvgPct?.let { add("ночь $it%") }
+                    }.joinToString(" · ").ifEmpty { null }
                     val catalogText = if (mus != null && mus.uniqueTracks > 0) {
                         "${mus.uniqueTracks} трек. · ${mus.likedCount} люб."
                     } else NA_LABEL
@@ -307,6 +318,14 @@ fun ProfileScreen(
                     KagamiKeyValueRow("частота", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
                     KagamiListDivider(verticalPadding = 0.dp)
                     KagamiKeyValueRow("громкость", volumeText, valueColor = if (volumeText != NA_LABEL) colors.ink else colors.faint)
+                    if (volumeSplitText != null) {
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("вывод звука", volumeSplitText, valueColor = colors.muted)
+                    }
+                    if (volumeDayNightText != null) {
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("громк. ритм", volumeDayNightText, valueColor = colors.muted)
+                    }
                     KagamiListDivider(verticalPadding = 0.dp)
                     KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
                     KagamiListDivider(verticalPadding = 0.dp)

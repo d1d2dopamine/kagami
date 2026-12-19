@@ -1,5 +1,6 @@
 package dev.kagami.telemetry.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +39,7 @@ import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCardShape
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import java.time.LocalTime
+import java.util.Locale
 
 /**
  * Kagami's own visual identity primitives (independent from ikna's dashed-bracket grammar):
@@ -267,21 +273,95 @@ fun DualScreenSplitCard(
         }
 
         if (split.pcTopApps.isNotEmpty()) {
+            var expanded by remember(split.pcTotalMs, split.pcTopApps.size) { mutableStateOf(false) }
             Spacer(Modifier.height(KagamiSpace.sm))
-            val pcLine = split.pcTopApps.take(3).joinToString(" · ") {
-                "${it.name} ${TelemetryFormatters.formatDurationCompact(it.ms)}"
+            KagamiHairline()
+            Spacer(Modifier.height(KagamiSpace.xs))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(kagamiCompactShape())
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val preview = split.pcTopApps.take(2).joinToString(" · ") {
+                    "${it.name.lowercase(Locale.getDefault())} ${TelemetryFormatters.formatDurationCompact(it.ms)}"
+                }
+                Text(
+                    text = if (expanded) "приложения пк (${split.pcTopApps.size})" else "пк: $preview",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = PlexMonoFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                KagamiGlyphIcon(
+                    glyph = if (expanded) KagamiGlyph.CHEVRON_DOWN else KagamiGlyph.CHEVRON_RIGHT,
+                    color = colors.accent,
+                    size = 13.dp
+                )
             }
-            Text(
-                text = "пк: $pcLine",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = PlexMonoFamily,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = colors.muted,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedVisibility(visible = expanded) {
+                val maxPcMs = split.pcTopApps.maxOfOrNull { it.ms }?.coerceAtLeast(1L) ?: 1L
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = KagamiSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    split.pcTopApps.take(6).forEachIndexed { idx, app ->
+                        val frac = (app.ms.toFloat() / maxPcMs.toFloat()).coerceIn(0.05f, 1f)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = app.name.lowercase(Locale.getDefault()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = TelemetryFormatters.formatDurationCompact(app.ms),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (idx == 0) colors.accent else colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .clip(kagamiCompactShape())
+                                    .background(colors.line.copy(alpha = 0.30f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac)
+                                        .height(2.dp)
+                                        .clip(kagamiCompactShape())
+                                        .background(if (idx == 0) colors.ink.copy(alpha = 0.78f) else colors.muted.copy(alpha = 0.55f))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

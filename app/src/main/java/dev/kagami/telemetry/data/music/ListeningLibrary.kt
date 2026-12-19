@@ -13,7 +13,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-enum class TrackOrder { TIME, COUNT, RECENT }
+enum class TrackOrder { TIME, COUNT, RECENT, LOUDEST }
+
+data class MusicVolumeProfile(
+    val avgPct: Int?,
+    val peakPct: Int?,
+    val headphonesAvgPct: Int?,
+    val speakerAvgPct: Int?,
+    val dayAvgPct: Int?,
+    val nightAvgPct: Int?,
+    val sampleCount: Int
+) {
+    val hasData: Boolean get() = avgPct != null && sampleCount > 0
+}
 
 internal const val SOURCE_ALL = "*"
 internal const val SOURCE_VIDEO = ":video"
@@ -50,6 +62,8 @@ data class LibraryArtist(val key: String, val name: String, val tracks: List<Lib
     val totalMs = tracks.sumOf { it.totalMs }
     val starts = tracks.sumOf { it.starts }
     val lastMs = tracks.maxOf { it.lastMs }
+    val avgVolumePct: Int? = tracks.mapNotNull { it.avgVolumePct }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+    val peakVolumePct: Int? = tracks.mapNotNull { it.peakVolumePct }.maxOrNull()
 }
 
 internal fun rankArtists(tracks: List<LibraryTrack>, order: TrackOrder): List<LibraryArtist> {
@@ -60,6 +74,9 @@ internal fun rankArtists(tracks: List<LibraryTrack>, order: TrackOrder): List<Li
         TrackOrder.TIME -> compareByDescending<LibraryArtist> { it.totalMs }.thenByDescending { it.starts }
         TrackOrder.COUNT -> compareByDescending<LibraryArtist> { it.starts }.thenByDescending { it.totalMs }
         TrackOrder.RECENT -> compareByDescending<LibraryArtist> { it.lastMs }
+        TrackOrder.LOUDEST -> compareByDescending<LibraryArtist> { it.peakVolumePct ?: it.avgVolumePct ?: -1 }
+            .thenByDescending { it.avgVolumePct ?: -1 }
+            .thenByDescending { it.totalMs }
     }
     return artists.sortedWith(by.thenByDescending { it.lastMs }.thenBy { it.key })
 }
@@ -81,10 +98,70 @@ data class ListeningLibrary(
             TrackOrder.TIME -> byTime
             TrackOrder.COUNT -> compareByDescending<LibraryTrack> { it.starts }.thenByDescending { it.totalMs }
             TrackOrder.RECENT -> compareByDescending<LibraryTrack> { it.lastMs }
+            TrackOrder.LOUDEST -> compareByDescending<LibraryTrack> { it.peakVolumePct ?: it.avgVolumePct ?: -1 }
+                .thenByDescending { it.avgVolumePct ?: -1 }
+                .thenByDescending { it.totalMs }
         }
         return tracks.filter { row ->
             (!likedOnly || row.liked) && words.all { it in row.search }
         }.sortedWith(comparator.thenByDescending { it.lastMs }.thenBy { it.key })
+    }
+
+    fun volumeProfile(zone: ZoneId = ZoneId.systemDefault()): MusicVolumeProfile {
+        var totalWeight = 0L
+        var weightedSum = 0.0
+        var peak: Int? = null
+        var hpWeight = 0L
+        var hpSum = 0.0
+        var spkWeight = 0L
+        var spkSum = 0.0
+        var dayWeight = 0L
+        var daySum = 0.0
+        var nightWeight = 0L
+        var nightSum = 0.0
+        var samples = 0
+
+        for (track in tracks) {
+            for (s in track.sessions) {
+                val vol = s.volumePct ?: continue
+                val w = s.durationMs.coerceAtLeast(1_000L)
+                samples++
+                totalWeight += w
+                weightedSum += vol * w
+                val p = s.volumePeakPct ?: vol
+                peak = maxOf(peak ?: p, p)
+
+                when (s.audioOut?.lowercase(Locale.ROOT)) {
+                    "speaker" -> {
+                        spkWeight += w
+                        spkSum += vol * w
+                    }
+                    "bluetooth", "wired", "bt_a2dp", "bt_le_audio", "usb" -> {
+                        hpWeight += w
+                        hpSum += vol * w
+                    }
+                }
+
+                val hour = Instant.ofEpochMilli(s.endMs).atZone(zone).hour
+                if (hour >= 23 || hour < 6) {
+                    nightWeight += w
+                    nightSum += vol * w
+                } else {
+                    dayWeight += w
+                    daySum += vol * w
+                }
+            }
+        }
+
+        return MusicVolumeProfile(
+            avgPct = if (totalWeight > 0L) (weightedSum / totalWeight).toInt() else null,
+            peakPct = peak,
+            headphonesAvgPct = if (hpWeight > 0L) (hpSum / hpWeight).toInt() else null,
+            speakerAvgPct = if (spkWeight > 0L) (spkSum / spkWeight).toInt() else null,
+            dayAvgPct = if (dayWeight > 0L) (daySum / dayWeight).toInt() else null,
+            nightAvgPct = if (nightWeight > 0L) (nightSum / nightWeight).toInt() else null,
+            sampleCount = samples
+        )
     }
 }
 

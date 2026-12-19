@@ -5,6 +5,7 @@ import dev.kagami.telemetry.data.db.HourlySummaryEntity
 import dev.kagami.telemetry.data.music.LibraryArtist
 import dev.kagami.telemetry.data.music.LibraryTrack
 import dev.kagami.telemetry.data.music.ListeningLibrary
+import dev.kagami.telemetry.data.music.MusicVolumeProfile
 import dev.kagami.telemetry.data.music.TrackOrder
 import dev.kagami.telemetry.data.music.rankArtists
 import java.time.Instant
@@ -48,7 +49,8 @@ data class MusicPersonaInsight(
     val likedCount: Int = 0,
     val repeatRatio: Double? = null,
     val topArtists: List<LibraryArtist> = emptyList(),
-    val topTracks: List<LibraryTrack> = emptyList()
+    val topTracks: List<LibraryTrack> = emptyList(),
+    val volumeProfile: MusicVolumeProfile? = null
 ) {
     val hasData: Boolean get() = label != NA_LABEL
 }
@@ -105,7 +107,7 @@ object ProfileInsightsEngine {
 
         val chronotype = computeChronotype(activeDailies, peakHour, zoneId)
         val attention = computeAttention(activeDailies, hourlyTotals)
-        val music = computeMusic(musicLibrary, activeDailies.size)
+        val music = computeMusic(musicLibrary, activeDailies.size, zoneId)
         val movement = computeMovement(activeDailies)
 
         return ProfilePortrait(
@@ -221,7 +223,8 @@ object ProfileInsightsEngine {
 
     private fun computeMusic(
         library: ListeningLibrary?,
-        observedDays: Int
+        observedDays: Int,
+        zoneId: ZoneId
     ): MusicPersonaInsight {
         if (library == null || library.failed) {
             return MusicPersonaInsight(label = NA_LABEL, detail = "нет записей медиа", observedDays = observedDays)
@@ -235,6 +238,7 @@ object ProfileInsightsEngine {
             ?.takeIf { library.hourlyMs[it] > 0L }
         val topArtists = rankArtists(tracks, TrackOrder.TIME).take(4)
         val topTracks = library.select(TrackOrder.TIME, "").take(4)
+        val volProfile = library.volumeProfile(zoneId).takeIf { it.hasData }
 
         if (library.totalMs < MIN_MUSIC_MS_FOR_PERSONA || totalStarts < MIN_MUSIC_STARTS_FOR_PERSONA || uniqueTracks == 0) {
             return MusicPersonaInsight(
@@ -247,7 +251,8 @@ object ProfileInsightsEngine {
                 uniqueTracks = uniqueTracks,
                 likedCount = likedCount,
                 topArtists = topArtists,
-                topTracks = topTracks
+                topTracks = topTracks,
+                volumeProfile = volProfile
             )
         }
 
@@ -286,7 +291,8 @@ object ProfileInsightsEngine {
             likedCount = likedCount,
             repeatRatio = (repeatRatio * 10.0).roundToInt() / 10.0,
             topArtists = topArtists,
-            topTracks = topTracks
+            topTracks = topTracks,
+            volumeProfile = volProfile
         )
     }
 

@@ -1,5 +1,7 @@
 package dev.kagami.telemetry.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -73,6 +75,28 @@ fun KagamiPeriodNavigator(end: LocalDate, days: Int, onSelect: (LocalDate) -> Un
         }
         PeriodArrow(forward = true, days = days, enabled = end < today) {
             onSelect(shiftPeriod(end, days, today))
+        }
+        if (end < today) {
+            Spacer(Modifier.width(2.dp))
+            Box(
+                modifier = Modifier
+                    .clip(kagamiCompactShape())
+                    .background(colors.panel)
+                    .border(0.75.dp, colors.accent.copy(alpha = 0.45f), kagamiCompactShape())
+                    .clickable(role = Role.Button, onClickLabel = "Вернуться к сегодня") {
+                        onSelect(today)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "сегодня",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
     if (open) {

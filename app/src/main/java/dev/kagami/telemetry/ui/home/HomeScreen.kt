@@ -37,11 +37,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.kagami.telemetry.collector.AppDayDeepDive
 import dev.kagami.telemetry.collector.DailyScrollSummary
 import dev.kagami.telemetry.collector.VideoPlaybackBreakdown
 import dev.kagami.telemetry.data.db.AppDurationRow
 import dev.kagami.telemetry.data.export.SmartMediaTrackSummary
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
+import dev.kagami.telemetry.ui.components.AppDeepDiveSheet
+import dev.kagami.telemetry.ui.components.DayEnvironmentSheet
 import dev.kagami.telemetry.ui.components.DayRhythmStrip
 import dev.kagami.telemetry.ui.components.DeviceStatusIconStrip
 import dev.kagami.telemetry.ui.components.DualScreenSplitCard
@@ -83,6 +86,8 @@ fun HomeScreen(
     onSelectDate: (LocalDate) -> Unit,
     onOpenOnboarding: () -> Unit,
     onSaveMoodTag: (Int?, Int?, Int?, List<String>, String?) -> Unit,
+    onInspectApp: (pkgName: String, label: String) -> AppDayDeepDive? = { _, _ -> null },
+    onToggleScrollWatchlist: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
@@ -90,6 +95,8 @@ fun HomeScreen(
     val summary = state.daySummary
     val attention = summary?.attention
     var moodComposerOpen by remember { mutableStateOf(false) }
+    var inspectedApp by remember(state.selectedDate) { mutableStateOf<AppDayDeepDive?>(null) }
+    var showEnvironmentSheet by remember(state.selectedDate) { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = state.isSyncing,
@@ -321,35 +328,49 @@ fun HomeScreen(
                         )
                     }
 
-                    // Expanded passive telemetry strip (volume, lux, watts, traffic, landscape, notifications)
-                    val snap = state.latestSnapshotMeta
-                    val extra = state.extraTelemetry
+                    // Expanded passive telemetry strip — tap to open DayEnvironmentSheet ("среда и железо дня")
+                    val env = state.dayEnvironment
                     val sensorBits = buildList {
-                        if (state.isToday && snap?.mediaVolumePct != null) add("громк. ${snap.mediaVolumePct}%")
-                        if (state.isToday && snap?.ambientLux != null) add("${snap.ambientLux} lux")
-                        if (state.isToday && snap?.batteryWattsDeci != null) {
-                            add(String.format(Locale.US, "%.1f Вт", snap.batteryWattsDeci / 10.0))
+                        env.latestMediaVolPct?.let { add("громк. $it%") }
+                        (env.latestLux ?: env.avgLux)?.let { add("$it lux") }
+                        (env.peakChargeWatts ?: env.avgDischargeWatts)?.let {
+                            add(String.format(Locale.US, "%.1f Вт", it))
                         }
-                        val trafficMb = (snap?.dayWifiMb ?: 0) + (snap?.dayCellMb ?: 0)
-                        if (state.isToday && trafficMb > 0) add("$trafficMb МБ")
-                        if (extra.landscapeMinutes > 0) add("гориз. ${extra.landscapeMinutes}м")
-                        if (extra.notificationPulses > 0) add("увед. ${extra.notificationPulses}")
+                        if (env.totalTrafficMb > 0) add("${env.totalTrafficMb} МБ")
+                        if (env.landscapeMinutes > 0) add("гориз. ${env.landscapeMinutes}м")
+                        if (env.notificationPulses > 0) add("увед. ${env.notificationPulses}")
                     }
-                    if (sensorBits.isNotEmpty()) {
+                    if (env.hasAnyData && sensorBits.isNotEmpty()) {
                         Spacer(Modifier.height(KagamiSpace.md))
                         KagamiHairline()
-                        Spacer(Modifier.height(KagamiSpace.sm))
-                        Text(
-                            text = sensorBits.take(4).joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(Modifier.height(KagamiSpace.xs))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(kagamiCompactShape())
+                                .clickable { showEnvironmentSheet = true }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sensorBits.take(4).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KagamiGlyphIcon(
+                                glyph = KagamiGlyph.CHEVRON_RIGHT,
+                                color = colors.accent,
+                                size = 13.dp
+                            )
+                        }
                     }
                 }
             }
@@ -428,7 +449,7 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Day apps — lowercase names preceded by 15.dp rounded square icon badges
+            // 7. Day apps — lowercase names preceded by 15.dp rounded square icon badges (tap for deep-dive)
             val topApps = summary?.topApps.orEmpty()
             item(key = "apps_section") {
                 KagamiMirrorCard {
@@ -443,6 +464,10 @@ fun HomeScreen(
                             "потяните вниз для обновления"
                         } else {
                             "за этот день записей нет"
+                        },
+                        onSelectApp = { app ->
+                            val label = app.label ?: app.pkgName.substringAfterLast('.')
+                            inspectedApp = onInspectApp(app.pkgName, label)
                         }
                     )
                 }
@@ -453,6 +478,22 @@ fun HomeScreen(
             }
         }
         }
+    }
+
+    inspectedApp?.let { deepDive ->
+        AppDeepDiveSheet(
+            deepDive = deepDive,
+            inWatchlist = deepDive.pkgName in state.scrollWatchlistPackages,
+            onToggleWatchlist = { onToggleScrollWatchlist(deepDive.pkgName) },
+            onDismiss = { inspectedApp = null }
+        )
+    }
+
+    if (showEnvironmentSheet) {
+        DayEnvironmentSheet(
+            env = state.dayEnvironment,
+            onDismiss = { showEnvironmentSheet = false }
+        )
     }
 }
 
@@ -632,7 +673,8 @@ private fun QuietScrollSummaryRow(scroll: DailyScrollSummary) {
 private fun AppsUsageSection(
     apps: List<AppDurationRow>,
     videoBreakdowns: Map<String, VideoPlaybackBreakdown> = emptyMap(),
-    emptyText: String
+    emptyText: String,
+    onSelectApp: (AppDurationRow) -> Unit = {}
 ) {
     val colors = LocalKagamiColors.current
     Column(
@@ -676,7 +718,8 @@ private fun AppsUsageSection(
                     app = app,
                     fraction = (app.totalMs.toFloat() / maxMs.toFloat()).coerceIn(0.04f, 1f),
                     emphasized = idx == 0,
-                    videoBreakdown = videoBreakdowns[app.pkgName]
+                    videoBreakdown = videoBreakdowns[app.pkgName],
+                    onClick = { onSelectApp(app) }
                 )
                 if (idx < apps.lastIndex) {
                     KagamiListDivider(verticalPadding = 4.dp)
@@ -725,13 +768,21 @@ private fun AppBadgeRow(
     app: AppDurationRow,
     fraction: Float,
     emphasized: Boolean,
-    videoBreakdown: VideoPlaybackBreakdown? = null
+    videoBreakdown: VideoPlaybackBreakdown? = null,
+    onClick: () -> Unit = {}
 ) {
     val colors = LocalKagamiColors.current
     val rawName = app.label ?: app.pkgName.substringAfterLast('.')
     val lowercaseName = rawName.lowercase(Locale.getDefault())
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(kagamiCompactShape())
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

@@ -4,8 +4,12 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.kagami.telemetry.collector.AppDayDeepDive
+import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
 import dev.kagami.telemetry.collector.BaselineComparison
 import dev.kagami.telemetry.collector.DailyScrollSummary
+import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
+import dev.kagami.telemetry.collector.DayEnvironmentSummary
 import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
 import dev.kagami.telemetry.collector.HomePresenceAnalyzer
@@ -62,6 +66,8 @@ data class HomeUiState(
     val dayScrollSummary: DailyScrollSummary? = null,
     val dualScreenSplit: DualScreenDaySplit? = null,
     val extraTelemetry: DayExtraTelemetry = DayExtraTelemetry(),
+    val dayEnvironment: DayEnvironmentSummary = DayEnvironmentSummary(),
+    val scrollWatchlistPackages: Set<String> = emptySet(),
     val latestSnapshotMeta: DeviceSnapshotMeta? = null,
     val homePresence: HomePresenceSummary? = null,
     val syncStates: List<SyncStateEntity> = emptyList(),
@@ -208,6 +214,10 @@ class HomeViewModel(
             dayEndMs = summary.dayEndMs
         )
         val extra = computeExtraTelemetry(summary.dayRows, pkgLabels)
+        val dayEnvironment = DayEnvironmentAnalyzer.analyze(
+            snapshots = summary.daySnapshots,
+            extra = extra
+        )
 
         HomeUiState(
             selectedDate = chrome.date,
@@ -217,6 +227,8 @@ class HomeViewModel(
             dayScrollSummary = dayScroll,
             dualScreenSplit = dualSplit,
             extraTelemetry = extra,
+            dayEnvironment = dayEnvironment,
+            scrollWatchlistPackages = settings.scrollWatchlistPackages,
             latestSnapshotMeta = DeviceSnapshotCollector.parseMeta(summary.latestDeviceSnapshot?.metaJson),
             homePresence = homePresence,
             syncStates = bundle.syncs,
@@ -318,6 +330,24 @@ class HomeViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             repository.addMoodTag(energy, anxiety, focus, tags, note)
         }
+    }
+
+    fun toggleScrollWatchlistPackage(pkgName: String) {
+        prefsStore.toggleScrollWatchlistPackage(pkgName)
+    }
+
+    fun analyzeAppDeepDive(pkgName: String, label: String): AppDayDeepDive? {
+        val state = uiState.value
+        val summary = state.daySummary ?: return null
+        return AppDeepDiveAnalyzer.analyze(
+            pkgName = pkgName,
+            label = label,
+            dayRows = summary.dayRows,
+            dayStartMs = summary.dayStartMs,
+            dayEndMs = summary.dayEndMs,
+            totalDayScreenMs = summary.attention.screenTimeMs,
+            videoBreakdown = state.dayScrollSummary?.videoBreakdowns?.get(pkgName)
+        )
     }
 
     private fun computeExtraTelemetry(

@@ -219,25 +219,72 @@ fun MusicScreen(
             }
             else -> {
                 item(key = "stats") {
-                    Text(
-                        text = duration(library.totalMs),
-                        style = type.displaySmall.copy(fontFeatureSettings = "tnum"),
-                        color = colors.ink,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    val summary = listOf(
-                        number(library.tracks.size, "трек", "трека", "треков"),
-                        number(library.activeDays, "день", "дня", "дней")
-                    )
-                    Text(
-                        text = summary.joinToString(" · "),
-                        style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (library.totalMs > 0L) MusicHours(library.hourlyMs)
+                    val volProfile = remember(library) { library.volumeProfile() }
+                    KagamiMirrorCard(emphasized = true) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Text(
+                                text = duration(library.totalMs),
+                                style = type.displaySmall.copy(fontFeatureSettings = "tnum"),
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (volProfile.hasData) {
+                                val volLabel = buildString {
+                                    append("ср. ${volProfile.avgPct}%")
+                                    volProfile.peakPct?.let { append(" · пик $it%") }
+                                }
+                                Text(
+                                    text = volLabel,
+                                    style = type.labelSmall.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            }
+                        }
+                        val summary = listOf(
+                            number(library.tracks.size, "трек", "трека", "треков"),
+                            number(library.activeDays, "день", "дня", "дней")
+                        )
+                        Text(
+                            text = summary.joinToString(" · "),
+                            style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (volProfile.headphonesAvgPct != null || volProfile.speakerAvgPct != null) {
+                            val splitBits = buildList {
+                                volProfile.headphonesAvgPct?.let { add("наушн. $it%") }
+                                volProfile.speakerAvgPct?.let { add("динам. $it%") }
+                                volProfile.nightAvgPct?.let { add("ночью $it%") }
+                            }
+                            if (splitBits.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = splitBits.joinToString(" · "),
+                                    style = type.labelSmall.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = colors.faint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (library.totalMs > 0L) MusicHours(library.hourlyMs)
+                    }
                     if (library.archiveErrors > 0) {
                         Spacer(Modifier.height(KagamiSpace.xs))
                         Text(
@@ -248,7 +295,7 @@ fun MusicScreen(
                             softWrap = false
                         )
                     }
-                    Spacer(Modifier.height(KagamiSpace.lg))
+                    Spacer(Modifier.height(KagamiSpace.md))
                     if (library.tracks.isEmpty()) {
                         if (source != SOURCE_ALL) {
                             Text("У выбранного плеера нет треков за период", color = colors.muted, style = type.bodySmall)
@@ -332,7 +379,8 @@ fun MusicScreen(
                             options = listOf(
                                 TrackOrder.TIME to "время",
                                 TrackOrder.COUNT to "запуски",
-                                TrackOrder.RECENT to "недавние"
+                                TrackOrder.RECENT to "недавние",
+                                TrackOrder.LOUDEST to "громк."
                             ),
                             selected = order,
                             onSelect = { order = it }
@@ -406,7 +454,7 @@ fun MusicScreen(
                                 )
                             }
                         }
-                        KagamiDashedRule()
+                        KagamiHairline()
                         if (result != null && showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
                             Text("Плеер не указал исполнителя", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted, style = type.bodySmall)
                         } else if (result != null && tracks.isEmpty()) {
@@ -667,7 +715,7 @@ private fun TrackHistory(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
-                KagamiDashedRule()
+                KagamiHairline()
             }
             itemsIndexed(track.sessions) { _, session ->
                 Row(
@@ -801,6 +849,7 @@ private fun TrackRow(
             totalMs = track.totalMs,
             starts = track.starts,
             lastMs = track.lastMs,
+            volumePct = track.peakVolumePct ?: track.avgVolumePct,
             order = order
         )
     }
@@ -863,6 +912,7 @@ private fun ArtistRankedRow(
             totalMs = artist.totalMs,
             starts = artist.starts,
             lastMs = artist.lastMs,
+            volumePct = artist.peakVolumePct ?: artist.avgVolumePct,
             order = order
         )
     }
@@ -874,6 +924,7 @@ private fun MetricTrailing(
     totalMs: Long,
     starts: Int,
     lastMs: Long,
+    volumePct: Int? = null,
     order: TrackOrder
 ) {
     val colors = LocalKagamiColors.current
@@ -884,6 +935,7 @@ private fun MetricTrailing(
         TrackOrder.COUNT -> "$starts"
         TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
             .atZone(ZoneId.systemDefault()).format(shortDate)
+        TrackOrder.LOUDEST -> volumePct?.let { "$it%" } ?: "—"
     }
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(

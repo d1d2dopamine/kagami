@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -41,11 +42,12 @@ import dev.kagami.telemetry.diagnostics.BackgroundHealthReport
 import dev.kagami.telemetry.diagnostics.PendingJobDiagnostic
 import dev.kagami.telemetry.diagnostics.WorkerHealthEntry
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
-import dev.kagami.telemetry.ui.components.KagamiDashedRule
+import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
 import dev.kagami.telemetry.ui.components.KagamiListDivider
+import dev.kagami.telemetry.ui.components.KagamiMirrorCard
 import dev.kagami.telemetry.ui.components.KagamiPaletteSwatch
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
@@ -144,14 +146,16 @@ fun HealthScreen(
         else -> "нет доступа к статистике"
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            horizontal = KagamiSpace.edge,
-            vertical = KagamiSpace.lg
-        ),
-        verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        KagamiAuraHeaderBackdrop()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                horizontal = KagamiSpace.edge,
+                vertical = KagamiSpace.lg
+            ),
+            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
         // 1. Header
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
@@ -178,42 +182,42 @@ fun HealthScreen(
             }
         }
 
-        item(key = "div_appearance") { KagamiDashedRule() }
-
-        // 2. Appearance — full ikna 12-palette system + dark/grey + rounded/angular
+        // 2. Appearance — full 12-palette system + dark/grey + rounded/angular inside KagamiMirrorCard
         item(key = "appearance") {
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
-                KagamiSectionHeader(
-                    glyph = KagamiGlyph.PALETTE,
-                    title = "внешний вид"
-                )
+            KagamiMirrorCard(emphasized = true) {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
+                    KagamiSectionHeader(
+                        glyph = KagamiGlyph.PALETTE,
+                        title = "внешний вид"
+                    )
 
-                KagamiSegmentedControl(
-                    options = listOf(false to "Тёмная", true to "Серая"),
-                    selected = settings.useGreyLighting,
-                    onSelect = onSetGreyLighting
-                )
+                    KagamiSegmentedControl(
+                        options = listOf(false to "Тёмная", true to "Серая"),
+                        selected = settings.useGreyLighting,
+                        onSelect = onSetGreyLighting
+                    )
 
-                KagamiSegmentedControl(
-                    options = listOf(true to "Скруглённые", false to "Угловатые"),
-                    selected = settings.roundedCorners,
-                    onSelect = onSetRoundedCorners
-                )
+                    KagamiSegmentedControl(
+                        options = listOf(true to "Скруглённые", false to "Угловатые"),
+                        selected = settings.roundedCorners,
+                        onSelect = onSetRoundedCorners
+                    )
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KagamiPalettes.chunked(3).forEach { rowSpecs ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowSpecs.forEach { spec ->
-                                KagamiPaletteSwatch(
-                                    spec = spec,
-                                    useGrey = settings.useGreyLighting,
-                                    selected = settings.paletteId == spec.id,
-                                    onClick = { onSelectPalette(spec.id) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KagamiPalettes.chunked(3).forEach { rowSpecs ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowSpecs.forEach { spec ->
+                                    KagamiPaletteSwatch(
+                                        spec = spec,
+                                        useGrey = settings.useGreyLighting,
+                                        selected = settings.paletteId == spec.id,
+                                        onClick = { onSelectPalette(spec.id) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -221,41 +225,40 @@ fun HealthScreen(
             }
         }
 
-        item(key = "div_privacy") { KagamiDashedRule() }
-
         // 3. Privacy & Recording Mode
         item(key = "privacy_recording") {
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                KagamiSectionHeader(
-                    glyph = KagamiGlyph.EYE_OFF,
-                    title = "приватность и запись",
-                    trailing = if (settings.recordingModeEnabled) {
-                        {
-                            Text(
-                                text = "вкл",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                                color = colors.accent,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    } else null
-                )
-                Spacer(Modifier.height(2.dp))
-                ToggleSettingRow(
-                    title = "Режим записи",
-                    subtitle = "Скрывает IP, Wi-Fi и личное",
-                    checked = settings.recordingModeEnabled,
-                    onCheckedChange = onSetRecordingModeEnabled
-                )
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
+                    KagamiSectionHeader(
+                        glyph = KagamiGlyph.EYE_OFF,
+                        title = "приватность и запись",
+                        trailing = if (settings.recordingModeEnabled) {
+                            {
+                                Text(
+                                    text = "вкл",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        } else null
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    ToggleSettingRow(
+                        title = "Режим записи",
+                        subtitle = "Скрывает IP, Wi-Fi и личное",
+                        checked = settings.recordingModeEnabled,
+                        onCheckedChange = onSetRecordingModeEnabled
+                    )
+                }
             }
         }
 
-        item(key = "div_options") { KagamiDashedRule() }
-
         // 4. Optional modules (clean toggles, zero long prose)
         item(key = "options") {
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                 KagamiSectionHeader(
                     glyph = KagamiGlyph.MODULES,
                     title = "модули"
@@ -414,14 +417,14 @@ fun HealthScreen(
                         )
                     }
                 }
+                }
             }
         }
 
-        item(key = "div_database") { KagamiDashedRule() }
-
         // 5. Database & Transfer
         item(key = "database_transfer") {
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
                     glyph = KagamiGlyph.DATABASE,
                     title = "база и архив"
@@ -500,16 +503,16 @@ fun HealthScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                }
             }
         }
-
-        item(key = "div_lan_sync") { KagamiDashedRule() }
 
         // 6. LAN sync with PC (IP/port/invite masked in Recording Mode)
         item(key = "lan_sync") {
             var inviteText by remember { mutableStateOf("") }
             val lan = state.lanSyncConfig
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
                     glyph = KagamiGlyph.SYNC_LAN,
                     title = "синхронизация с ПК",
@@ -612,14 +615,14 @@ fun HealthScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                }
             }
         }
 
-        item(key = "div_permissions") { KagamiDashedRule() }
-
         // 7. Permissions checklist (concise, single-line statuses)
         item(key = "permissions") {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            KagamiMirrorCard {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 KagamiSectionHeader(
                     glyph = KagamiGlyph.SHIELD_KEY,
                     title = "разрешения",
@@ -680,15 +683,15 @@ fun HealthScreen(
                     leadingGlyph = KagamiGlyph.MORE_VERT,
                     modifier = Modifier.fillMaxWidth()
                 )
+                }
             }
         }
-
-        item(key = "div_updates") { KagamiDashedRule() }
 
         // 8. In-app updates
         item(key = "updates") {
             val upd = state.updateState
-            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
                     glyph = KagamiGlyph.DOWNLOAD,
                     title = "обновления",
@@ -819,28 +822,30 @@ fun HealthScreen(
                         onClick = onOpenReleasesPage
                     )
                 }
+                }
             }
         }
 
-        item(key = "div_more") { KagamiDashedRule() }
-
         // 9. Dedicated "Подробнее и диагностика" jump row (moves all explanations & tech logs off main settings)
         item(key = "details_jump") {
-            KagamiSettingsJumpRow(
-                glyph = KagamiGlyph.INFO,
-                title = "подробнее и диагностика",
-                subtitle = RecordingMask.deviceSummary(
-                    profile.manufacturer,
-                    profile.model,
-                    profile.apiLevel,
-                    recordingMode
-                ),
-                onClick = { showDetailsPage = true }
-            )
+            KagamiMirrorCard {
+                KagamiSettingsJumpRow(
+                    glyph = KagamiGlyph.INFO,
+                    title = "подробнее и диагностика",
+                    subtitle = RecordingMask.deviceSummary(
+                        profile.manufacturer,
+                        profile.model,
+                        profile.apiLevel,
+                        recordingMode
+                    ),
+                    onClick = { showDetailsPage = true }
+                )
+            }
         }
 
         item(key = "bottom_pad") {
             Spacer(Modifier.height(KagamiSpace.lg))
+        }
         }
     }
 }

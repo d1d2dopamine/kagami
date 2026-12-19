@@ -39,7 +39,7 @@ class TelemetrySyncCoordinator(
             val steps = stepReader.collect(started)
             val snapResult = snapshotCollector.collectWithStatus(started)
 
-            runCatching { summaryAggregator.rebuildAllDaysFromEvents(nowMs = started) }
+            summaryAggregator.refreshChangedDays(nowMs = started)
 
             val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
             SyncRunReport(

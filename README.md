@@ -9,6 +9,15 @@ Kagami is a local-first Android app for reviewing screen time, activity and medi
 - Optional media tracking uses active Android media sessions. Android requires notification access for this feature. Kagami ignores the contents of ordinary notifications. Players decide which track information they share. Queue discoveries are separate from played sessions.
 - Optional features include mood tags, a Vespian sleep bridge and local network sync.
 
+## Listening library
+
+Open **Музыка** to browse the history already on this device. Enable recording there to capture new sessions. Search by track, artist or player. Tap a track for its history. The library includes supported video players as well as music apps, keeps players separate and never counts queued items as plays.
+
+- Rank by time, starts or most recent playback. Unknown titles contribute only to total time.
+- Pauses shorter than 30 seconds keep the same session. Only playing time counts. Legacy sessions without interval data use an estimated start time.
+- Playback crossing midnight contributes time to both days and one start to the first day.
+- The library also reads verified monthly archives. A warning indicates incomplete history. The separate media_tracks.jsonl export summarizes the active database only.
+
 ## Network and privacy
 
 Kagami requests Internet permission for paired LAN sync and manual GitHub update checks and downloads. No GitHub account or token is needed. The optional main channel follows the rolling prerelease. Signed debug builds are intended for testing.

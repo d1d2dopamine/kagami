@@ -5,6 +5,8 @@ import dev.kagami.telemetry.data.db.DayTimelineEventRow
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.HourlySummaryEntity
 import dev.kagami.telemetry.data.db.KagamiDatabase
+import dev.kagami.telemetry.data.db.SyncStateEntity
+import androidx.room.withTransaction
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import java.time.Instant
 import java.time.LocalDate
@@ -72,9 +74,35 @@ data class WeekOverviewSummary(
     val totalNotifications: Int
 )
 
+internal fun affectedSummaryDays(timestamps: List<Long>, zone: ZoneId): Set<LocalDate> = buildSet {
+    for (ts in timestamps) {
+        val date = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
+        add(date)
+        val next = date.plusDays(1)
+        if (ts >= next.atStartOfDay(zone).toInstant().toEpochMilli() - 4 * 3_600_000L) add(next)
+    }
+}
+
 class SummaryAggregator(private val database: KagamiDatabase) {
     private val eventDao = database.eventDao()
     private val summaryDao = database.summaryDao()
+
+    // The row id, unlike event time, also catches late arrivals and imports. Advance only
+    // after every affected day has been written so a failed run can safely be retried.
+    suspend fun refreshChangedDays(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()) {
+        val key = "summary:" + zone.id
+        val state = database.syncStateDao()
+        val previous = state.get(key)?.lastVal ?: 0L
+        val through = eventDao.latestId() ?: return
+        if (previous == through) return
+        val after = if (previous > through) 0L else previous
+        val timestamps = eventDao.insertedTimestamps(after, through)
+        rebuildDays(affectedSummaryDays(timestamps, zone), zone, nowMs)
+        database.withTransaction {
+            state.clearOtherSummaryZones(key)
+            state.upsert(SyncStateEntity(key, nowMs, through, nowMs, "ok"))
+        }
+    }
 
     suspend fun rebuildDays(
         dates: Collection<LocalDate>,

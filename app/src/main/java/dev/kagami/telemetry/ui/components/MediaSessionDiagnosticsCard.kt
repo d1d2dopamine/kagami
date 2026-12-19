@@ -162,10 +162,12 @@ fun MediaSessionDiagnosticsCard(
                 }
             }
 
-            if (!liveState.lastRecordedSummary.isNullOrBlank()) {
+            if (liveState.saveFailed) {
+                Text("Не удалось сохранить последний сеанс", style = MaterialTheme.typography.bodyMedium, color = colors.danger)
+            } else if (!liveState.lastRecordedSummary.isNullOrBlank()) {
                 Spacer(Modifier.height(KagamiSpace.sm))
                 Text(
-                    text = "записано: ${liveState.lastRecordedSummary.lowercase(Locale.getDefault())}",
+                    text = "записано: ${liveState.lastRecordedSummary}",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.muted,
                     maxLines = 1,

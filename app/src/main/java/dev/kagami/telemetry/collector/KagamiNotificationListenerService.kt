@@ -12,12 +12,13 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.data.db.EventKind
-import dev.kagami.telemetry.data.db.SyncSource
-import dev.kagami.telemetry.data.db.SyncStateEntity
-import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import dev.kagami.telemetry.data.repo.RawTelemetryEvent
+import dev.kagami.telemetry.data.repo.TelemetryRepository
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -58,7 +59,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        MediaSessionLiveRegistry.setConnected(true)
+        MediaSessionLiveRegistry.setConnected(false)
 
         val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         mediaSessionManager = manager
@@ -74,18 +75,22 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             manager.addOnActiveSessionsChangedListener(listener, component)
             val initial = manager.getActiveSessions(component)
             syncControllers(initial)
+        }.onFailure {
+            teardownMediaSessions()
+            return
         }
+        MediaSessionLiveRegistry.setConnected(true)
 
         val app = applicationContext as? KagamiApplication
         if (app != null) {
             settingsWatchJob?.cancel()
-            settingsWatchJob = scope.launch {
-                app.prefsStore.settings.collect { settings ->
-                    if (!settings.mediaTrackingEnabled) {
+            settingsWatchJob = scope.launch(Dispatchers.Main.immediate) {
+                app.prefsStore.settings.map { it.mediaTrackingEnabled }.distinctUntilChanged().collect { enabled ->
+                    if (!enabled) {
                         val flushed = accumulator.flushAll(System.currentTimeMillis())
                         // Flush already accumulated sessions only if tracking was just turned off;
                         // do not start new recording while disabled.
-                        flushed.forEach { persistSession(app, it) }
+                        flushed.forEach { app.saveListening(it) }
                     } else {
                         app.prefsStore.markMediaTrackingVerified(System.currentTimeMillis())
                         // Seed currently playing controllers immediately when user flips toggle ON
@@ -168,8 +173,6 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     }
 
     private fun handleControllerUpdate(controller: MediaController, nowMs: Long) {
-        publishLiveSessions()
-
         val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.mediaTrackingEnabled) return
 
@@ -201,7 +204,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         if (isPlaying || isTerminalStop) {
             pauseFlushJobs.remove(pkg)?.cancel()
         } else {
-            // Event-driven delayed flush for pauses >= 5s (longer tolerance for transient buffering)
+            // Event-driven delayed flush for pauses >= 30s (longer tolerance for transient buffering)
             pauseFlushJobs.remove(pkg)?.cancel()
             val delayMs = if (isBuffering) {
                 MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 10_000L
@@ -251,6 +254,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val nowMs = System.currentTimeMillis()
         val audioOut = currentAudioOutput()
         val newItems = ArrayList<MediaSessionMeta>()
+        val newKeys = ArrayList<String>()
         for (item in slice) {
             val desc = item.description ?: continue
             val title = desc.title?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
@@ -261,6 +265,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 discoveredQueueKeys.clear()
             }
             if (discoveredQueueKeys.add(dedupKey)) {
+                newKeys += dedupKey
                 newItems += MediaSessionMeta(
                     artist = artist,
                     title = title,
@@ -274,16 +279,14 @@ class KagamiNotificationListenerService : NotificationListenerService() {
 
         scope.launch {
             runCatching {
-                val baseTs = nowMs
-                newItems.forEachIndexed { idx, meta ->
-                    app.repository.insertSingleEvent(
-                        kind = EventKind.MEDIA_QUEUE_DISCOVERY,
-                        tsMs = baseTs + idx.toLong(),
-                        valInt = 0L,
-                        metaJson = MediaSessionAccumulator.encodeMeta(meta),
-                        packageName = pkg
-                    )
+                val rows = newItems.mapIndexed { idx, meta ->
+                    val ts = nowMs + idx
+                    RawTelemetryEvent(ts, TelemetryRepository.currentTzOffsetMin(ts),
+                        EventKind.MEDIA_QUEUE_DISCOVERY, pkg, 0L, MediaSessionAccumulator.encodeMeta(meta))
                 }
+                app.repository.ingestEventsIdempotent(rows, nowMs)
+            }.onFailure {
+                discoveredQueueKeys.removeAll(newKeys.toSet())
             }
         }
     }
@@ -374,39 +377,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private fun persistIfEnabled(session: CompletedMediaSession) {
         val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.mediaTrackingEnabled) return
-        persistSession(app, session)
-    }
-
-    private fun persistSession(app: KagamiApplication, session: CompletedMediaSession) {
-        app.prefsStore.markMediaTrackingVerified((session.endTsMs - session.playedMs).coerceAtLeast(1L))
-        val metaJson = MediaSessionAccumulator.encodeMeta(session.meta)
-        val label = listOfNotNull(session.meta.artist, session.meta.title).joinToString(" — ")
-            .ifBlank { session.packageName.substringAfterLast('.') }
-        MediaSessionLiveRegistry.recordLastSaved(
-            "$label (${TelemetryFormatters.formatDurationCompact(session.playedMs)})"
-        )
-
-        scope.launch {
-            runCatching {
-                app.repository.insertSingleEvent(
-                    kind = EventKind.MEDIA_SESSION,
-                    tsMs = session.endTsMs,
-                    valInt = session.playedMs,
-                    metaJson = metaJson,
-                    packageName = session.packageName
-                )
-                app.repository.updateSyncState(
-                    SyncStateEntity(
-                        source = SyncSource.MEDIA_SESSION,
-                        lastTsMs = session.endTsMs,
-                        lastVal = session.playedMs,
-                        lastRunTsMs = System.currentTimeMillis(),
-                        lastRunStatus = "ok",
-                        lastError = null
-                    )
-                )
-            }
-        }
+        app.saveListening(session)
     }
 
     private fun teardownMediaSessions() {
@@ -428,7 +399,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val flushed = accumulator.flushAll(System.currentTimeMillis())
         val app = applicationContext as? KagamiApplication
         if (app != null && app.prefsStore.settings.value.mediaTrackingEnabled) {
-            flushed.forEach { persistSession(app, it) }
+            flushed.forEach { app.saveListening(it) }
         }
     }
 

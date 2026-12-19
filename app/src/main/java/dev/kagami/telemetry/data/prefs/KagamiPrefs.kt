@@ -109,9 +109,10 @@ class KagamiPrefsStore(context: Context) {
         it.copy(scrollLongSessionThresholdMin = minutes.coerceIn(5, 120))
     }
 
+    @Synchronized
     private fun update(transform: (KagamiSettings) -> KagamiSettings) {
         val next = transform(_settings.value)
-        _settings.value = next
+        if (next == _settings.value) return
         prefs.edit()
             .putString(KEY_PALETTE_ID, next.paletteId)
             .putBoolean(KEY_USE_GREY, next.useGreyLighting)
@@ -132,6 +133,7 @@ class KagamiPrefsStore(context: Context) {
                 }
             }
             .apply()
+        _settings.value = next
     }
 
     companion object {

@@ -743,11 +743,12 @@ class TelemetryCoreTest {
         assertEquals("bluetooth", emittedB.meta.audioOut)
 
         val metaObj = Json.parseToJsonElement(MediaSessionAccumulator.encodeMeta(emittedB.meta)).jsonObject
-        assertEquals(setOf("artist", "title", "album", "track_dur_ms", "audio_out", "liked"), metaObj.keys)
+        assertEquals(setOf("artist", "title", "album", "track_dur_ms", "audio_out", "liked", "intervals"), metaObj.keys)
 
-        // 3. Pause >= 5s splits session via flushExpiredPaused (10s listen is kept under new 8s threshold!)
+        // 3. Pause >= 30s splits session via flushExpiredPaused (10s listen is kept under new 8s threshold!)
         assertTrue(acc.onPlaybackUpdate(pkg, isPlaying = false, isTerminalStop = false, trackC, "bluetooth", 47_000L).isEmpty())
-        val expired = acc.flushExpiredPaused(52_000L)
+        assertTrue(acc.flushExpiredPaused(52_000L).isEmpty())
+        val expired = acc.flushExpiredPaused(77_000L)
         assertEquals(1, expired.size)
         assertEquals(10_000L, expired.single().playedMs)
         assertEquals(47_000L, expired.single().endTsMs)

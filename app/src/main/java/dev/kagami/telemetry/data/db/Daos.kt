@@ -124,6 +124,12 @@ interface EventDao {
     @Query("SELECT MIN(ts_ms) AS min_ts, MAX(ts_ms) AS max_ts, COUNT(*) AS total_count FROM events")
     suspend fun getEventBounds(): EventBoundsRow
 
+    @Query("SELECT MAX(id) FROM events")
+    suspend fun latestId(): Long?
+
+    @Query("SELECT ts_ms FROM events WHERE id > :after AND id <= :through")
+    suspend fun insertedTimestamps(after: Long, through: Long): List<Long>
+
     @Query("SELECT ts_ms FROM events ORDER BY ts_ms ASC")
     suspend fun getAllEventTimestamps(): List<Long>
 
@@ -205,6 +211,9 @@ interface SyncStateDao {
 
     @Upsert
     suspend fun upsert(state: SyncStateEntity)
+
+    @Query("DELETE FROM sync_state WHERE source LIKE 'summary:%' AND source != :active")
+    suspend fun clearOtherSummaryZones(active: String)
 
     @Query("SELECT * FROM sync_state ORDER BY source ASC")
     fun observeAll(): Flow<List<SyncStateEntity>>

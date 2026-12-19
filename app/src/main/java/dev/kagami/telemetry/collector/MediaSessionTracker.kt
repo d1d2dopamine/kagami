@@ -3,10 +3,14 @@ package dev.kagami.telemetry.collector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+@Serializable
+data class PlayedInterval(val from: Long, val until: Long)
 
 @Serializable
 data class MediaSessionMeta(
@@ -15,7 +19,9 @@ data class MediaSessionMeta(
     @SerialName("album") val album: String? = null,
     @SerialName("track_dur_ms") val trackDurMs: Long? = null,
     @SerialName("audio_out") val audioOut: String = "speaker",
-    @SerialName("liked") val liked: Boolean = false
+    @SerialName("liked") val liked: Boolean = false,
+    // Empty for contiguous sessions and legacy events.
+    @SerialName("intervals") val intervals: List<PlayedInterval> = emptyList()
 )
 
 data class MediaTrackKey(
@@ -36,9 +42,9 @@ data class MediaTrackKey(
         val a = normalized()
         val b = other.normalized()
         return a.packageName == b.packageName &&
-            a.artist == b.artist &&
-            a.title == b.title &&
-            a.album == b.album
+            a.title.equals(b.title, ignoreCase = true) &&
+            (a.artist == null || b.artist == null || a.artist.equals(b.artist, ignoreCase = true)) &&
+            (a.album == null || b.album == null || a.album.equals(b.album, ignoreCase = true))
     }
 }
 
@@ -74,7 +80,8 @@ data class ActiveMediaSessionInfo(
 data class MediaSessionLiveState(
     val listenerConnected: Boolean = false,
     val activeSessions: List<ActiveMediaSessionInfo> = emptyList(),
-    val lastRecordedSummary: String? = null
+    val lastRecordedSummary: String? = null,
+    val saveFailed: Boolean = false
 )
 
 object MediaSessionLiveRegistry {
@@ -82,28 +89,31 @@ object MediaSessionLiveRegistry {
     val state: StateFlow<MediaSessionLiveState> = _state.asStateFlow()
 
     fun setConnected(connected: Boolean) {
-        _state.value = if (connected) {
-            _state.value.copy(listenerConnected = true)
-        } else {
-            _state.value.copy(listenerConnected = false, activeSessions = emptyList())
+        _state.update { state ->
+            if (connected) state.copy(listenerConnected = true)
+            else state.copy(listenerConnected = false, activeSessions = emptyList())
         }
     }
 
     fun updateActiveSessions(sessions: List<ActiveMediaSessionInfo>) {
-        _state.value = _state.value.copy(activeSessions = sessions)
+        _state.update { it.copy(activeSessions = sessions) }
     }
 
     fun recordLastSaved(summary: String) {
-        _state.value = _state.value.copy(lastRecordedSummary = summary)
+        _state.update { it.copy(lastRecordedSummary = summary, saveFailed = false) }
+    }
+
+    fun recordSaveFailure() {
+        _state.update { it.copy(saveFailed = true) }
     }
 }
 
 /**
  * Pure event-driven state machine that accumulates real playback time per media session:
- * - merges brief pauses (< 5 s) on the same track into one continuous listening session;
+ * - merges brief pauses (< 30 s) on the same track into one continuous listening session;
  * - discards instant skips shorter than 8 s (unless the track was explicitly liked, where >= 3 s is kept);
  * - detects Repeat-1 loops on the same track via playback position drops;
- * - emits [CompletedMediaSession] when playback stops, pauses >= 5 s, loops, or switches track.
+ * - emits [CompletedMediaSession] when playback stops, pauses >= 30 s, loops, or switches track.
  */
 class MediaSessionAccumulator(
     private val minPlayedMs: Long = MIN_PLAYED_DURATION_MS,
@@ -117,7 +127,8 @@ class MediaSessionAccumulator(
         var playingSinceMs: Long? = null,
         var pausedAtMs: Long? = null,
         var lastPlaybackPosMs: Long? = null,
-        var liked: Boolean = false
+        var liked: Boolean = false,
+        val intervals: MutableList<PlayedInterval> = mutableListOf()
     )
 
     private val sessionsByPkg = HashMap<String, TrackState>()
@@ -139,10 +150,15 @@ class MediaSessionAccumulator(
 
         // Players like YouTube transiently emit empty metadata during ads/buffering/quality switches;
         // preserve the active track identity rather than splitting or dropping the session.
-        val cleanTrack = if (existing != null && rawClean.artist == null && rawClean.title == null) {
-            existing.track
-        } else {
-            rawClean
+        val cleanTrack = when {
+            existing == null -> rawClean
+            rawClean.artist == null && rawClean.title == null -> existing.track
+            existing.track.title == null && rawClean.title != null &&
+                (existing.track.artist == null || existing.track.artist == rawClean.artist) -> {
+                existing.track = rawClean
+                rawClean
+            }
+            else -> rawClean
         }
 
         if (existing != null && !existing.track.sameTrackAs(cleanTrack)) {
@@ -153,9 +169,12 @@ class MediaSessionAccumulator(
             // Detect in-place repeat loop (Repeat-1 on the exact same song without a title change):
             // playback position jumped back from >= 30s to <= 12s (delta >= 20s).
             val prevPos = existing.lastPlaybackPosMs
+            val duration = existing.track.trackDurMs ?: cleanTrack.trackDurMs
             val currentElapsed = existing.accumulatedPlayedMs +
                 (existing.playingSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
-            if (prevPos != null &&
+            // A backward seek in the middle of a track is not evidence of a repeat.
+            if (prevPos != null && duration != null && existing.pausedAtMs == null &&
+                prevPos >= duration - minOf(duration / 10, 12_000L) &&
                 prevPos >= REPEAT_LOOP_MIN_PREV_POS_MS &&
                 playbackPositionMs in 0L..REPEAT_LOOP_MAX_NEW_POS_MS &&
                 (prevPos - playbackPositionMs) >= REPEAT_LOOP_MIN_DROP_MS &&
@@ -194,7 +213,7 @@ class MediaSessionAccumulator(
                         liked = isLiked
                     )
                 } else {
-                    // Still playing or resumed within < 5s pause window -> seamlessly continue
+                    // Still playing or resumed within the pause window -> seamlessly continue
                     if (current.playingSinceMs == null) {
                         current.playingSinceMs = nowMs
                     }
@@ -204,10 +223,11 @@ class MediaSessionAccumulator(
                     if (playbackPositionMs != null && playbackPositionMs >= 0L) {
                         current.lastPlaybackPosMs = playbackPositionMs
                     }
-                    // Update trackDurMs if player populated it lazily
-                    if (current.track.trackDurMs == null && cleanTrack.trackDurMs != null) {
-                        current.track = current.track.copy(trackDurMs = cleanTrack.trackDurMs)
-                    }
+                    current.track = current.track.copy(
+                        artist = cleanTrack.artist ?: current.track.artist,
+                        album = cleanTrack.album ?: current.track.album,
+                        trackDurMs = cleanTrack.trackDurMs ?: current.track.trackDurMs
+                    )
                 }
             }
         } else if (isTerminalStop) {
@@ -221,8 +241,11 @@ class MediaSessionAccumulator(
             if (current != null) {
                 if (isLiked) current.liked = true
                 val started = current.playingSinceMs
-                if (started != null && nowMs > started) {
-                    current.accumulatedPlayedMs += (nowMs - started)
+                if (started != null) {
+                    if (nowMs > started) {
+                        current.accumulatedPlayedMs += nowMs - started
+                        current.intervals += PlayedInterval(started, nowMs)
+                    }
                     current.playingSinceMs = null
                 }
                 if (playbackPositionMs != null && playbackPositionMs >= 0L) {
@@ -286,9 +309,12 @@ class MediaSessionAccumulator(
 
         val track = state.track.normalized()
         val cappedTotal = total.coerceAtMost(MAX_SINGLE_SESSION_MS)
+        val intervals = if (state.intervals.isNotEmpty() && total == cappedTotal) {
+            state.intervals + listOfNotNull(started?.takeIf { it < endTsMs }?.let { PlayedInterval(it, endTsMs) })
+        } else emptyList()
         return CompletedMediaSession(
             packageName = track.packageName,
-            endTsMs = endTsMs,
+            endTsMs = state.pausedAtMs ?: endTsMs,
             playedMs = cappedTotal,
             meta = MediaSessionMeta(
                 artist = track.artist,
@@ -296,7 +322,8 @@ class MediaSessionAccumulator(
                 album = track.album,
                 trackDurMs = track.trackDurMs,
                 audioOut = state.audioOutput,
-                liked = state.liked
+                liked = state.liked,
+                intervals = intervals.takeIf { it.size > 1 }.orEmpty()
             )
         )
     }
@@ -304,7 +331,7 @@ class MediaSessionAccumulator(
     companion object {
         const val MIN_PLAYED_DURATION_MS: Long = 8_000L
         const val MIN_LIKED_DURATION_MS: Long = 3_000L
-        const val PAUSE_MERGE_THRESHOLD_MS: Long = 5_000L
+        const val PAUSE_MERGE_THRESHOLD_MS: Long = 30_000L
         private const val REPEAT_LOOP_MIN_PREV_POS_MS: Long = 30_000L
         private const val REPEAT_LOOP_MAX_NEW_POS_MS: Long = 12_000L
         private const val REPEAT_LOOP_MIN_DROP_MS: Long = 20_000L

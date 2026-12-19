@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,14 +162,17 @@ class HomeViewModel(
         } else {
             null
         }
-        val weekScroll = if (settings.scrollTrackingEnabled || settings.mediaTrackingEnabled) {
+        val weekScroll = if (chrome.periodMode == HomePeriodMode.WEEK &&
+            (settings.scrollTrackingEnabled || settings.mediaTrackingEnabled)
+        ) {
             val zone = ZoneId.systemDefault()
             val endDate = bundle.week.endDate
+            val byDate = bundle.week.weekRows.groupBy { java.time.Instant.ofEpochMilli(it.tsMs).atZone(zone).toLocalDate() }
             val perDay = (6L downTo 0L).map { offset ->
                 val d = endDate.minusDays(offset)
                 val dStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
                 val dEnd = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                val baseRows = bundle.week.weekRows.filter { it.tsMs in dStart until dEnd }
+                val baseRows = byDate[d].orEmpty()
                 val dRows = if (d == today && liveRows.isNotEmpty()) baseRows + liveRows else baseRows
                 ScrollBehaviorAnalyzer.analyzeDay(
                     dayRows = dRows,
@@ -201,7 +205,7 @@ class HomeViewModel(
             isSyncing = chrome.isSyncing,
             lastFeedback = chrome.lastFeedback
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState()

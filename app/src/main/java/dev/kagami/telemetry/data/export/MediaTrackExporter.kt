@@ -63,7 +63,6 @@ data class SmartMediaTrackSummary(
  */
 object MediaTrackExporter {
     private const val COMPLETION_RATIO_THRESHOLD = 0.80
-    private const val UNKNOWN_DUR_COMPLETE_MS = 60_000L
 
     private val json = Json {
         encodeDefaults = true
@@ -137,7 +136,7 @@ object MediaTrackExporter {
                 val completed = if (durMs != null) {
                     playedMs >= (durMs * COMPLETION_RATIO_THRESHOLD).toLong()
                 } else {
-                    playedMs >= UNKNOWN_DUR_COMPLETE_MS
+                    false
                 }
                 val pct = durMs?.let { ((playedMs.toDouble() / it.toDouble()) * 100.0).roundToInt().coerceIn(0, 100) }
 
@@ -265,6 +264,7 @@ object MediaTrackExporter {
             val meta = MediaSessionAccumulator.parseMeta(row.metaJson)
             val artist = meta?.artist?.trim().orEmpty()
             val title = meta?.title?.trim().orEmpty()
+            if (title.isBlank()) continue
             val key = TrackKey(
                 pkgName = pkgName,
                 normArtist = artist.lowercase(Locale.ROOT),
@@ -280,7 +280,7 @@ object MediaTrackExporter {
             val completed = if (durMs != null) {
                 playedMs >= (durMs * COMPLETION_RATIO_THRESHOLD).toLong()
             } else {
-                playedMs >= UNKNOWN_DUR_COMPLETE_MS
+                false
             }
             val pct = durMs?.let { ((playedMs.toDouble() / it.toDouble()) * 100.0).roundToInt().coerceIn(0, 100) }
 

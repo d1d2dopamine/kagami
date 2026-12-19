@@ -28,6 +28,8 @@ import dev.kagami.telemetry.data.export.MediaTrackExporter
 import dev.kagami.telemetry.data.export.SmartMediaTrackSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import dev.kagami.telemetry.data.music.clipSessions
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -185,7 +187,8 @@ class TelemetryRepository(
         return combine(
             baseFlow,
             eventDao.observeEventsByKindInRange(EventKind.DEVICE_SNAPSHOT, dayStartMs, dayEndMs),
-            eventDao.observeMediaSessionsInRange(EventKind.MEDIA_SESSION, dayStartMs, dayEndMs)
+            eventDao.observeMediaSessionsInRange(EventKind.MEDIA_SESSION, dayStartMs, dayEndMs + 86_400_000L)
+                .map { clipSessions(it, dayStartMs, dayEndMs) }
         ) { base, snapshotEvents, rawMedia ->
             val dayRows = base.lookbackRows.filter { it.tsMs >= dayStartMs }
             val attention = SummaryAggregator.computeAttentionMetrics(
@@ -253,7 +256,8 @@ class TelemetryRepository(
             summaryDao.observeDailyRange(fromKey, toKey),
             summaryDao.observeHourlyRange(weekStartMs, weekEndMs),
             eventDao.observeAppDurationsInRange(EventKind.ACTIVITY_PAUSED, weekStartMs, weekEndMs),
-            eventDao.observeMediaSessionsInRange(EventKind.MEDIA_SESSION, weekStartMs, weekEndMs),
+            eventDao.observeMediaSessionsInRange(EventKind.MEDIA_SESSION, weekStartMs, weekEndMs + 86_400_000L)
+                .map { clipSessions(it, weekStartMs, weekEndMs) },
             eventDao.observeTimelineEventsInRange(weekStartMs, weekEndMs)
         ) { dailies, hourlies, rawApps, rawMedia, weekRows ->
             val summary = SummaryAggregator.buildWeekOverview(endDate, dailies, hourlies, zoneId)

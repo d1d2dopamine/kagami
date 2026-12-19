@@ -50,6 +50,7 @@ import dev.kagami.telemetry.ui.components.KagamiListDivider
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
 import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
+import dev.kagami.telemetry.ui.components.KagamiTextAction
 import dev.kagami.telemetry.ui.components.KagamiStatusDot
 import dev.kagami.telemetry.ui.components.KagamiWell
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
@@ -73,6 +74,7 @@ fun HomeScreen(
     moodTagsEnabled: Boolean,
     mediaTrackingEnabled: Boolean,
     scrollTrackingEnabled: Boolean,
+    onOpenMusic: () -> Unit,
     onSetPeriodMode: (HomePeriodMode) -> Unit,
     onSelectDateFromWeek: (LocalDate) -> Unit,
     onCollectNow: () -> Unit,
@@ -372,6 +374,7 @@ fun HomeScreen(
                             title = "медиа",
                             totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
                             tracks = summary?.smartMediaTracks.orEmpty(),
+                            onOpenMusic = onOpenMusic,
                             accessGranted = state.permissions?.notificationAccessGranted == true
                         )
                     }
@@ -535,6 +538,7 @@ fun HomeScreen(
                             title = "медиа за 7 дн.",
                             totalPlayedMs = week?.totalMediaPlayedMs ?: 0L,
                             tracks = week?.smartMediaTracks.orEmpty(),
+                            onOpenMusic = onOpenMusic,
                             accessGranted = state.permissions?.notificationAccessGranted == true
                         )
                     }
@@ -570,6 +574,7 @@ private fun MediaSessionsSection(
     title: String,
     totalPlayedMs: Long,
     tracks: List<SmartMediaTrackSummary>,
+    onOpenMusic: () -> Unit,
     accessGranted: Boolean
 ) {
     val colors = LocalKagamiColors.current
@@ -603,22 +608,22 @@ private fun MediaSessionsSection(
                 )
             }
 
-            if (!accessGranted) {
+            if (!accessGranted && tracks.isEmpty()) {
                 Text(
-                    text = "Выдайте доступ к уведомлениям в «система → опции» — он нужен только как ключ для MediaSessionManager.",
+                    text = "Откройте «Музыку», чтобы разрешить запись новых треков.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted
                 )
             } else if (tracks.isEmpty()) {
                 Text(
-                    text = "Прослушиваний длиннее 8 с за этот период пока нет.",
+                    text = "За этот период пока нет сохранённых треков.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted
                 )
             } else {
                 val visible = tracks.take(6)
                 visible.forEachIndexed { idx, item ->
-                    val lowercaseTitle = item.displayTitle().lowercase(Locale.getDefault())
+                    val trackTitle = item.displayTitle()
                     val metaBits = buildList {
                         if (item.liked) add("♥")
                         if (item.playCount > 1) add("×${item.playCount}")
@@ -645,11 +650,11 @@ private fun MediaSessionsSection(
                             ) {
                                 AppBadgeIcon(
                                     pkgName = item.pkgName,
-                                    fallbackChar = lowercaseTitle,
+                                    fallbackChar = trackTitle,
                                     size = 15.dp
                                 )
                                 Text(
-                                    text = lowercaseTitle,
+                                    text = trackTitle,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.ink,
                                     maxLines = 1,
@@ -658,7 +663,7 @@ private fun MediaSessionsSection(
                             }
                             Spacer(Modifier.width(KagamiSpace.md))
                             Text(
-                                text = TelemetryFormatters.formatDurationCompact(item.totalPlayedMs),
+                                text = TelemetryFormatters.formatDuration(item.totalPlayedMs),
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
                                 color = if (idx == 0) colors.ink else colors.muted
                             )
@@ -666,8 +671,8 @@ private fun MediaSessionsSection(
                         if (metaBits.isNotEmpty()) {
                             Text(
                                 text = metaBits.joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                                color = colors.faint,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.muted,
                                 modifier = Modifier.padding(start = 23.dp)
                             )
                         }
@@ -677,6 +682,9 @@ private fun MediaSessionsSection(
                     }
                 }
             }
+            KagamiTextAction(
+                label = "Все треки →", onClick = onOpenMusic, color = colors.accent
+            )
         }
     }
 }

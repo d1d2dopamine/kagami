@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -49,6 +50,8 @@ import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiHairline
 import dev.kagami.telemetry.ui.health.HealthScreen
 import dev.kagami.telemetry.ui.health.HealthViewModel
+import dev.kagami.telemetry.ui.home.HomePeriodMode
+import dev.kagami.telemetry.ui.music.MusicScreen
 import dev.kagami.telemetry.ui.home.HomeScreen
 import dev.kagami.telemetry.ui.home.HomeViewModel
 import dev.kagami.telemetry.ui.onboarding.OnboardingScreen
@@ -63,6 +66,7 @@ import java.time.format.DateTimeFormatter
 
 private enum class KagamiTab(val label: String, val glyph: KagamiGlyph) {
     TODAY("сегодня", KagamiGlyph.RHYTHM),
+    MUSIC("музыка", KagamiGlyph.HEADPHONES),
     SYSTEM("система", KagamiGlyph.SLIDERS)
 }
 
@@ -115,6 +119,9 @@ private fun KagamiRootApp(
         mutableStateOf(!PermissionInspector.hasUsageStatsPermission(context))
     }
     var activeTab by rememberSaveable { mutableStateOf(KagamiTab.TODAY) }
+
+    var musicDays by rememberSaveable { mutableStateOf(0) }
+    var musicEnd by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
 
     val activityPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -195,6 +202,9 @@ private fun KagamiRootApp(
             KagamiBottomBar(
                 activeTab = activeTab,
                 onSelect = { tab ->
+                    if (tab == KagamiTab.MUSIC && activeTab != tab) {
+                        musicEnd = LocalDate.now().toEpochDay()
+                    }
                     activeTab = tab
                     if (tab == KagamiTab.SYSTEM) {
                         healthViewModel.refresh()
@@ -216,6 +226,11 @@ private fun KagamiRootApp(
                     moodTagsEnabled = settings.moodTagsEnabled,
                     mediaTrackingEnabled = settings.mediaTrackingEnabled,
                     scrollTrackingEnabled = settings.scrollTrackingEnabled,
+                    onOpenMusic = {
+                        musicDays = if (homeState.periodMode == HomePeriodMode.WEEK) 7 else 1
+                        musicEnd = homeState.selectedDate.toEpochDay()
+                        activeTab = KagamiTab.MUSIC
+                    },
                     onSetPeriodMode = { homeViewModel.setPeriodMode(it) },
                     onSelectDateFromWeek = { homeViewModel.selectDateAndShowDay(it) },
                     onCollectNow = { homeViewModel.collectNow() },
@@ -225,6 +240,27 @@ private fun KagamiRootApp(
                     onSaveMoodTag = { e, a, f, tags, note ->
                         homeViewModel.saveMoodTag(e, a, f, tags, note)
                     }
+                )
+                KagamiTab.MUSIC -> MusicScreen(
+                    store = app.listeningStore,
+                    endDay = LocalDate.ofEpochDay(musicEnd),
+                    days = musicDays,
+                    onDays = {
+                        if (musicDays == 0) musicEnd = LocalDate.now().toEpochDay()
+                        musicDays = it
+                    },
+                    tracking = settings.mediaTrackingEnabled,
+                    access = healthState.permissions?.notificationAccessGranted == true,
+                    live = healthState.mediaLiveState,
+                    onEnable = {
+                        app.prefsStore.setMediaTrackingEnabled(true)
+                        if (healthState.permissions?.notificationAccessGranted == true) {
+                            PermissionInspector.requestMediaListenerRebindIfGranted(context)
+                        } else {
+                            PermissionInspector.openNotificationListenerSettings(context)
+                        }
+                    },
+                    onBack = { activeTab = KagamiTab.TODAY }
                 )
                 KagamiTab.SYSTEM -> HealthScreen(
                     state = healthState,
@@ -308,9 +344,9 @@ private fun KagamiBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = KagamiSpace.edge),
-            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = KagamiSpace.sm),
+            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             KagamiTab.entries.forEach { tab ->
@@ -318,7 +354,7 @@ private fun KagamiBottomBar(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(if (selected) colors.panel else colors.background)
                         .clickable { onSelect(tab) },
@@ -330,10 +366,10 @@ private fun KagamiBottomBar(
                         color = if (selected) colors.accent else colors.muted,
                         size = 17.dp
                     )
-                    Spacer(Modifier.width(KagamiSpace.sm))
+                    Spacer(Modifier.width(KagamiSpace.xs))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = if (selected) colors.ink else colors.muted
                     )
                 }

@@ -37,7 +37,7 @@ data class LibraryTrack(
     val search = listOf(artist, title, player).joinToString(" ").lowercase(Locale.ROOT)
 }
 
-internal data class LibraryArtist(val key: String, val name: String, val tracks: List<LibraryTrack>) {
+data class LibraryArtist(val key: String, val name: String, val tracks: List<LibraryTrack>) {
     val totalMs = tracks.sumOf { it.totalMs }
     val starts = tracks.sumOf { it.starts }
     val lastMs = tracks.maxOf { it.lastMs }

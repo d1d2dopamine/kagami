@@ -90,7 +90,8 @@ object ProfileInsightsEngine {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): ProfilePortrait {
         val activeDailies = dailies.filter {
-            it.screenTimeMs > 0L || it.unlockCount > 0 || it.stepsTotal > 0 || it.sleepEstMs != null
+            it.screenTimeMs > 0L || it.unlockCount > 0 || it.steps > 0 ||
+                (it.sleepStartMs != null && it.sleepEndMs != null)
         }
 
         val hourlyTotals = LongArray(24)
@@ -126,9 +127,9 @@ object ProfileInsightsEngine {
         val sleepDurations = mutableListOf<Long>()
 
         for (d in dailies) {
-            val dur = d.sleepEstMs ?: continue
             val start = d.sleepStartMs ?: continue
             val end = d.sleepEndMs ?: continue
+            val dur = end - start
             if (dur < 2L * 3_600_000L) continue
             sleepDurations += dur
             val sLocal = Instant.ofEpochMilli(start).atZone(zoneId)
@@ -291,12 +292,12 @@ object ProfileInsightsEngine {
     }
 
     private fun computeMovement(dailies: List<DailySummaryEntity>): MovementInsight {
-        val stepDays = dailies.filter { it.stepsTotal > 0 }
+        val stepDays = dailies.filter { it.steps > 0 }
         if (stepDays.size < MIN_DAYS_FOR_MOVEMENT) {
             return MovementInsight(sampleDays = stepDays.size)
         }
-        val avg = (stepDays.sumOf { it.stepsTotal }.toDouble() / stepDays.size).roundToInt()
-        val best = stepDays.maxOf { it.stepsTotal }
+        val avg = (stepDays.sumOf { it.steps }.toDouble() / stepDays.size).roundToInt()
+        val best = stepDays.maxOf { it.steps }
         return MovementInsight(avgStepsPerDay = avg, bestDaySteps = best, sampleDays = stepDays.size)
     }
 

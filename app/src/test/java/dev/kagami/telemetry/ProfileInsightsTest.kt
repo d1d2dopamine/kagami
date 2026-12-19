@@ -59,11 +59,11 @@ class ProfileInsightsTest {
             val sleepEnd = dStart + 540L * 60_000L
             DailySummaryEntity(
                 dayKey = d.toString(),
+                tzOffsetMin = 0,
                 screenTimeMs = 4L * 3_600_000L,
                 unlockCount = 30,
                 appSwitchCount = 40,
-                stepsTotal = 6500,
-                sleepEstMs = sleepEnd - sleepStart,
+                steps = 6500,
                 sleepStartMs = sleepStart,
                 sleepEndMs = sleepEnd
             )
@@ -71,6 +71,7 @@ class ProfileInsightsTest {
         val hourlies = listOf(
             HourlySummaryEntity(
                 hourStartMs = midnight + 23L * 3_600_000L,
+                tzOffsetMin = 0,
                 screenTimeMs = 45L * 60_000L,
                 unlockCount = 4,
                 appSwitchCount = 8,

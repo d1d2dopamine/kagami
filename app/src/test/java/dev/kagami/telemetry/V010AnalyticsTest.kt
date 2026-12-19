@@ -1,7 +1,11 @@
 package dev.kagami.telemetry
 
+import android.content.pm.ApplicationInfo
+import dev.kagami.telemetry.collector.AppCategory
+import dev.kagami.telemetry.collector.AppCategoryClassifier
 import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
 import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
+import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
 import dev.kagami.telemetry.data.db.DayTimelineEventRow
 import dev.kagami.telemetry.data.db.EventKind
@@ -195,5 +199,57 @@ class V010AnalyticsTest {
         assertEquals("−1ч 30м от обычного", TelemetryFormatters.formatBaselineHint(4 * h, 5 * h + 30 * m, isToday = false))
         assertEquals("+1ч к обычному", TelemetryFormatters.formatBaselineHint(6 * h + 30 * m, 5 * h + 30 * m, isToday = false))
         assertEquals("как обычно", TelemetryFormatters.formatBaselineHint(5 * h + 25 * m, 5 * h + 30 * m, isToday = false))
+    }
+
+    @Test
+    fun appCategoryClassifierDetectsGamesBrowsersVideoMusicToolsAndYouTube() {
+        assertEquals(AppCategory.BROWSER, AppCategoryClassifier.classify("com.android.chrome"))
+        assertEquals(AppCategory.BROWSER, AppCategoryClassifier.classify("org.cromite.cromite"))
+        assertEquals(AppCategory.MESSENGER, AppCategoryClassifier.classify("com.radolyn.ayugram"))
+        assertEquals(AppCategory.VIDEO, AppCategoryClassifier.classify("com.google.android.youtube"))
+        assertEquals(AppCategory.MUSIC, AppCategoryClassifier.classify("com.skiy.lane"))
+        assertEquals(AppCategory.SHOPPING, AppCategoryClassifier.classify("ru.ozon.app.android"))
+        assertEquals(AppCategory.GAMES, AppCategoryClassifier.classify("com.supercell.brawlstars"))
+        assertEquals(AppCategory.GAMES, AppCategoryClassifier.classify("com.unknown.app", androidCategory = ApplicationInfo.CATEGORY_GAME))
+        assertEquals(AppCategory.TOOLS, AppCategoryClassifier.classify("com.github.metacubex.clash.meta"))
+        assertEquals(AppCategory.TOOLS, AppCategoryClassifier.classify("com.termux"))
+
+        assertTrue(AppCategoryClassifier.isYouTubePackage("com.google.android.youtube"))
+        assertTrue(AppCategoryClassifier.isYouTubePackage("app.revanced.android.youtube"))
+        assertTrue(!AppCategoryClassifier.isYouTubePackage("com.google.android.apps.youtube.music"))
+        assertTrue(!AppCategoryClassifier.isYouTubePackage("com.skiy.lane"))
+
+        val rows = AppCategoryClassifier.summarizeDurations(
+            listOf(
+                AppCategory.VIDEO to 60L * 60_000L,
+                AppCategory.GAMES to 30L * 60_000L,
+                AppCategory.GAMES to 10L * 60_000L
+            )
+        )
+        assertEquals(2, rows.size)
+        assertEquals(AppCategory.VIDEO, rows[0].category)
+        assertEquals(60, rows[0].sharePct)
+        assertEquals(AppCategory.GAMES, rows[1].category)
+        assertEquals(2, rows[1].appCount)
+        assertEquals(40, rows[1].sharePct)
+    }
+
+    @Test
+    fun deviceSnapshotPersistsWhenMissingAmbientLuxBecomesAvailable() {
+        val prev = DeviceSnapshotMeta(
+            batteryPct = 80, chargeState = "none", tempDeciC = 310, ringerMode = "normal",
+            powerSave = false, brightness = 1000, networkType = "wifi", vpnActive = false,
+            audioOutput = "speaker", ambientLux = null
+        )
+        val curr = prev.copy(ambientLux = 140)
+        assertTrue(
+            DeviceSnapshotCollector.shouldPersistSnapshot(
+                prevTsMs = 100_000L,
+                prevMeta = prev,
+                nowMs = 100_000L + 90_000L,
+                current = curr,
+                force = false
+            )
+        )
     }
 }

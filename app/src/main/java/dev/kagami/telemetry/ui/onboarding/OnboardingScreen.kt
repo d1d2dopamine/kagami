@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.collector.MediaSessionLiveState
 import dev.kagami.telemetry.diagnostics.OemDeviceProfile
@@ -352,7 +353,11 @@ private fun UsagePermissionStep(
                 Text(
                     text = "Если рядом ПК — разрешить за 1 секунду через ADB",
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 KagamiGlyphIcon(
                     glyph = if (showAdbHelp) KagamiGlyph.CHEVRON_DOWN else KagamiGlyph.CHEVRON_RIGHT,

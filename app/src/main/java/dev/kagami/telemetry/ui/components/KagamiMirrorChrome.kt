@@ -1,9 +1,14 @@
 package dev.kagami.telemetry.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +30,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.sync.DualScreenDaySplit
 import dev.kagami.telemetry.ui.theme.KagamiSpace
@@ -38,21 +46,111 @@ import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCardShape
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
-import java.time.LocalTime
 import java.util.Locale
 
 /**
- * Kagami's own visual identity primitives (independent from ikna's dashed-bracket grammar):
- * - Subtle top atmospheric aura derived from the active palette's accent color.
- * - Mirror-edge cards with a delicate top specular hairline and quiet matte depth.
- * - Tactile pill filters inspired by Lane without social/promotional clutter.
+ * Unified top header shared across all 4 Kagami tabs so title typography, baseline,
+ * and spacing stay 100% consistent when switching screens.
  */
+@Composable
+fun KagamiScreenHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val colors = LocalKagamiColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(42.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.ink,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (trailing != null) {
+            Spacer(Modifier.size(KagamiSpace.sm))
+            trailing()
+        }
+    }
+}
 
-fun timeOfDayGreeting(hour: Int = LocalTime.now().hour): String = when (hour) {
-    in 0..4 -> "доброй ночи"
-    in 5..11 -> "доброе утро"
-    in 12..17 -> "добрый день"
-    else -> "добрый вечер"
+/**
+ * Subtle spring press feedback inspired by Lane & iOS tactile controls.
+ */
+fun Modifier.kagamiTactileClick(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.97f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "kagami-press-scale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
+
+/**
+ * Animated plush favorite heart with spring pop on toggle.
+ */
+@Composable
+fun AnimatedFavoriteHeart(
+    liked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp
+) {
+    val colors = LocalKagamiColors.current
+    val scale by animateFloatAsState(
+        targetValue = if (liked) 1.08f else 0.94f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "fav-heart-pop"
+    )
+    Box(
+        modifier = modifier
+            .size((size + 12.dp).coerceAtLeast(28.dp))
+            .clip(kagamiCompactShape())
+            .kagamiTactileClick(pressedScale = 0.84f, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        KagamiGlyphIcon(
+            glyph = if (liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
+            color = if (liked) colors.accent else colors.line,
+            accentColor = colors.accent,
+            size = size,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+            contentDescription = if (liked) "Убрать из любимых" else "Добавить в любимые"
+        )
+    }
 }
 
 @Composable
@@ -63,12 +161,12 @@ fun KagamiAuraHeaderBackdrop(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(210.dp)
+            .height(148.dp)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        colors.accent.copy(alpha = 0.14f),
-                        colors.accent.copy(alpha = 0.04f),
+                        colors.accent.copy(alpha = 0.075f),
+                        colors.accent.copy(alpha = 0.015f),
                         Color.Transparent
                     )
                 )
@@ -86,24 +184,19 @@ fun KagamiMirrorCard(
     val shape = kagamiCardShape()
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
-            if (emphasized) colors.accent.copy(alpha = 0.34f) else colors.ink.copy(alpha = 0.12f),
-            colors.line.copy(alpha = 0.24f),
+            if (emphasized) colors.ink.copy(alpha = 0.16f) else colors.ink.copy(alpha = 0.10f),
+            colors.line.copy(alpha = 0.18f),
             Color.Transparent
         )
     )
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(
-            if (emphasized) colors.panelRaised else colors.panel,
-            colors.panel.copy(alpha = 0.88f)
-        )
-    )
+    val bgColor = if (emphasized) colors.panelRaised else colors.panel
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(bgBrush)
-            .border(0.85.dp, borderBrush, shape)
+            .background(bgColor)
+            .border(0.8.dp, borderBrush, shape)
             .padding(KagamiSpace.lg),
         content = content
     )
@@ -127,10 +220,10 @@ fun KagamiPill(
             .background(if (selected) colors.ink else colors.panel)
             .border(
                 width = 0.75.dp,
-                color = if (selected) colors.ink else colors.line.copy(alpha = 0.55f),
+                color = if (selected) colors.ink else colors.line.copy(alpha = 0.50f),
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .kagamiTactileClick(pressedScale = 0.94f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -179,24 +272,13 @@ fun DualScreenSplitCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                KagamiGlyphIcon(
-                    glyph = KagamiGlyph.SYNC_LAN,
-                    color = colors.muted,
-                    accentColor = colors.accent,
-                    size = 15.dp
-                )
-                Text(
-                    text = "экран · пк и телефон",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.ink,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            Text(
+                text = "пк и телефон",
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
+            )
             Text(
                 text = TelemetryFormatters.formatDurationCompact(split.unionTotalMs),
                 style = MaterialTheme.typography.labelLarge.copy(
@@ -211,7 +293,6 @@ fun DualScreenSplitCard(
 
         Spacer(Modifier.height(KagamiSpace.sm))
 
-        // 3-segment proportional bar: PC-only (ink) | Simultaneous (accent) | Phone-only (muted)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -267,7 +348,7 @@ fun DualScreenSplitCard(
             SplitLegendItem(
                 dotColor = colors.muted.copy(alpha = 0.72f),
                 dotShape = dotShape,
-                label = "тел.",
+                label = "телефон",
                 value = TelemetryFormatters.formatDurationCompact(split.phoneOnlyMs)
             )
         }
@@ -286,7 +367,7 @@ fun DualScreenSplitCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val preview = split.pcTopApps.take(2).joinToString(" · ") {
+                val preview = split.pcTopApps.take(2).joinToString(", ") {
                     "${it.name.lowercase(Locale.getDefault())} ${TelemetryFormatters.formatDurationCompact(it.ms)}"
                 }
                 Text(

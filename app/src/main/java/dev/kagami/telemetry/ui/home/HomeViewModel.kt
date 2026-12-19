@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.kagami.telemetry.collector.AppCategory
+import dev.kagami.telemetry.collector.AppCategoryClassifier
 import dev.kagami.telemetry.collector.AppDayDeepDive
 import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
 import dev.kagami.telemetry.collector.BaselineComparison
+import dev.kagami.telemetry.collector.CategoryBreakdownRow
 import dev.kagami.telemetry.collector.DailyScrollSummary
 import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
 import dev.kagami.telemetry.collector.DayEnvironmentSummary
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class DayExtraTelemetry(
@@ -67,6 +71,8 @@ data class HomeUiState(
     val dualScreenSplit: DualScreenDaySplit? = null,
     val extraTelemetry: DayExtraTelemetry = DayExtraTelemetry(),
     val dayEnvironment: DayEnvironmentSummary = DayEnvironmentSummary(),
+    val appCategories: Map<String, AppCategory> = emptyMap(),
+    val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     val scrollWatchlistPackages: Set<String> = emptySet(),
     val latestSnapshotMeta: DeviceSnapshotMeta? = null,
     val homePresence: HomePresenceSummary? = null,
@@ -93,6 +99,7 @@ class HomeViewModel(
     private val feedbackFlow = MutableStateFlow<String?>(null)
     private val syncInFlight = AtomicBoolean(false)
     private var deferredResumeJob: Job? = null
+    private val categoryCache = ConcurrentHashMap<String, AppCategory>()
 
     private val dayDataFlow = selectedDateFlow.flatMapLatest { date ->
         repository.observeDaySummary(date)
@@ -218,6 +225,15 @@ class HomeViewModel(
             snapshots = summary.daySnapshots,
             extra = extra
         )
+        val appCategories = summary.topApps.associate { app ->
+            val cat = categoryCache.getOrPut(app.pkgName) {
+                AppCategoryClassifier.resolveForInstalledPackage(appContext, app.pkgName, app.label)
+            }
+            app.pkgName to cat
+        }
+        val categoryBreakdown = AppCategoryClassifier.summarizeDurations(
+            summary.topApps.map { app -> (appCategories[app.pkgName] ?: AppCategory.OTHER) to app.totalMs }
+        )
 
         HomeUiState(
             selectedDate = chrome.date,
@@ -228,6 +244,8 @@ class HomeViewModel(
             dualScreenSplit = dualSplit,
             extraTelemetry = extra,
             dayEnvironment = dayEnvironment,
+            appCategories = appCategories,
+            categoryBreakdown = categoryBreakdown,
             scrollWatchlistPackages = settings.scrollWatchlistPackages,
             latestSnapshotMeta = DeviceSnapshotCollector.parseMeta(summary.latestDeviceSnapshot?.metaJson),
             homePresence = homePresence,
@@ -339,6 +357,10 @@ class HomeViewModel(
     fun analyzeAppDeepDive(pkgName: String, label: String): AppDayDeepDive? {
         val state = uiState.value
         val summary = state.daySummary ?: return null
+        val category = state.appCategories[pkgName]
+            ?: categoryCache.getOrPut(pkgName) {
+                AppCategoryClassifier.resolveForInstalledPackage(appContext, pkgName, label)
+            }
         return AppDeepDiveAnalyzer.analyze(
             pkgName = pkgName,
             label = label,
@@ -346,6 +368,7 @@ class HomeViewModel(
             dayStartMs = summary.dayStartMs,
             dayEndMs = summary.dayEndMs,
             totalDayScreenMs = summary.attention.screenTimeMs,
+            category = category,
             videoBreakdown = state.dayScrollSummary?.videoBreakdowns?.get(pkgName)
         )
     }

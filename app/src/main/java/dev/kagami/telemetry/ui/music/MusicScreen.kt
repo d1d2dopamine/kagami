@@ -160,23 +160,18 @@ fun MusicScreen(
             contentPadding = PaddingValues(KagamiSpace.edge)
         ) {
         item(key = "header") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "музыка",
-                    color = colors.ink,
-                    style = type.headlineMedium,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Spacer(Modifier.width(KagamiSpace.sm))
-                PlayerPicker(library?.players.orEmpty(), source, { source = it }, Modifier.weight(1f))
-            }
+            KagamiScreenHeader(
+                title = "музыка",
+                trailing = {
+                    PlayerPicker(library?.players.orEmpty(), source, { source = it })
+                }
+            )
             Spacer(Modifier.height(KagamiSpace.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(1 to "день", 7 to "7 дн.", 30 to "30 дн.", 0 to "всё").forEach { (dVal, label) ->
+                listOf(1 to "день", 7 to "7 дней", 30 to "30 дней", 0 to "всё").forEach { (dVal, label) ->
                     KagamiPill(
                         label = label,
                         selected = days == dVal,
@@ -818,21 +813,11 @@ private fun TrackRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(kagamiCompactShape())
-                        .clickable(onClick = onToggleFavorite),
-                    contentAlignment = Alignment.Center
-                ) {
-                    KagamiGlyphIcon(
-                        glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-                        color = if (track.liked) colors.accent else colors.line,
-                        accentColor = colors.accent,
-                        size = 13.dp,
-                        contentDescription = if (track.liked) "Убрать из любимых" else "Добавить в любимые"
-                    )
-                }
+                AnimatedFavoriteHeart(
+                    liked = track.liked,
+                    onClick = onToggleFavorite,
+                    size = 15.dp
+                )
             }
             if (subtitle.isNotBlank()) {
                 Text(

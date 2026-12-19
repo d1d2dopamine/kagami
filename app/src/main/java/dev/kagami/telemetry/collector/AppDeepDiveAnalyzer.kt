@@ -13,6 +13,7 @@ import kotlin.math.roundToInt
 data class AppDayDeepDive(
     val pkgName: String,
     val label: String,
+    val category: AppCategory = AppCategory.OTHER,
     val totalMs: Long,
     val shareOfDayPct: Int,
     val entriesCount: Int,
@@ -40,6 +41,7 @@ object AppDeepDiveAnalyzer {
         dayStartMs: Long,
         dayEndMs: Long,
         totalDayScreenMs: Long,
+        category: AppCategory = AppCategory.OTHER,
         videoBreakdown: VideoPlaybackBreakdown? = null,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): AppDayDeepDive {
@@ -61,6 +63,7 @@ object AppDeepDiveAnalyzer {
             return AppDayDeepDive(
                 pkgName = pkgName,
                 label = label,
+                category = category,
                 totalMs = 0L,
                 shareOfDayPct = 0,
                 entriesCount = 0,
@@ -139,6 +142,7 @@ object AppDeepDiveAnalyzer {
         return AppDayDeepDive(
             pkgName = pkgName,
             label = label,
+            category = category,
             totalMs = totalMs,
             shareOfDayPct = shareOfDayPct,
             entriesCount = entries,

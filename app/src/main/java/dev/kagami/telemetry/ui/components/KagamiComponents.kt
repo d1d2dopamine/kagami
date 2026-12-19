@@ -459,9 +459,9 @@ fun DeviceStatusIconStrip(
 
 @Composable
 fun KagamiSectionHeader(
-    glyph: KagamiGlyph,
     title: String,
     modifier: Modifier = Modifier,
+    glyph: KagamiGlyph? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val colors = LocalKagamiColors.current
@@ -475,12 +475,14 @@ fun KagamiSectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
         ) {
-            KagamiGlyphIcon(
-                glyph = glyph,
-                color = colors.muted,
-                accentColor = colors.accent,
-                size = 17.dp
-            )
+            if (glyph != null) {
+                KagamiGlyphIcon(
+                    glyph = glyph,
+                    color = colors.muted,
+                    accentColor = colors.accent,
+                    size = 18.dp
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -599,7 +601,7 @@ fun KagamiKeyValueRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
-        Spacer(Modifier.width(KagamiSpace.sm))
+        Spacer(Modifier.width(KagamiSpace.md))
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium.copy(
@@ -607,9 +609,11 @@ fun KagamiKeyValueRow(
                 fontFeatureSettings = "tnum"
             ),
             color = valueColor,
+            textAlign = TextAlign.End,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

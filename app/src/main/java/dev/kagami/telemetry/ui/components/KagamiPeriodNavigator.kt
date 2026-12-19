@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
@@ -68,7 +69,10 @@ fun KagamiPeriodNavigator(end: LocalDate, days: Int, onSelect: (LocalDate) -> Un
                 modifier = Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.ink,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.width(KagamiSpace.xs))
             KagamiGlyphIcon(KagamiGlyph.CHEVRON_DOWN, colors.accent, size = 14.dp)

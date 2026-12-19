@@ -48,10 +48,12 @@ import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
 import dev.kagami.telemetry.ui.components.KagamiListDivider
 import dev.kagami.telemetry.ui.components.KagamiMirrorCard
 import dev.kagami.telemetry.ui.components.KagamiPill
+import dev.kagami.telemetry.ui.components.KagamiScreenHeader
 import dev.kagami.telemetry.ui.components.KagamiSectionHeader
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.components.TrackCoverArt
 import dev.kagami.telemetry.ui.components.WeekRhythmMatrix
+import dev.kagami.telemetry.ui.components.kagamiTactileClick
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
@@ -93,37 +95,28 @@ fun ProfileScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
-            // 1. Minimal header
+            // 1. Unified Kagami header (exact same typography & height as Today, Music, System)
             item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Text(
-                        text = "профиль",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = colors.ink,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    val trackedLabel = if (portrait != null && portrait.totalTrackedDays > 0) {
-                        TelemetryFormatters.formatDaysRu(portrait.totalTrackedDays)
-                    } else {
-                        NA_LABEL
-                    }
-                    Text(
-                        text = trackedLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = PlexMonoFamily,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
+                val trackedLabel = if (portrait != null && portrait.totalTrackedDays > 0) {
+                    TelemetryFormatters.formatDaysRu(portrait.totalTrackedDays)
+                } else {
+                    NA_LABEL
                 }
+                KagamiScreenHeader(
+                    title = "профиль",
+                    trailing = {
+                        Text(
+                            text = trackedLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                )
             }
 
             // 2. Behavioral identity 2x2 grid inside KagamiMirrorCard
@@ -177,7 +170,7 @@ fun ProfileScreen(
                             TelemetryFormatters.formatCount(it)
                         } ?: NA_LABEL
                         val stepsDetail = mov?.bestDaySteps?.let {
-                            "шагов/д · макс. ${TelemetryFormatters.formatCount(it)}"
+                            "в день · рекорд ${TelemetryFormatters.formatCount(it)}"
                         } ?: "нужно 2 дня"
                         PortraitTile(
                             glyph = KagamiGlyph.FOOTSTEPS,
@@ -197,7 +190,6 @@ fun ProfileScreen(
                 item(key = "badges_collection") {
                     Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                         KagamiSectionHeader(
-                            glyph = KagamiGlyph.SPARK,
                             title = "коллекция",
                             trailing = {
                                 Text(
@@ -270,7 +262,6 @@ fun ProfileScreen(
                 val mus = portrait?.music
                 KagamiMirrorCard {
                     KagamiSectionHeader(
-                        glyph = KagamiGlyph.VINYL,
                         title = "музыкальный вкус",
                         trailing = {
                             Row(
@@ -404,7 +395,6 @@ fun ProfileScreen(
                 val att = portrait?.attention
                 KagamiMirrorCard {
                     KagamiSectionHeader(
-                        glyph = KagamiGlyph.MOON,
                         title = "сон и ритм"
                     )
                     Spacer(Modifier.height(KagamiSpace.sm))
@@ -652,7 +642,7 @@ private fun PortraitTile(
         modifier = modifier
             .clip(kagamiControlShape())
             .background(colors.background.copy(alpha = 0.60f))
-            .clickable(onClick = onClick)
+            .kagamiTactileClick(pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {

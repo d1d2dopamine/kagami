@@ -98,9 +98,9 @@ fun AppDeepDiveSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         val span = if (deepDive.firstSeenTsMs != null && deepDive.lastSeenTsMs != null) {
-                            "${TelemetryFormatters.formatTimeHm(deepDive.firstSeenTsMs)}–${TelemetryFormatters.formatTimeHm(deepDive.lastSeenTsMs)}"
+                            "${deepDive.category.labelRu} · ${TelemetryFormatters.formatTimeHm(deepDive.firstSeenTsMs)}–${TelemetryFormatters.formatTimeHm(deepDive.lastSeenTsMs)}"
                         } else {
-                            deepDive.pkgName
+                            deepDive.category.labelRu
                         }
                         Text(
                             text = span,
@@ -263,14 +263,16 @@ fun AppDeepDiveSheet(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = "просмотр ${TelemetryFormatters.formatDurationCompact(vb.watchMs)}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
                             color = colors.ok,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (vb.rapidFlipMs >= 60_000L) {
                             Text(
@@ -278,7 +280,9 @@ fun AppDeepDiveSheet(
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
                                 color = colors.accent,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
                         Text(
@@ -286,7 +290,9 @@ fun AppDeepDiveSheet(
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
                             color = colors.muted,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
                 }
@@ -406,7 +412,7 @@ fun DayEnvironmentSheet(
                             softWrap = false
                         )
                         Text(
-                            text = "мин ${env.minLux ?: 0} · ср ${env.avgLux} · макс ${env.maxLux ?: 0}",
+                            text = "мин ${env.minLux ?: 0} · сред. ${env.avgLux} · макс ${env.maxLux ?: 0}",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = PlexMonoFamily,
                                 fontFeatureSettings = "tnum"
@@ -435,11 +441,11 @@ fun DayEnvironmentSheet(
                     .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.sm)
             ) {
                 val batRange = if (env.minBatteryPct != null && env.maxBatteryPct != null) {
-                    "${env.minBatteryPct}%–${env.maxBatteryPct}% (посл. ${env.latestBatteryPct ?: env.minBatteryPct}%)"
+                    "${env.minBatteryPct}%–${env.maxBatteryPct}% (сейчас ${env.latestBatteryPct ?: env.minBatteryPct}%)"
                 } else "—"
                 val chargeW = when {
                     env.avgChargeWatts != null && env.peakChargeWatts != null ->
-                        String.format(Locale.US, "ср. %.1f · пик %.1f Вт", env.avgChargeWatts, env.peakChargeWatts)
+                        String.format(Locale.US, "сред. %.1f · пик %.1f Вт", env.avgChargeWatts, env.peakChargeWatts)
                     env.avgChargeWatts != null -> String.format(Locale.US, "%.1f Вт", env.avgChargeWatts)
                     else -> "—"
                 }

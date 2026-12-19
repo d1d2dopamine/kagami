@@ -37,7 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.kagami.telemetry.collector.AppCategory
 import dev.kagami.telemetry.collector.AppDayDeepDive
+import dev.kagami.telemetry.collector.CategoryBreakdownRow
 import dev.kagami.telemetry.collector.DailyScrollSummary
 import dev.kagami.telemetry.collector.VideoPlaybackBreakdown
 import dev.kagami.telemetry.data.db.AppDurationRow
@@ -55,14 +57,16 @@ import dev.kagami.telemetry.ui.components.KagamiHairline
 import dev.kagami.telemetry.ui.components.KagamiListDivider
 import dev.kagami.telemetry.ui.components.KagamiMirrorCard
 import dev.kagami.telemetry.ui.components.KagamiPeriodNavigator
+import dev.kagami.telemetry.ui.components.KagamiPill
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
+import dev.kagami.telemetry.ui.components.KagamiScreenHeader
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
 import dev.kagami.telemetry.ui.components.KagamiStatusDot
 import dev.kagami.telemetry.ui.components.KagamiWell
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.components.TrackCoverArt
-import dev.kagami.telemetry.ui.components.timeOfDayGreeting
+import dev.kagami.telemetry.ui.components.kagamiTactileClick
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
@@ -113,67 +117,38 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
             ) {
-            // 1. Kagami independent header: contextual greeting + wordmark + calendar navigator
+            // 1. Unified Kagami header (exact same size & baseline across all 4 tabs; zero greeting slop)
             item(key = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = timeOfDayGreeting(),
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.ink,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                KagamiGlyphIcon(
-                                    glyph = KagamiGlyph.MIRROR,
-                                    color = colors.muted,
-                                    accentColor = colors.accent,
-                                    size = 13.dp
-                                )
-                                Text(
-                                    text = "kagami",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                    KagamiScreenHeader(
+                        title = if (state.isToday) "сегодня" else "день",
+                        trailing = if (recordingMode) {
+                            {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .clip(kagamiCompactShape())
+                                        .background(colors.panel)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    KagamiGlyphIcon(
+                                        glyph = KagamiGlyph.EYE_OFF,
+                                        color = colors.accent,
+                                        accentColor = colors.accent,
+                                        size = 13.dp
+                                    )
+                                    Text(
+                                        text = "запись",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
-                        }
-
-                        if (recordingMode) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier
-                                    .clip(kagamiCompactShape())
-                                    .background(colors.panel)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                KagamiGlyphIcon(
-                                    glyph = KagamiGlyph.EYE_OFF,
-                                    color = colors.accent,
-                                    accentColor = colors.accent,
-                                    size = 13.dp
-                                )
-                                Text(
-                                    text = "запись",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.accent,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
+                        } else null
+                    )
 
                     KagamiPeriodNavigator(
                         end = state.selectedDate,
@@ -275,31 +250,21 @@ fun HomeScreen(
                     val sleep = attention?.sleepEstimate
                     if (sleep != null) {
                         Spacer(Modifier.height(KagamiSpace.sm))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            KagamiGlyphIcon(
-                                glyph = KagamiGlyph.MOON,
-                                color = colors.accent,
-                                size = 14.dp
-                            )
-                            val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
-                            val nightNote = if (sleep.nightChecksCount > 0) {
-                                " · ${TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)}"
-                            } else ""
-                            Text(
-                                text = "сон $sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = PlexMonoFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = colors.muted,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
+                        val nightNote = if (sleep.nightChecksCount > 0) {
+                            " · ${TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)}"
+                        } else ""
+                        Text(
+                            text = "сон $sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     } else if (state.lastFeedback != null) {
                         Spacer(Modifier.height(KagamiSpace.xs))
                         Text(
@@ -466,12 +431,14 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Day apps — lowercase names preceded by 15.dp rounded square icon badges (tap for deep-dive)
+            // 7. Day apps — with automatic category breakdown & filter pills + deep-dive on tap
             val topApps = summary?.topApps.orEmpty()
             item(key = "apps_section") {
                 KagamiMirrorCard {
                     AppsUsageSection(
                         apps = topApps,
+                        appCategories = state.appCategories,
+                        categoryBreakdown = state.categoryBreakdown,
                         videoBreakdowns = if (mediaTrackingEnabled) {
                             state.dayScrollSummary?.videoBreakdowns.orEmpty()
                         } else {
@@ -533,24 +500,13 @@ private fun TodaySoundtrackShelf(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                ) {
-                    KagamiGlyphIcon(
-                        glyph = KagamiGlyph.VINYL,
-                        color = colors.muted,
-                        accentColor = colors.accent,
-                        size = 16.dp
-                    )
-                    Text(
-                        text = "саундтрек дня",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.ink,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Text(
+                    text = "саундтрек дня",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.ink,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -585,7 +541,7 @@ private fun TodaySoundtrackShelf(
                         modifier = Modifier
                             .width(78.dp)
                             .clip(kagamiCompactShape())
-                            .clickable(onClick = onOpenMusic),
+                            .kagamiTactileClick(pressedScale = 0.94f, onClick = onOpenMusic),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(modifier = Modifier.size(78.dp)) {
@@ -689,11 +645,19 @@ private fun QuietScrollSummaryRow(scroll: DailyScrollSummary) {
 @Composable
 private fun AppsUsageSection(
     apps: List<AppDurationRow>,
+    appCategories: Map<String, AppCategory> = emptyMap(),
+    categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     videoBreakdowns: Map<String, VideoPlaybackBreakdown> = emptyMap(),
     emptyText: String,
     onSelectApp: (AppDurationRow) -> Unit = {}
 ) {
     val colors = LocalKagamiColors.current
+    var selectedCategory by remember(apps) { mutableStateOf<AppCategory?>(null) }
+    val filteredApps = remember(apps, appCategories, selectedCategory) {
+        val filter = selectedCategory
+        if (filter == null) apps else apps.filter { appCategories[it.pkgName] == filter }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
@@ -710,9 +674,9 @@ private fun AppsUsageSection(
                 maxLines = 1,
                 softWrap = false
             )
-            if (apps.isNotEmpty()) {
+            if (filteredApps.isNotEmpty()) {
                 Text(
-                    text = "${apps.size}",
+                    text = "${filteredApps.size}",
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = colors.faint,
                     maxLines = 1,
@@ -721,7 +685,33 @@ private fun AppsUsageSection(
             }
         }
 
-        if (apps.isEmpty()) {
+        // Clean category filter shelf (games, video, browser, messenger, tools, etc.)
+        if (categoryBreakdown.size >= 2) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item(key = "cat_all") {
+                    KagamiPill(
+                        label = "все",
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null }
+                    )
+                }
+                itemsIndexed(categoryBreakdown, key = { _, row -> row.category.id }) { _, row ->
+                    val label = "${row.category.shortRu} ${TelemetryFormatters.formatDurationCompact(row.totalMs)}"
+                    KagamiPill(
+                        label = label,
+                        selected = selectedCategory == row.category,
+                        onClick = {
+                            selectedCategory = if (selectedCategory == row.category) null else row.category
+                        }
+                    )
+                }
+            }
+        }
+
+        if (filteredApps.isEmpty()) {
             Text(
                 text = emptyText,
                 style = MaterialTheme.typography.bodySmall,
@@ -729,16 +719,17 @@ private fun AppsUsageSection(
                 modifier = Modifier.padding(vertical = KagamiSpace.sm)
             )
         } else {
-            val maxMs = apps.maxOfOrNull { it.totalMs }?.coerceAtLeast(1L) ?: 1L
-            apps.forEachIndexed { idx, app ->
+            val maxMs = filteredApps.maxOfOrNull { it.totalMs }?.coerceAtLeast(1L) ?: 1L
+            filteredApps.forEachIndexed { idx, app ->
                 AppBadgeRow(
                     app = app,
+                    category = appCategories[app.pkgName],
                     fraction = (app.totalMs.toFloat() / maxMs.toFloat()).coerceIn(0.04f, 1f),
                     emphasized = idx == 0,
                     videoBreakdown = videoBreakdowns[app.pkgName],
                     onClick = { onSelectApp(app) }
                 )
-                if (idx < apps.lastIndex) {
+                if (idx < filteredApps.lastIndex) {
                     KagamiListDivider(verticalPadding = 4.dp)
                 }
             }
@@ -783,6 +774,7 @@ private fun QuietFigure(
 @Composable
 private fun AppBadgeRow(
     app: AppDurationRow,
+    category: AppCategory? = null,
     fraction: Float,
     emphasized: Boolean,
     videoBreakdown: VideoPlaybackBreakdown? = null,
@@ -796,7 +788,7 @@ private fun AppBadgeRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(kagamiCompactShape())
-            .clickable(onClick = onClick)
+            .kagamiTactileClick(pressedScale = 0.985f, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

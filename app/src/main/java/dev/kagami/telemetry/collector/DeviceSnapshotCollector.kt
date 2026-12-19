@@ -270,18 +270,23 @@ class DeviceSnapshotCollector(
     }
 
     /**
-     * One-shot ambient light reading (zero polling): registers TYPE_LIGHT, captures the very first
-     * lux value within 350ms, and immediately unregisters the listener.
+     * One-shot ambient light reading (zero polling):
+     * Uses `SENSOR_DELAY_FASTEST` with `maxReportLatencyUs = 0` and a 1200ms budget so slower
+     * OEM light HALs (e.g. ColorOS / realme UI) reliably deliver their first reading instead of
+     * timing out at 350ms. Falls back to the first available light sensor if `getDefaultSensor` is null,
+     * and unregisters immediately after reading.
      */
     private suspend fun readAmbientLuxOnce(): Int? {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return null
-        val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return null
-        return withTimeoutOrNull(350L) {
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+            ?: sm.getSensorList(Sensor.TYPE_LIGHT).firstOrNull()
+            ?: return null
+        return withTimeoutOrNull(1_200L) {
             suspendCancellableCoroutine { cont ->
                 val listener = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent?) {
                         val value = event?.values?.firstOrNull()
-                        sm.unregisterListener(this)
+                        runCatching { sm.unregisterListener(this) }
                         if (cont.isActive) {
                             cont.resume(value?.takeIf { it.isFinite() && it >= 0f }?.roundToInt())
                         }
@@ -290,7 +295,7 @@ class DeviceSnapshotCollector(
                     override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
                 }
                 val ok = runCatching {
-                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_FASTEST, 0)
                 }.getOrDefault(false)
                 if (!ok && cont.isActive) {
                     cont.resume(null)
@@ -480,6 +485,7 @@ class DeviceSnapshotCollector(
             val elapsedMs = nowMs - prevTsMs
             if (elapsedMs >= MIN_SNAPSHOT_INTERVAL_MS) return true
             if (hasMeaningfulStateChange(prevMeta, current)) return true
+            if (prevMeta.ambientLux == null && current.ambientLux != null && elapsedMs >= MIN_FORCE_DEBOUNCE_MS) return true
             if (force && elapsedMs >= MIN_FORCE_DEBOUNCE_MS) return true
             return false
         }

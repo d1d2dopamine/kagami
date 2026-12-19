@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Strict local-first network security configuration for kagami:
+    - Base config disables cleartext globally and omits all public CA trust anchors,
+      so no arbitrary internet endpoint can be contacted by default.
+    - LAN sync to hitaru enforces exact SHA-256 certificate pinning + RFC1918 IPv4 allowlisting.
+    - Only GitHub Releases hosts are explicitly allowlisted for user-initiated APK updates.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors />
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">objects.githubusercontent.com</domain>
+        <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

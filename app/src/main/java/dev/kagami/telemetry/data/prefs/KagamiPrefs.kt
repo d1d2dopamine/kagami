@@ -1,0 +1,152 @@
+package dev.kagami.telemetry.data.prefs
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class KagamiSettings(
+    val paletteId: String = DEFAULT_PALETTE_ID,
+    val useGreyLighting: Boolean = false,
+    val roundedCorners: Boolean = true,
+    val moodTagsEnabled: Boolean = false,
+    val vespianBridgeEnabled: Boolean = false,
+    val mediaTrackingEnabled: Boolean = false,
+    val mediaTrackingVerifiedSinceMs: Long = 0L,
+    val homeNetworkHash: String? = null,
+    val scrollTrackingEnabled: Boolean = false,
+    val scrollWatchlistPackages: Set<String> = emptySet(),
+    val scrollLongSessionThresholdMin: Int = DEFAULT_SCROLL_THRESHOLD_MIN,
+    val updateMainChannel: Boolean = false
+)
+
+const val DEFAULT_PALETTE_ID: String = "neutral"
+const val DEFAULT_SCROLL_THRESHOLD_MIN: Int = 15
+
+val SUGGESTED_SCROLL_WATCHLIST_PACKAGES: List<String> = listOf(
+    "com.avito.android",
+    "ru.ozon.app.android",
+    "com.google.android.youtube",
+    "com.zhiliaoapp.musically",
+    "com.instagram.android"
+)
+
+class KagamiPrefsStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<KagamiSettings> = _settings.asStateFlow()
+
+    private fun load(): KagamiSettings = KagamiSettings(
+        paletteId = prefs.getString(KEY_PALETTE_ID, DEFAULT_PALETTE_ID) ?: DEFAULT_PALETTE_ID,
+        useGreyLighting = prefs.getBoolean(KEY_USE_GREY, false),
+        roundedCorners = prefs.getBoolean(KEY_ROUNDED, true),
+        moodTagsEnabled = prefs.getBoolean(KEY_MOOD_TAGS, false),
+        vespianBridgeEnabled = prefs.getBoolean(KEY_VESPIAN_BRIDGE, false),
+        mediaTrackingEnabled = prefs.getBoolean(KEY_MEDIA_TRACKING, false),
+        mediaTrackingVerifiedSinceMs = prefs.getLong(KEY_MEDIA_VERIFIED_SINCE, 0L),
+        homeNetworkHash = prefs.getString(KEY_HOME_NETWORK_HASH, null)?.takeIf { it.isNotBlank() },
+        scrollTrackingEnabled = prefs.getBoolean(KEY_SCROLL_TRACKING, false),
+        scrollWatchlistPackages = prefs.getStringSet(KEY_SCROLL_WATCHLIST, emptySet())
+            .orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet(),
+        scrollLongSessionThresholdMin = prefs.getInt(KEY_SCROLL_THRESHOLD_MIN, DEFAULT_SCROLL_THRESHOLD_MIN)
+            .coerceIn(5, 120),
+        updateMainChannel = prefs.getBoolean(KEY_UPDATE_MAIN_CHANNEL, false)
+    )
+
+    fun setPalette(id: String) = update { it.copy(paletteId = id) }
+    fun setUseGreyLighting(grey: Boolean) = update { it.copy(useGreyLighting = grey) }
+    fun setRoundedCorners(rounded: Boolean) = update { it.copy(roundedCorners = rounded) }
+    fun setMoodTagsEnabled(enabled: Boolean) = update { it.copy(moodTagsEnabled = enabled) }
+    fun setVespianBridgeEnabled(enabled: Boolean) = update { it.copy(vespianBridgeEnabled = enabled) }
+    fun setMediaTrackingEnabled(enabled: Boolean) = update {
+        it.copy(
+            mediaTrackingEnabled = enabled,
+            mediaTrackingVerifiedSinceMs = if (enabled) it.mediaTrackingVerifiedSinceMs else 0L
+        )
+    }
+    fun markMediaTrackingVerified(tsMs: Long = System.currentTimeMillis()) = update {
+        if (!it.mediaTrackingEnabled) return@update it
+        val earliest = if (it.mediaTrackingVerifiedSinceMs in 1L..tsMs) {
+            it.mediaTrackingVerifiedSinceMs
+        } else {
+            tsMs
+        }
+        it.copy(mediaTrackingVerifiedSinceMs = earliest)
+    }
+    fun setUpdateMainChannel(enabled: Boolean) = update { it.copy(updateMainChannel = enabled) }
+    fun setHomeNetworkHash(hash: String?) = update {
+        it.copy(homeNetworkHash = hash?.trim()?.takeIf { value -> value.isNotEmpty() })
+    }
+    fun setScrollTrackingEnabled(enabled: Boolean, seedPackagesIfEmpty: Set<String> = emptySet()) = update {
+        val nextList = if (enabled && it.scrollWatchlistPackages.isEmpty() && seedPackagesIfEmpty.isNotEmpty()) {
+            seedPackagesIfEmpty
+        } else {
+            it.scrollWatchlistPackages
+        }
+        it.copy(
+            scrollTrackingEnabled = enabled,
+            scrollWatchlistPackages = nextList
+        )
+    }
+    fun toggleScrollWatchlistPackage(pkgName: String) = update {
+        val clean = pkgName.trim()
+        if (clean.isEmpty()) return@update it
+        val next = if (clean in it.scrollWatchlistPackages) {
+            it.scrollWatchlistPackages - clean
+        } else {
+            it.scrollWatchlistPackages + clean
+        }
+        it.copy(scrollWatchlistPackages = next)
+    }
+    fun setScrollLongSessionThresholdMin(minutes: Int) = update {
+        it.copy(scrollLongSessionThresholdMin = minutes.coerceIn(5, 120))
+    }
+
+    private fun update(transform: (KagamiSettings) -> KagamiSettings) {
+        val next = transform(_settings.value)
+        _settings.value = next
+        prefs.edit()
+            .putString(KEY_PALETTE_ID, next.paletteId)
+            .putBoolean(KEY_USE_GREY, next.useGreyLighting)
+            .putBoolean(KEY_ROUNDED, next.roundedCorners)
+            .putBoolean(KEY_MOOD_TAGS, next.moodTagsEnabled)
+            .putBoolean(KEY_VESPIAN_BRIDGE, next.vespianBridgeEnabled)
+            .putBoolean(KEY_MEDIA_TRACKING, next.mediaTrackingEnabled)
+            .putLong(KEY_MEDIA_VERIFIED_SINCE, next.mediaTrackingVerifiedSinceMs)
+            .putBoolean(KEY_SCROLL_TRACKING, next.scrollTrackingEnabled)
+            .putStringSet(KEY_SCROLL_WATCHLIST, next.scrollWatchlistPackages.toSet())
+            .putInt(KEY_SCROLL_THRESHOLD_MIN, next.scrollLongSessionThresholdMin)
+            .putBoolean(KEY_UPDATE_MAIN_CHANNEL, next.updateMainChannel)
+            .apply {
+                if (next.homeNetworkHash == null) {
+                    remove(KEY_HOME_NETWORK_HASH)
+                } else {
+                    putString(KEY_HOME_NETWORK_HASH, next.homeNetworkHash)
+                }
+            }
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "kagami_ui_prefs"
+        private const val KEY_PALETTE_ID = "palette_id"
+        private const val KEY_USE_GREY = "use_grey_lighting"
+        private const val KEY_ROUNDED = "rounded_corners"
+        private const val KEY_MOOD_TAGS = "mood_tags_enabled"
+        private const val KEY_VESPIAN_BRIDGE = "vespian_bridge_enabled"
+        private const val KEY_MEDIA_TRACKING = "media_tracking_enabled"
+        private const val KEY_MEDIA_VERIFIED_SINCE = "media_tracking_verified_since_ms"
+        private const val KEY_HOME_NETWORK_HASH = "home_network_hash"
+        private const val KEY_SCROLL_TRACKING = "scroll_tracking_enabled"
+        private const val KEY_SCROLL_WATCHLIST = "scroll_watchlist_packages"
+        private const val KEY_SCROLL_THRESHOLD_MIN = "scroll_threshold_min"
+        private const val KEY_UPDATE_MAIN_CHANNEL = "update_main_channel"
+    }
+}

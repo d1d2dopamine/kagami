@@ -1,0 +1,20 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+*.apk
+out/
+
+# Signing material and local tooling
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+key.properties
+.env
+.env.*
+graphify-out/

@@ -1,0 +1,52 @@
+package dev.kagami.telemetry.collector
+
+import android.content.Context
+import dev.kagami.telemetry.data.db.KagamiDatabase
+import dev.kagami.telemetry.data.repo.TelemetryRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class SyncRunReport(
+    val usageResult: UsageCollectionResult,
+    val stepResult: StepCollectionResult,
+    val snapshot: DeviceSnapshotMeta,
+    val durationMs: Long
+) {
+    val totalInsertedEvents: Int
+        get() = usageResult.insertedCount +
+            (if (stepResult.delta > 0L) 1 else 0) +
+            1 // device snapshot
+}
+
+class TelemetrySyncCoordinator(
+    context: Context,
+    private val database: KagamiDatabase,
+    private val repository: TelemetryRepository
+) {
+    private val usageCollector = UsageEventsCollector(context, repository)
+    private val stepReader = StepCounterReader(context, repository)
+    private val snapshotCollector = DeviceSnapshotCollector(context, repository)
+    private val summaryAggregator = SummaryAggregator(database)
+    private val syncMutex = Mutex()
+
+    suspend fun runFullSync(): SyncRunReport = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val started = System.currentTimeMillis()
+            val usage = usageCollector.collect(started)
+            val steps = stepReader.collect(started)
+            val snapshot = snapshotCollector.collect(started)
+
+            runCatching { summaryAggregator.rebuildAllDaysFromEvents(nowMs = started) }
+
+            val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            SyncRunReport(
+                usageResult = usage,
+                stepResult = steps,
+                snapshot = snapshot,
+                durationMs = elapsed
+            )
+        }
+    }
+}

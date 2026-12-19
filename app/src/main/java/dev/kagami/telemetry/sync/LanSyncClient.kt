@@ -1,0 +1,462 @@
+package dev.kagami.telemetry.sync
+
+import android.content.Context
+import android.os.Build
+import dev.kagami.telemetry.BuildConfig
+import dev.kagami.telemetry.bridge.VespianBridgeClient
+import dev.kagami.telemetry.collector.DailyScrollSummary
+import dev.kagami.telemetry.collector.HourlyScrollMetrics
+import dev.kagami.telemetry.collector.SummaryAggregator
+import dev.kagami.telemetry.data.archive.CompactEventLine
+import dev.kagami.telemetry.data.db.EventKind
+import dev.kagami.telemetry.data.db.KagamiDatabase
+import dev.kagami.telemetry.data.export.ExportDailySummaryDto
+import dev.kagami.telemetry.data.export.ExportHourlySummaryDto
+import dev.kagami.telemetry.data.export.ExportMoodTagDto
+import dev.kagami.telemetry.data.export.ExportPackageDto
+import dev.kagami.telemetry.data.export.ExportSleepWindowDto
+import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.BufferedOutputStream
+import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.time.LocalDate
+import java.util.Base64
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+@Serializable
+data class PairingInvitePayload(
+    val v: Int = 1,
+    val host: String,
+    val port: Int,
+    val pin: String,
+    val token: String,
+    @SerialName("server_id") val serverId: String,
+    val exp: Long = 0L
+)
+
+@Serializable
+private data class PairRequestDto(
+    @SerialName("invite_token") val inviteToken: String,
+    @SerialName("device_name") val deviceName: String,
+    @SerialName("device_id") val deviceId: String
+)
+
+@Serializable
+private data class IngestManifestHintDto(
+    val schemaVersion: Int = 1,
+    val app: String = "kagami",
+    val versionName: String,
+    val model: String,
+    val vespianSleepCompatible: Boolean = false,
+    val kindMap: Map<String, String> = EventKind.kindMap()
+)
+
+@Serializable
+private data class IngestBatchDto(
+    @SerialName("from_event_id") val fromEventId: Long,
+    @SerialName("to_event_id") val toEventId: Long,
+    val packages: List<ExportPackageDto>,
+    val events: List<CompactEventLine>,
+    @SerialName("daily_summaries") val dailySummaries: List<ExportDailySummaryDto>,
+    @SerialName("hourly_summaries") val hourlySummaries: List<ExportHourlySummaryDto>,
+    @SerialName("mood_tags") val moodTags: List<ExportMoodTagDto>,
+    val manifest: IngestManifestHintDto,
+    @SerialName("vespian_sleep") val vespianSleep: JsonElement? = null
+)
+
+data class LanSyncOutcome(
+    val ok: Boolean,
+    val unreachable: Boolean = false,
+    val pushedEvents: Int = 0,
+    val ackedEventId: Long = 0L,
+    val message: String
+)
+
+/**
+ * Unidirectional Append-Only LAN sync client (`kagami` -> `hitaru sync-server`).
+ *
+ * Security invariants:
+ * - Only RFC1918 IPv4 endpoints allowed ([LanAddressGuard]).
+ * - Exact SHA-256 X.509 certificate pinning (no public CA fallback).
+ * - Per-device random secret (`X-Kagami-Device-Secret`) + SHA-256 payload digest.
+ * - Contiguous checkpoint advances ONLY after HTTP 200 OK from the server.
+ */
+class LanSyncClient(
+    private val context: Context,
+    private val database: KagamiDatabase,
+    private val store: LanSyncStore,
+    private val vespianBridge: VespianBridgeClient,
+    private val discovery: LanDiscoveryClient = LanDiscoveryClient(context),
+    private val prefsStore: KagamiPrefsStore? = null
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    suspend fun pairWithInvite(inviteUri: String): LanSyncOutcome = withContext(Dispatchers.IO) {
+        val invite = parseInviteUri(inviteUri)
+            ?: return@withContext LanSyncOutcome(false, message = "неверный формат приглашения hitaru-pair-v1://")
+
+        val (host, port) = runCatching {
+            LanAddressGuard.requireAllowedLanEndpoint(invite.host, invite.port)
+        }.getOrElse { err ->
+            return@withContext LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
+        }
+
+        val currentCfg = store.config.value
+        val reqBody = json.encodeToString(
+            PairRequestDto(
+                inviteToken = invite.token,
+                deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                deviceId = currentCfg.deviceId
+            )
+        ).toByteArray(Charsets.UTF_8)
+
+        val resp = runCatching {
+            postPinnedHttps(
+                host = host,
+                port = port,
+                path = "/v1/pair",
+                expectedPinSha256 = invite.pin,
+                bodyBytes = reqBody,
+                headers = emptyMap()
+            )
+        }.getOrElse { err ->
+            return@withContext LanSyncOutcome(
+                ok = false,
+                unreachable = true,
+                message = "нет связи с $host:$port (${err.message ?: err::class.java.simpleName})"
+            )
+        }
+
+        if (resp.first != 200) {
+            return@withContext LanSyncOutcome(
+                ok = false,
+                message = "сервер отклонил сопряжение (HTTP ${resp.first})"
+            )
+        }
+
+        val parsed = runCatching { json.parseToJsonElement(resp.second).jsonObject }.getOrNull()
+        val devId = parsed?.get("device_id")?.jsonPrimitive?.content
+        val devSecret = parsed?.get("device_secret")?.jsonPrimitive?.content
+        val serverId = parsed?.get("server_id")?.jsonPrimitive?.content ?: invite.serverId
+        if (devId.isNullOrBlank() || devSecret.isNullOrBlank()) {
+            return@withContext LanSyncOutcome(false, message = "некорректный ответ сопряжения")
+        }
+
+        store.savePairing(
+            host = host,
+            port = port,
+            pinSha256 = invite.pin,
+            serverId = serverId,
+            deviceId = devId,
+            deviceSecret = devSecret
+        )
+        LanSyncOutcome(ok = true, message = "сопряжено с ПК ($host:$port)")
+    }
+
+    suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome = withContext(Dispatchers.IO) {
+        val cfg = store.config.value
+        if (!cfg.isPaired) {
+            return@withContext LanSyncOutcome(false, message = "ПК не привязан")
+        }
+        val pin = cfg.pinSha256 ?: return@withContext LanSyncOutcome(false, message = "нет TLS-пина")
+        val secret = cfg.deviceSecret ?: return@withContext LanSyncOutcome(false, message = "нет секрета устройства")
+
+        // Prefer live mDNS discovery (handles DHCP IP changes), fall back to saved LAN IP
+        val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
+        val rawHost = discovered?.host ?: cfg.host
+        val rawPort = discovered?.port ?: cfg.port
+        val (host, port) = runCatching {
+            LanAddressGuard.requireAllowedLanEndpoint(rawHost, rawPort)
+        }.getOrElse { err ->
+            store.recordSyncStatus("blocked_host", err.message)
+            return@withContext LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
+        }
+        if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
+            store.updateDiscoveredEndpoint(discovered.host, discovered.port)
+        }
+
+        val aggregator = SummaryAggregator(database)
+        runCatching { aggregator.rebuildAllDaysFromEvents() }
+
+        var vespianElement: JsonElement? = null
+        if (includeVespianBridge) {
+            runCatching { vespianBridge.pullSleepAndPushSignals(pushScreenSignals = true) }
+            val rawV = vespianBridge.readCachedPayloadJson()
+            if (!rawV.isNullOrBlank()) {
+                vespianElement = runCatching { json.parseToJsonElement(rawV) }.getOrNull()
+            }
+        }
+
+        val rawPackages = database.packageDao().getAll().sortedBy { it.id }
+        val packages = rawPackages.map {
+            ExportPackageDto(it.id, it.pkgName, it.label, it.category)
+        }
+        val uiSettings = prefsStore?.settings?.value
+        val activeWatchlist = if (uiSettings?.scrollTrackingEnabled == true) {
+            uiSettings.scrollWatchlistPackages
+        } else {
+            emptySet()
+        }
+        val thresholdMin = uiSettings?.scrollLongSessionThresholdMin ?: 15
+        val mediaEnabled = uiSettings?.mediaTrackingEnabled == true
+        val packageLabels = rawPackages.associate { it.pkgName to (it.label ?: it.pkgName) }
+        val scrollByHourStart = HashMap<Long, HourlyScrollMetrics>()
+
+        val dailies = database.summaryDao().getAllDaily().map { d ->
+            val date = runCatching { LocalDate.parse(d.dayKey) }.getOrNull()
+            val windows = if (date != null) {
+                runCatching { aggregator.computeSleepWindowsForDay(date) }.getOrDefault(emptyList()).map { w ->
+                    ExportSleepWindowDto(w.startMs, w.endMs, w.durationMs, w.nightChecksCount)
+                }
+            } else emptyList()
+            val scroll: DailyScrollSummary? = if (date != null && (activeWatchlist.isNotEmpty() || mediaEnabled)) {
+                runCatching {
+                    aggregator.computeScrollSummaryForDay(
+                        date = date,
+                        watchlistPackages = activeWatchlist,
+                        longSessionThresholdMin = thresholdMin,
+                        mediaTrackingEnabled = mediaEnabled,
+                        packageLabels = packageLabels,
+                        mediaVerifiedSinceMs = uiSettings?.mediaTrackingVerifiedSinceMs ?: 0L
+                    )
+                }.getOrNull()?.also { s ->
+                    s.hourly.forEach { hm -> scrollByHourStart[hm.hourStartMs] = hm }
+                }
+            } else null
+            val hasWatchlist = activeWatchlist.isNotEmpty() && scroll != null
+            val hasVideo = mediaEnabled && scroll != null && scroll.videoBreakdowns.isNotEmpty()
+            ExportDailySummaryDto(
+                dayKey = d.dayKey,
+                tzOffsetMin = d.tzOffsetMin,
+                screenTimeMs = d.screenTimeMs,
+                unlockCount = d.unlockCount,
+                screenOnCount = d.screenOnCount,
+                appSwitchCount = d.appSwitchCount,
+                steps = d.steps,
+                sleepStartMs = d.sleepStartMs,
+                sleepEndMs = d.sleepEndMs,
+                sleepWindows = windows,
+                topAppsJson = d.topAppsJson,
+                avgBatteryPct = d.avgBatteryPct,
+                notificationCount = d.notificationCount,
+                browseTotalMs = if (hasWatchlist) scroll!!.browseTotalMs else null,
+                browseLongSessions = if (hasWatchlist) scroll!!.browseLongSessions else null,
+                browseNightMs = if (hasWatchlist) scroll!!.browseNightMs else null,
+                browseBurstHours = if (hasWatchlist) scroll!!.browseBurstHours else null,
+                videoWatchMs = if (hasVideo) scroll!!.totalVideoWatchMs else null,
+                videoRapidFlipMs = if (hasVideo) scroll!!.totalVideoRapidFlipMs else null,
+                videoBrowseMs = if (hasVideo) scroll!!.totalVideoBrowseMs else null,
+                updatedTsMs = d.updatedTsMs
+            )
+        }
+        val hourlies = database.summaryDao().getAllHourly().takeLast(24 * 14).map { h ->
+            val hm = if (activeWatchlist.isNotEmpty()) scrollByHourStart[h.hourStartMs] else null
+            ExportHourlySummaryDto(
+                hourStartMs = h.hourStartMs,
+                tzOffsetMin = h.tzOffsetMin,
+                screenTimeMs = h.screenTimeMs,
+                unlockCount = h.unlockCount,
+                screenOnCount = h.screenOnCount,
+                appSwitchCount = h.appSwitchCount,
+                steps = h.steps,
+                topAppsJson = h.topAppsJson,
+                avgBatteryPct = h.avgBatteryPct,
+                notificationCount = h.notificationCount,
+                browseTotalMs = hm?.browseTotalMs,
+                browseLongSessions = hm?.browseLongSessions,
+                browseNightMs = hm?.browseNightMs,
+                browseBurstHour = hm?.isBurstHour,
+                updatedTsMs = h.updatedTsMs
+            )
+        }
+        val moods = database.moodTagDao().getAllOrdered().takeLast(200).map { m ->
+            ExportMoodTagDto(m.tsMs, m.tzOffsetMin, m.energy, m.anxiety, m.focus, m.tagsCsv, m.note)
+        }
+
+        var cursorId = store.config.value.lastSyncedEventId
+        var totalPushed = 0
+        var batches = 0
+
+        while (batches < MAX_BATCHES_PER_RUN) {
+            val batchEvents = database.eventDao().getEventsAfterId(cursorId, BATCH_SIZE)
+            if (batchEvents.isEmpty() && batches > 0) break
+
+            val fromId = batchEvents.firstOrNull()?.id ?: cursorId
+            val toId = batchEvents.lastOrNull()?.id ?: cursorId
+            val maxTs = batchEvents.maxOfOrNull { it.tsMs } ?: store.config.value.lastSyncedTsMs
+
+            val payload = IngestBatchDto(
+                fromEventId = fromId,
+                toEventId = toId,
+                packages = packages,
+                events = batchEvents.map { ev ->
+                    CompactEventLine(ev.tsMs, ev.tzOffsetMin, ev.kind, ev.pkgId, ev.valInt, ev.metaJson)
+                },
+                dailySummaries = if (batches == 0) dailies else emptyList(),
+                hourlySummaries = if (batches == 0) hourlies else emptyList(),
+                moodTags = if (batches == 0) moods else emptyList(),
+                manifest = IngestManifestHintDto(
+                    versionName = BuildConfig.VERSION_NAME,
+                    model = Build.MODEL ?: "unknown",
+                    vespianSleepCompatible = vespianElement != null
+                ),
+                vespianSleep = if (batches == 0) vespianElement else null
+            )
+
+            val bodyBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
+            val bodySha = sha256Hex(bodyBytes)
+
+            val resp = runCatching {
+                postPinnedHttps(
+                    host = host,
+                    port = port,
+                    path = "/v1/ingest",
+                    expectedPinSha256 = pin,
+                    bodyBytes = bodyBytes,
+                    headers = mapOf(
+                        "X-Kagami-Device-Id" to cfg.deviceId,
+                        "X-Kagami-Device-Secret" to secret,
+                        "X-Kagami-Payload-Sha256" to bodySha
+                    )
+                )
+            }.getOrElse { err ->
+                store.recordSyncStatus("offline", err.message)
+                return@withContext LanSyncOutcome(
+                    ok = false,
+                    unreachable = true,
+                    pushedEvents = totalPushed,
+                    ackedEventId = cursorId,
+                    message = "ПК недоступен в Wi-Fi ($host:$port)"
+                )
+            }
+
+            if (resp.first != 200) {
+                store.recordSyncStatus("http_${resp.first}", resp.second.take(120))
+                return@withContext LanSyncOutcome(
+                    ok = false,
+                    pushedEvents = totalPushed,
+                    ackedEventId = cursorId,
+                    message = "ошибка приёмника HTTP ${resp.first}"
+                )
+            }
+
+            val respJson: JsonObject? = runCatching { json.parseToJsonElement(resp.second).jsonObject }.getOrNull()
+            val acked = respJson?.get("acked_event_id")?.jsonPrimitive?.content?.toLongOrNull() ?: toId
+            store.recordSyncSuccess(ackedEventId = acked, lastTsMs = maxTs)
+            cursorId = acked
+            totalPushed += batchEvents.size
+            batches++
+            if (batchEvents.size < BATCH_SIZE) break
+        }
+
+        LanSyncOutcome(
+            ok = true,
+            pushedEvents = totalPushed,
+            ackedEventId = cursorId,
+            message = if (totalPushed > 0) "отправлено событий: $totalPushed" else "все данные уже на ПК"
+        )
+    }
+
+    private fun postPinnedHttps(
+        host: String,
+        port: Int,
+        path: String,
+        expectedPinSha256: String,
+        bodyBytes: ByteArray,
+        headers: Map<String, String>
+    ): Pair<Int, String> {
+        LanAddressGuard.requireAllowedLanEndpoint(host, port)
+
+        val url = URL("https://$host:$port$path")
+        val conn = (url.openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
+            // Certificate identity is cryptographically verified by exact SHA-256 pin above.
+            hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Content-Length", bodyBytes.size.toString())
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+
+        try {
+            BufferedOutputStream(conn.outputStream).use { out ->
+                out.write(bodyBytes)
+                out.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return code to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        private const val INVITE_PREFIX = "hitaru-pair-v1://"
+        private const val BATCH_SIZE = 1_500
+        private const val MAX_BATCHES_PER_RUN = 12
+        private const val CONNECT_TIMEOUT_MS = 2_500
+        private const val READ_TIMEOUT_MS = 12_000
+
+        private val inviteJson = Json { ignoreUnknownKeys = true }
+
+        fun parseInviteUri(raw: String): PairingInvitePayload? {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith(INVITE_PREFIX)) return null
+            val b64 = trimmed.removePrefix(INVITE_PREFIX).trim()
+            if (b64.isEmpty()) return null
+            return runCatching {
+                val decoded = Base64.getUrlDecoder().decode(b64).toString(Charsets.UTF_8)
+                val parsed = inviteJson.decodeFromString<PairingInvitePayload>(decoded)
+                if (parsed.v != 1 || parsed.pin.length != 64 || parsed.token.isBlank()) null else parsed
+            }.getOrNull()
+        }
+
+        fun sha256Hex(bytes: ByteArray): String {
+            return MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        }
+
+        fun buildPinnedSslContext(expectedPinSha256: String): SSLContext {
+            val cleanPin = expectedPinSha256.trim().lowercase()
+            val trustManager = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                    val leaf = chain?.firstOrNull()
+                        ?: throw CertificateException("Empty server certificate chain")
+                    val actualPin = sha256Hex(leaf.encoded)
+                    if (!actualPin.equals(cleanPin, ignoreCase = true)) {
+                        throw CertificateException("TLS pin mismatch: expected $cleanPin, got $actualPin")
+                    }
+                }
+            }
+            return SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
+            }
+        }
+    }
+}

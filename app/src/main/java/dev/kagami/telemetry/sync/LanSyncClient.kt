@@ -64,6 +64,7 @@ private data class IngestManifestHintDto(
     val app: String = "kagami",
     val versionName: String,
     val model: String,
+    @SerialName("media_tracking_enabled_since_ms") val mediaTrackingEnabledSinceMs: Long? = null,
     val vespianSleepCompatible: Boolean = false,
     val kindMap: Map<String, String> = EventKind.kindMap()
 )
@@ -216,6 +217,21 @@ class LanSyncClient(
         }
         val thresholdMin = uiSettings?.scrollLongSessionThresholdMin ?: 15
         val mediaEnabled = uiSettings?.mediaTrackingEnabled == true
+        val earliestMediaTs = if (mediaEnabled) {
+            database.eventDao().getEarliestTimestampByKind(EventKind.MEDIA_SESSION)
+        } else {
+            null
+        }
+        val mediaEnabledSinceMs = if (mediaEnabled) {
+            KagamiPrefsStore.resolveMediaTrackingEnabledSinceMs(
+                prefsSinceMs = uiSettings?.mediaTrackingVerifiedSinceMs ?: 0L,
+                earliestMediaEventTsMs = earliestMediaTs
+            ).also { resolved ->
+                if (resolved > 0L) prefsStore?.markMediaTrackingVerified(resolved)
+            }
+        } else {
+            0L
+        }
         val packageLabels = rawPackages.associate { it.pkgName to (it.label ?: it.pkgName) }
         val scrollByHourStart = HashMap<Long, HourlyScrollMetrics>()
 
@@ -234,7 +250,7 @@ class LanSyncClient(
                         longSessionThresholdMin = thresholdMin,
                         mediaTrackingEnabled = mediaEnabled,
                         packageLabels = packageLabels,
-                        mediaVerifiedSinceMs = uiSettings?.mediaTrackingVerifiedSinceMs ?: 0L
+                        mediaVerifiedSinceMs = mediaEnabledSinceMs
                     )
                 }.getOrNull()?.also { s ->
                     s.hourly.forEach { hm -> scrollByHourStart[hm.hourStartMs] = hm }
@@ -315,6 +331,7 @@ class LanSyncClient(
                 manifest = IngestManifestHintDto(
                     versionName = BuildConfig.VERSION_NAME,
                     model = Build.MODEL ?: "unknown",
+                    mediaTrackingEnabledSinceMs = mediaEnabledSinceMs.takeIf { mediaEnabled && it > 0L },
                     vespianSleepCompatible = vespianElement != null
                 ),
                 vespianSleep = if (batches == 0) vespianElement else null

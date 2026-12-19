@@ -546,6 +546,24 @@ class TelemetryCoreTest {
                 current = base.copy(audioOutput = "bluetooth")
             )
         )
+        assertFalse(
+            DeviceSnapshotCollector.shouldPersistSnapshot(
+                prevTsMs = baseTs,
+                prevMeta = base,
+                nowMs = baseTs + 24_000L,
+                current = base.copy(tempDeciC = 310)
+            )
+        )
+        // Even with force=true, identical state (+temp micro-drift only) within 60s is debounced
+        assertFalse(
+            DeviceSnapshotCollector.shouldPersistSnapshot(
+                prevTsMs = baseTs,
+                prevMeta = base,
+                nowMs = baseTs + 24_000L,
+                current = base.copy(tempDeciC = 310),
+                force = true
+            )
+        )
         assertTrue(
             DeviceSnapshotCollector.shouldPersistSnapshot(
                 prevTsMs = baseTs,
@@ -583,8 +601,52 @@ class TelemetryCoreTest {
             systemMax = null
         )
         assertEquals(6500, inferredTenKScale.raw)
-        assertEquals(10_000, inferredTenKScale.maxScale)
-        assertEquals(65, inferredTenKScale.percent)
+        assertEquals(8_191, inferredTenKScale.maxScale)
+        assertEquals(79, inferredTenKScale.percent)
+
+        // Realme/ColorOS: raw=255 with framework max=255 but real float=0.18 -> rescue both raw and pct
+        val rescuedWith255SysMax = DeviceSnapshotCollector.normalizeBrightness(
+            rawInt = 255,
+            floatBrightness = 0.18f,
+            systemMax = 255,
+            mode = "manual"
+        )
+        assertEquals(46, rescuedWith255SysMax.raw)
+        assertEquals(255, rescuedWith255SysMax.maxScale)
+        assertEquals(18, rescuedWith255SysMax.percent)
+
+        // Realme GT Neo 5: Oplus hardware max=8191, raw=255 at 7am -> 3%, NOT 100%!
+        val realmeHighMax = DeviceSnapshotCollector.normalizeBrightness(
+            rawInt = 255,
+            floatBrightness = -1f,
+            systemMax = 8_191,
+            mode = "auto"
+        )
+        assertEquals(255, realmeHighMax.raw)
+        assertEquals(8_191, realmeHighMax.maxScale)
+        assertEquals(3, realmeHighMax.percent)
+
+        // ColorOS auto-brightness stuck at legacy 255 with no float & no extended max -> do not fake 100%
+        val autoStuck255 = DeviceSnapshotCollector.normalizeBrightness(
+            rawInt = 255,
+            floatBrightness = -1f,
+            systemMax = 255,
+            mode = "auto"
+        )
+        assertEquals(255, autoStuck255.raw)
+        assertEquals(255, autoStuck255.maxScale)
+        assertNull(autoStuck255.percent)
+        assertEquals("auto", autoStuck255.mode)
+
+        // Extended raw value > framework 255 is NEVER clamped to 255
+        val rawAbove255With255SysMax = DeviceSnapshotCollector.normalizeBrightness(
+            rawInt = 1_600,
+            floatBrightness = -1f,
+            systemMax = 255
+        )
+        assertEquals(1_600, rawAbove255With255SysMax.raw)
+        assertEquals(4_095, rawAbove255With255SysMax.maxScale)
+        assertEquals(39, rawAbove255With255SysMax.percent)
     }
 
     @Test
@@ -711,7 +773,7 @@ class TelemetryCoreTest {
         }
         val dto = BackupManifestDto(
             schemaVersion = 1,
-            versionName = "0.4.0",
+            versionName = "0.6.2",
             model = "Pixel",
             exportedAtMs = 1_700_000_000_000L,
             tzOffsetMin = 180,
@@ -719,6 +781,7 @@ class TelemetryCoreTest {
                 fromMs = 1_699_000_000_000L,
                 toMs = 1_700_000_000_000L
             ),
+            mediaTrackingEnabledSinceMs = 1_699_500_000_000L,
             fileSha256 = mapOf("packages.json" to "deadbeef")
         )
 
@@ -727,6 +790,7 @@ class TelemetryCoreTest {
 
         assertTrue(obj.containsKey("schemaVersion"))
         assertTrue(obj.containsKey("dateRange"))
+        assertEquals(1_699_500_000_000L, obj["media_tracking_enabled_since_ms"]?.jsonPrimitive?.content?.toLong())
         val kindMapObj = obj["kindMap"]?.jsonObject
         assertNotNull(kindMapObj)
         assertEquals("media_session", kindMapObj!!["60"]?.jsonPrimitive?.content)
@@ -864,8 +928,13 @@ class TelemetryCoreTest {
             breakdown.watchMs + breakdown.rapidFlipMs + breakdown.silentBrowseMs
         )
 
-        // Historical YouTube time BEFORE mediaVerifiedSinceMs with 0 media events must NOT be labeled as feed scroll!
+        // Historical YouTube time BEFORE mediaVerifiedSinceMs with 0 media events must NOT be labeled as feed scroll
+        // and must NOT inflate browse_total_ms or browse_burst_hours!
         val historicalRows = listOf(
+            DayTimelineEventRow(dayStart + 9L * hourMs + 1L * minMs, EventKind.ACTIVITY_RESUMED, 1L, yt, null),
+            DayTimelineEventRow(dayStart + 9L * hourMs + 10L * minMs, EventKind.ACTIVITY_RESUMED, 1L, yt, null),
+            DayTimelineEventRow(dayStart + 9L * hourMs + 20L * minMs, EventKind.ACTIVITY_RESUMED, 1L, yt, null),
+            DayTimelineEventRow(dayStart + 9L * hourMs + 30L * minMs, EventKind.ACTIVITY_RESUMED, 1L, yt, null),
             DayTimelineEventRow(fgEnd, EventKind.ACTIVITY_PAUSED, 1L, yt, 41L * minMs)
         )
         assertNull(
@@ -876,6 +945,18 @@ class TelemetryCoreTest {
                 mediaVerifiedSinceMs = fgEnd + 5L * minMs
             )[yt]
         )
+        val historicalDay = ScrollBehaviorAnalyzer.analyzeDay(
+            dayRows = historicalRows,
+            dayStartMs = dayStart,
+            dayEndMs = dayEnd,
+            watchlistPackages = setOf(yt),
+            longSessionThresholdMin = 15,
+            mediaTrackingEnabled = true,
+            mediaVerifiedSinceMs = fgEnd + 5L * minMs
+        )
+        assertTrue(historicalDay.videoBreakdowns.isEmpty())
+        assertEquals(0L, historicalDay.browseTotalMs)
+        assertEquals(0, historicalDay.browseBurstHours)
         assertNull(
             ScrollBehaviorAnalyzer.computeVideoBreakdowns(
                 rows = historicalRows,

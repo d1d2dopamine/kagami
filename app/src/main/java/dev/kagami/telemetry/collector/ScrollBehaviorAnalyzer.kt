@@ -259,7 +259,9 @@ object ScrollBehaviorAnalyzer {
             dayRows = dayRows,
             dayStartMs = dayStartMs,
             dayEndMs = dayEndMs,
-            watchlistPackages = cleanWatchlist
+            watchlistPackages = cleanWatchlist,
+            mediaTrackingEnabled = mediaTrackingEnabled,
+            mediaVerifiedSinceMs = mediaVerifiedSinceMs
         )
         val hourlyMetrics = List(24) { h ->
             val maxEntries = hourlyMaxEntries[h]
@@ -527,7 +529,9 @@ object ScrollBehaviorAnalyzer {
         dayRows: List<DayTimelineEventRow>,
         dayStartMs: Long,
         dayEndMs: Long,
-        watchlistPackages: Set<String>
+        watchlistPackages: Set<String>,
+        mediaTrackingEnabled: Boolean = false,
+        mediaVerifiedSinceMs: Long = 0L
     ): IntArray {
         val maxEntries = IntArray(24)
         if (watchlistPackages.isEmpty()) return maxEntries
@@ -568,7 +572,10 @@ object ScrollBehaviorAnalyzer {
         for ((ts, pkg) in entryPoints) {
             val prevTs = lastEntryTsByPkg[pkg]
             val isNewVisit = (pkg != lastPkg) || (prevTs == null) || (ts - prevTs >= BURST_ENTRY_DEDUP_GAP_MS)
-            if (isNewVisit && pkg in watchlistPackages) {
+            val skipUnverifiedVideo = mediaTrackingEnabled &&
+                isVideoMediaPackage(pkg) &&
+                (mediaVerifiedSinceMs <= 0L || ts < mediaVerifiedSinceMs)
+            if (isNewVisit && pkg in watchlistPackages && !skipUnverifiedVideo) {
                 val h = ((ts - dayStartMs) / HOUR_MS).toInt().coerceIn(0, 23)
                 countsByHour[h][pkg] = (countsByHour[h][pkg] ?: 0) + 1
                 lastEntryTsByPkg[pkg] = ts

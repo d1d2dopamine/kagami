@@ -378,6 +378,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     }
 
     private fun persistSession(app: KagamiApplication, session: CompletedMediaSession) {
+        app.prefsStore.markMediaTrackingVerified((session.endTsMs - session.playedMs).coerceAtLeast(1L))
         val metaJson = MediaSessionAccumulator.encodeMeta(session.meta)
         val label = listOfNotNull(session.meta.artist, session.meta.title).joinToString(" — ")
             .ifBlank { session.packageName.substringAfterLast('.') }

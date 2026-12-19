@@ -66,6 +66,7 @@ data class BackupManifestDto(
     val exportedAtMs: Long = 0L,
     val tzOffsetMin: Int = 0,
     val dateRange: ExportDateRangeDto? = null,
+    @SerialName("media_tracking_enabled_since_ms") val mediaTrackingEnabledSinceMs: Long? = null,
     val vespianSleepCompatible: Boolean? = null,
     val kindMap: Map<String, String> = EventKind.kindMap(),
     val fileSha256: Map<String, String> = emptyMap()
@@ -202,6 +203,21 @@ class BackupTransferManager(
         }
         val thresholdMin = uiSettings?.scrollLongSessionThresholdMin ?: 15
         val mediaEnabled = uiSettings?.mediaTrackingEnabled == true
+        val earliestMediaTs = if (mediaEnabled) {
+            eventDao.getEarliestTimestampByKind(EventKind.MEDIA_SESSION)
+        } else {
+            null
+        }
+        val mediaEnabledSinceMs = if (mediaEnabled) {
+            KagamiPrefsStore.resolveMediaTrackingEnabledSinceMs(
+                prefsSinceMs = uiSettings?.mediaTrackingVerifiedSinceMs ?: 0L,
+                earliestMediaEventTsMs = earliestMediaTs
+            ).also { resolved ->
+                if (resolved > 0L) prefsStore?.markMediaTrackingVerified(resolved)
+            }
+        } else {
+            0L
+        }
         val packageLabels = packages.associate { it.pkgName to (it.label ?: it.pkgName) }
         val packagesById = packages.associateBy { it.id }
 
@@ -225,7 +241,7 @@ class BackupTransferManager(
                         longSessionThresholdMin = thresholdMin,
                         mediaTrackingEnabled = mediaEnabled,
                         packageLabels = packageLabels,
-                        mediaVerifiedSinceMs = uiSettings?.mediaTrackingVerifiedSinceMs ?: 0L
+                        mediaVerifiedSinceMs = mediaEnabledSinceMs
                     )
                     scrollByDay[d.dayKey] = scroll
                     for (hm in scroll.hourly) {
@@ -378,6 +394,7 @@ class BackupTransferManager(
                 exportedAtMs = nowMs,
                 tzOffsetMin = TelemetryRepository.currentTzOffsetMin(nowMs),
                 dateRange = dateRange,
+                mediaTrackingEnabledSinceMs = mediaEnabledSinceMs.takeIf { mediaEnabled && it > 0L },
                 vespianSleepCompatible = if (vespianBytes != null) true else null,
                 kindMap = EventKind.kindMap(),
                 fileSha256 = fileSha256

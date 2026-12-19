@@ -135,6 +135,19 @@ class KagamiPrefsStore(context: Context) {
     }
 
     companion object {
+        fun resolveMediaTrackingEnabledSinceMs(
+            prefsSinceMs: Long,
+            earliestMediaEventTsMs: Long?
+        ): Long {
+            val fromEvent = earliestMediaEventTsMs?.takeIf { it > 0L }
+            return when {
+                prefsSinceMs > 0L && fromEvent != null -> minOf(prefsSinceMs, fromEvent)
+                prefsSinceMs > 0L -> prefsSinceMs
+                fromEvent != null -> fromEvent
+                else -> 0L
+            }
+        }
+
         private const val PREFS_NAME = "kagami_ui_prefs"
         private const val KEY_PALETTE_ID = "palette_id"
         private const val KEY_USE_GREY = "use_grey_lighting"

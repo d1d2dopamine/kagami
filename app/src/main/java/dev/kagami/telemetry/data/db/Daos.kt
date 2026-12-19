@@ -118,6 +118,9 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE kind = :kind ORDER BY ts_ms DESC, id DESC LIMIT 1")
     suspend fun getLatestByKind(kind: Int): EventEntity?
 
+    @Query("SELECT MIN(ts_ms) FROM events WHERE kind = :kind")
+    suspend fun getEarliestTimestampByKind(kind: Int): Long?
+
     @Query("SELECT MIN(ts_ms) AS min_ts, MAX(ts_ms) AS max_ts, COUNT(*) AS total_count FROM events")
     suspend fun getEventBounds(): EventBoundsRow
 

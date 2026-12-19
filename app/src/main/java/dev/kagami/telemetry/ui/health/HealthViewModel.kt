@@ -369,7 +369,7 @@ class HealthViewModel(
         viewModelScope.launch {
             homeWifiFeedbackFlow.value = null
             val snapshot = withContext(Dispatchers.IO) {
-                DeviceSnapshotCollector(appContext, repository).collect(force = true)
+                DeviceSnapshotCollector(appContext, repository).collect(force = false)
             }
             val hash = snapshot.bssidHash
             if (snapshot.networkType == "wifi" && !hash.isNullOrBlank()) {

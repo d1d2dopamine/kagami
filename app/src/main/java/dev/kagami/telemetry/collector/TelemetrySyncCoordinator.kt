@@ -12,12 +12,13 @@ data class SyncRunReport(
     val usageResult: UsageCollectionResult,
     val stepResult: StepCollectionResult,
     val snapshot: DeviceSnapshotMeta,
+    val snapshotPersisted: Boolean,
     val durationMs: Long
 ) {
     val totalInsertedEvents: Int
         get() = usageResult.insertedCount +
             (if (stepResult.delta > 0L) 1 else 0) +
-            1 // device snapshot
+            (if (snapshotPersisted) 1 else 0)
 }
 
 class TelemetrySyncCoordinator(
@@ -36,7 +37,7 @@ class TelemetrySyncCoordinator(
             val started = System.currentTimeMillis()
             val usage = usageCollector.collect(started)
             val steps = stepReader.collect(started)
-            val snapshot = snapshotCollector.collect(started)
+            val snapResult = snapshotCollector.collectWithStatus(started)
 
             runCatching { summaryAggregator.rebuildAllDaysFromEvents(nowMs = started) }
 
@@ -44,7 +45,8 @@ class TelemetrySyncCoordinator(
             SyncRunReport(
                 usageResult = usage,
                 stepResult = steps,
-                snapshot = snapshot,
+                snapshot = snapResult.snapshot,
+                snapshotPersisted = snapResult.persisted,
                 durationMs = elapsed
             )
         }

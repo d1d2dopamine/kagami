@@ -130,7 +130,7 @@ class HomeViewModel(
         val liveRows = if (isToday && settings.mediaTrackingEnabled) {
             val nowMs = System.currentTimeMillis()
             mediaLive.activeSessions
-                .filter { it.playedMsSoFar >= 15_000L }
+                .filter { it.playedMsSoFar >= MediaSessionAccumulator.MIN_PLAYED_DURATION_MS }
                 .map { s ->
                     DayTimelineEventRow(
                         tsMs = nowMs,

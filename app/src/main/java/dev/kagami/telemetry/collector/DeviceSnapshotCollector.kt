@@ -17,6 +17,8 @@ import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.SyncSource
 import dev.kagami.telemetry.data.db.SyncStateEntity
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -34,6 +36,7 @@ data class DeviceSnapshotMeta(
     @SerialName("brt") val brightness: Int,
     @SerialName("brt_max") val brightnessMax: Int? = null,
     @SerialName("brt_pct") val brightnessPct: Int? = null,
+    @SerialName("brt_mode") val brightnessMode: String? = null,
     @SerialName("net") val networkType: String,
     @SerialName("vpn") val vpnActive: Boolean,
     @SerialName("bssid") val bssidHash: String? = null,
@@ -43,7 +46,13 @@ data class DeviceSnapshotMeta(
 data class BrightnessReading(
     val raw: Int,
     val maxScale: Int?,
-    val percent: Int?
+    val percent: Int?,
+    val mode: String? = null
+)
+
+data class SnapshotCollectionResult(
+    val snapshot: DeviceSnapshotMeta,
+    val persisted: Boolean
 )
 
 class DeviceSnapshotCollector(
@@ -54,15 +63,23 @@ class DeviceSnapshotCollector(
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
     /**
-     * Captures current device state and persists `k=40` only when throttling/change rules pass:
+     * Captures current device state and persists `k=40` only when throttling/change rules pass
+     * against the latest `k=40` stored in Room (serialized across concurrent callers):
      * - at least [MIN_SNAPSHOT_INTERVAL_MS] (12 min) elapsed since previous snapshot, OR
      * - a meaningful state changed (chargeState, networkType, vpnActive, bssidHash, audioOutput, or battery >= 3%), OR
-     * - [force] is true.
+     * - [force] is true AND at least [MIN_FORCE_DEBOUNCE_MS] (60s) elapsed since previous snapshot.
+     *
+     * Battery temperature drift (`tmp`), brightness, and ringer changes never bypass the throttle.
      */
     suspend fun collect(
         nowMs: Long = System.currentTimeMillis(),
         force: Boolean = false
-    ): DeviceSnapshotMeta {
+    ): DeviceSnapshotMeta = collectWithStatus(nowMs = nowMs, force = force).snapshot
+
+    suspend fun collectWithStatus(
+        nowMs: Long = System.currentTimeMillis(),
+        force: Boolean = false
+    ): SnapshotCollectionResult = collectMutex.withLock {
         val snapshot = captureSnapshot()
         val prevEvent = repository.getLatestEventByKind(EventKind.DEVICE_SNAPSHOT)
         val prevMeta = parseMeta(prevEvent?.metaJson)
@@ -95,7 +112,7 @@ class DeviceSnapshotCollector(
                 lastError = null
             )
         )
-        return snapshot
+        SnapshotCollectionResult(snapshot = snapshot, persisted = persisted)
     }
 
     fun captureSnapshot(): DeviceSnapshotMeta {
@@ -128,7 +145,7 @@ class DeviceSnapshotCollector(
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val powerSave = powerManager?.isPowerSaveMode == true
 
-        val brt = readBrightness()
+        val brt = readBrightness(powerManager)
         val (networkType, vpnActive, netHash) = readNetworkState()
 
         return DeviceSnapshotMeta(
@@ -140,6 +157,7 @@ class DeviceSnapshotCollector(
             brightness = brt.raw,
             brightnessMax = brt.maxScale,
             brightnessPct = brt.percent,
+            brightnessMode = brt.mode,
             networkType = networkType,
             vpnActive = vpnActive,
             bssidHash = netHash,
@@ -149,28 +167,79 @@ class DeviceSnapshotCollector(
 
     /**
      * Reads screen brightness without clamping to 255.
-     * ColorOS / realme UI and modern Android devices often use 0..4095 or 0..10000 integer scales
-     * and/or expose `screen_brightness_float` in [0.0, 1.0].
+     * ColorOS / realme UI / OxygenOS and modern Android devices often use 0..4095, 0..8191,
+     * or 0..10000 hardware scales and/or expose `screen_brightness_float` in [0.0, 1.0].
      */
-    private fun readBrightness(): BrightnessReading {
+    private fun readBrightness(powerManager: PowerManager?): BrightnessReading {
         val rawInt = runCatching {
-            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+            val rawStr = Settings.System.getString(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)?.trim()
+            rawStr?.toIntOrNull()
+                ?: rawStr?.toFloatOrNull()?.roundToInt()
+                ?: Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
         }.getOrDefault(-1)
 
         val floatBrt = runCatching {
-            Settings.System.getFloat(context.contentResolver, "screen_brightness_float", -1f)
+            val rawFloatStr = Settings.System.getString(context.contentResolver, "screen_brightness_float")?.trim()
+            rawFloatStr?.toFloatOrNull()
+                ?: Settings.System.getFloat(context.contentResolver, "screen_brightness_float", -1f)
         }.getOrDefault(-1f)
 
-        val sysMax = readSystemMaxBrightness()
-        return normalizeBrightness(rawInt = rawInt, floatBrightness = floatBrt, systemMax = sysMax)
+        val mode = runCatching {
+            when (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1)) {
+                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC -> "auto"
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL -> "manual"
+                else -> null
+            }
+        }.getOrNull()
+
+        val sysMax = readSystemMaxBrightness(powerManager)
+        return normalizeBrightness(
+            rawInt = rawInt,
+            floatBrightness = floatBrt,
+            systemMax = sysMax,
+            mode = mode
+        )
     }
 
-    private fun readSystemMaxBrightness(): Int? {
-        return runCatching {
+    private fun readSystemMaxBrightness(powerManager: PowerManager?): Int? {
+        val candidates = ArrayList<Int>(4)
+
+        // 1. Framework integer resources
+        runCatching {
             val res = Resources.getSystem()
-            val id = res.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
-            if (id != 0) res.getInteger(id).takeIf { it > 0 } else null
-        }.getOrNull()
+            for (name in listOf("config_screenBrightnessSettingMaximum", "config_screenBrightnessSettingMaximumInt")) {
+                val id = res.getIdentifier(name, "integer", "android")
+                if (id != 0) {
+                    res.getInteger(id).takeIf { it in 255..100_000 }?.let { candidates += it }
+                }
+            }
+        }
+
+        // 2. PowerManager hidden max getter (returns 4095/8191 on many ColorOS/MIUI/Samsung builds)
+        if (powerManager != null) {
+            runCatching {
+                val method = powerManager.javaClass.getMethod("getMaxScreenBrightnessSetting")
+                val value = (method.invoke(powerManager) as? Number)?.toInt()
+                if (value != null && value in 255..100_000) {
+                    candidates += value
+                }
+            }
+        }
+
+        // 3. Read-only OEM display max brightness properties (Oplus / ColorOS / realme UI / OxygenOS)
+        runCatching {
+            val spClass = Class.forName("android.os.SystemProperties")
+            val getMethod = spClass.getMethod("get", String::class.java, String::class.java)
+            for (prop in OEM_MAX_BRIGHTNESS_PROPS) {
+                val rawVal = (getMethod.invoke(null, prop, "") as? String)?.trim().orEmpty()
+                val parsed = rawVal.toIntOrNull()
+                if (parsed != null && parsed in 255..100_000) {
+                    candidates += parsed
+                }
+            }
+        }
+
+        return candidates.maxOrNull()
     }
 
     private fun readNetworkState(): Triple<String, Boolean, String?> {
@@ -227,24 +296,30 @@ class DeviceSnapshotCollector(
 
     companion object {
         const val MIN_SNAPSHOT_INTERVAL_MS: Long = 12L * 60L * 1000L
+        const val MIN_FORCE_DEBOUNCE_MS: Long = 60L * 1000L
         const val BATTERY_CHANGE_THRESHOLD_PCT: Int = 3
 
+        private val collectMutex = Mutex()
         private val decoder = Json { ignoreUnknownKeys = true }
+
+        private val OEM_MAX_BRIGHTNESS_PROPS = listOf(
+            "ro.oplus.display.brightness.normal_max_brightness",
+            "ro.oplus.display.brightness.apollo.normal_max_brightness",
+            "ro.oplus.display.brightness.max_brightness",
+            "persist.sys.oplus.display.brightness.max",
+            "ro.display.brightness.max",
+            "ro.vendor.display.brightness.max"
+        )
 
         fun parseMeta(metaJson: String?): DeviceSnapshotMeta? {
             if (metaJson.isNullOrBlank()) return null
             return runCatching { decoder.decodeFromString<DeviceSnapshotMeta>(metaJson) }.getOrNull()
         }
 
-        fun shouldPersistSnapshot(
-            prevTsMs: Long?,
-            prevMeta: DeviceSnapshotMeta?,
-            nowMs: Long,
-            current: DeviceSnapshotMeta,
-            force: Boolean = false
+        fun hasMeaningfulStateChange(
+            prevMeta: DeviceSnapshotMeta,
+            current: DeviceSnapshotMeta
         ): Boolean {
-            if (force || prevTsMs == null || prevMeta == null) return true
-            if (nowMs - prevTsMs >= MIN_SNAPSHOT_INTERVAL_MS) return true
             if (current.chargeState != prevMeta.chargeState) return true
             if (current.networkType != prevMeta.networkType) return true
             if (current.vpnActive != prevMeta.vpnActive) return true
@@ -255,38 +330,80 @@ class DeviceSnapshotCollector(
             ) {
                 return true
             }
+            // Intentionally ignore tempDeciC (`tmp`) micro-drift, brightness, and ringerMode.
+            return false
+        }
+
+        fun shouldPersistSnapshot(
+            prevTsMs: Long?,
+            prevMeta: DeviceSnapshotMeta?,
+            nowMs: Long,
+            current: DeviceSnapshotMeta,
+            force: Boolean = false
+        ): Boolean {
+            if (prevTsMs == null || prevMeta == null) return true
+            val elapsedMs = nowMs - prevTsMs
+            if (elapsedMs >= MIN_SNAPSHOT_INTERVAL_MS) return true
+            if (hasMeaningfulStateChange(prevMeta, current)) return true
+            if (force && elapsedMs >= MIN_FORCE_DEBOUNCE_MS) return true
             return false
         }
 
         fun normalizeBrightness(
             rawInt: Int,
             floatBrightness: Float,
-            systemMax: Int?
+            systemMax: Int?,
+            mode: String? = null
         ): BrightnessReading {
-            val validFloat = floatBrightness in 0f..1f
-            val inferredMax = when {
-                systemMax != null && systemMax > 0 -> maxOf(systemMax, rawInt.coerceAtLeast(0))
-                rawInt > 4095 -> 10_000
-                rawInt > 255 -> 4095
-                rawInt >= 0 -> 255
-                else -> null
-            }
-            val effectiveRaw = when {
-                rawInt >= 0 && (!validFloat || rawInt != 255 || (inferredMax ?: 255) <= 255) -> rawInt
-                validFloat && inferredMax != null -> (floatBrightness * inferredMax).roundToInt()
+            val normalizedFloat = floatBrightness in 0f..1f
+            val extendedFloat = floatBrightness > 1f && floatBrightness.isFinite()
+
+            val effectiveInputRaw = when {
+                rawInt > 255 -> rawInt
+                extendedFloat && (rawInt < 0 || rawInt == 255) -> floatBrightness.roundToInt()
                 else -> rawInt
             }
+
+            val inferredMax = inferBrightnessMax(effectiveInputRaw, systemMax)
+
+            val effectiveRaw = when {
+                // If AOSP screen_brightness_float is present and rawInt is missing or stuck at legacy 255,
+                // rescue the true reading from floatBrightness * inferredMax.
+                normalizedFloat && (effectiveInputRaw < 0 || (effectiveInputRaw == 255 && floatBrightness < 0.99f)) && inferredMax != null ->
+                    (floatBrightness * inferredMax).roundToInt()
+                else -> effectiveInputRaw
+            }
+
             val pct = when {
-                validFloat -> (floatBrightness * 100f).roundToInt().coerceIn(0, 100)
+                normalizedFloat -> (floatBrightness * 100f).roundToInt().coerceIn(0, 100)
+                // Under ColorOS/OEM auto-brightness, legacy SCREEN_BRIGHTNESS often sticks at 255 while
+                // screen_brightness_float is unavailable and framework max stays 255 — do not fabricate 100%.
+                mode == "auto" && effectiveRaw == 255 && inferredMax == 255 -> null
                 effectiveRaw >= 0 && inferredMax != null && inferredMax > 0 ->
                     ((effectiveRaw.toFloat() / inferredMax.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
                 else -> null
             }
+
             return BrightnessReading(
                 raw = effectiveRaw,
                 maxScale = inferredMax,
-                percent = pct
+                percent = pct,
+                mode = mode
             )
+        }
+
+        private fun inferBrightnessMax(rawValue: Int, systemMax: Int?): Int? {
+            if (systemMax != null && systemMax > 255) {
+                return maxOf(systemMax, rawValue.coerceAtLeast(0))
+            }
+            return when {
+                rawValue > 8_191 -> maxOf(10_000, rawValue)
+                rawValue > 4_095 -> 8_191
+                rawValue > 255 -> 4_095
+                systemMax != null && systemMax > 0 -> systemMax
+                rawValue >= 0 -> 255
+                else -> null
+            }
         }
 
         fun detectAudioOutput(audioManager: AudioManager?): String {

@@ -153,6 +153,9 @@ class TelemetryRepository(
     suspend fun getLatestEventByKind(kind: Int): EventEntity? =
         eventDao.getLatestByKind(kind)
 
+    suspend fun getEarliestEventTimestampByKind(kind: Int): Long? =
+        eventDao.getEarliestTimestampByKind(kind)
+
     suspend fun countScreenOnsSinceMidnight(
         nowMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()

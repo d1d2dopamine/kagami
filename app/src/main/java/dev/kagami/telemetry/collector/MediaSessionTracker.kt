@@ -384,7 +384,12 @@ class MediaSessionAccumulator(
         private const val REPEAT_LOOP_MIN_DROP_MS: Long = 20_000L
         private const val MAX_SINGLE_SESSION_MS: Long = 12L * 60L * 60L * 1000L
 
-        private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        private val json = Json {
+            encodeDefaults = true
+            explicitNulls = false
+            ignoreUnknownKeys = true
+        }
 
         fun encodeMeta(meta: MediaSessionMeta): String = json.encodeToString(meta)
 

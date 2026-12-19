@@ -175,7 +175,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                     harvestQueueIfAvailable(controller, queue)
                 }
 
-                override fun onAudioInfoChanged(info: MediaController.PlaybackInfo?) {
+                override fun onAudioInfoChanged(info: MediaController.PlaybackInfo) {
                     val pkg = controller.packageName ?: return
                     val vol = readMediaVolume(info)
                     accumulator.onVolumeSample(pkg, vol.first, vol.second, vol.third)

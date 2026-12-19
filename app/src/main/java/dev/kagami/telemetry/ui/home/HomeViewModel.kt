@@ -20,10 +20,10 @@ import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.PackageEntity
 import dev.kagami.telemetry.data.db.SyncSource
 import dev.kagami.telemetry.data.db.SyncStateEntity
+import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.DaySummarySnapshot
 import dev.kagami.telemetry.data.repo.TelemetryRepository
-import dev.kagami.telemetry.data.repo.WeekOverviewSnapshot
 import dev.kagami.telemetry.diagnostics.PermissionAudit
 import dev.kagami.telemetry.diagnostics.PermissionInspector
 import kotlinx.coroutines.Dispatchers
@@ -32,28 +32,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.ZoneId
-
-enum class HomePeriodMode {
-    DAY,
-    WEEK
-}
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class HomeUiState(
-    val periodMode: HomePeriodMode = HomePeriodMode.DAY,
     val selectedDate: LocalDate = LocalDate.now(),
     val isToday: Boolean = true,
     val daySummary: DaySummarySnapshot? = null,
     val baseline: BaselineComparison? = null,
-    val weekOverview: WeekOverviewSnapshot? = null,
     val dayScrollSummary: DailyScrollSummary? = null,
-    val weekScrollSummary: DailyScrollSummary? = null,
     val latestSnapshotMeta: DeviceSnapshotMeta? = null,
     val homePresence: HomePresenceSummary? = null,
     val syncStates: List<SyncStateEntity> = emptyList(),
@@ -67,14 +61,16 @@ class HomeViewModel(
     private val appContext: Context,
     private val repository: TelemetryRepository,
     private val syncCoordinator: TelemetrySyncCoordinator,
-    private val prefsStore: KagamiPrefsStore
+    private val prefsStore: KagamiPrefsStore,
+    private val favoriteTracksStore: FavoriteTracksStore
 ) : ViewModel() {
 
-    private val periodModeFlow = MutableStateFlow(HomePeriodMode.DAY)
-    private val selectedDateFlow = MutableStateFlow(LocalDate.now())
+    private var pinnedTodayDate: LocalDate = LocalDate.now()
+    private val selectedDateFlow = MutableStateFlow(pinnedTodayDate)
     private val permissionsFlow = MutableStateFlow(PermissionInspector.audit(appContext))
-    private val isSyncingFlow = MutableStateFlow(false)
+    private val isPullRefreshingFlow = MutableStateFlow(false)
     private val feedbackFlow = MutableStateFlow<String?>(null)
+    private val syncInFlight = AtomicBoolean(false)
 
     private val dayDataFlow = selectedDateFlow.flatMapLatest { date ->
         repository.observeDaySummary(date)
@@ -84,39 +80,65 @@ class HomeViewModel(
         repository.observeBaselineComparison(date)
     }
 
-    private val weekFlow = selectedDateFlow.flatMapLatest { date ->
-        repository.observeWeekOverview(date)
-    }
+    // Coarse-grained live media flow: avoids recomposing the entire Today screen on every tick
+    // while still capturing active playback for real-time YouTube watch/browse classification.
+    private val stableLiveMediaFlow = MediaSessionLiveRegistry.state
+        .map { live ->
+            live.activeSessions.map { s ->
+                StableLiveSession(
+                    packageName = s.packageName,
+                    artist = s.artist,
+                    title = s.title,
+                    audioOutput = s.audioOutput,
+                    isPlaying = s.isPlaying,
+                    playedBucketSec = (s.playedMsSoFar / 15_000L) * 15L
+                )
+            }
+        }
+        .distinctUntilChanged()
 
     private val telemetryBundleFlow = combine(
         dayDataFlow,
         baselineFlow,
-        weekFlow,
         repository.observeSyncStates(),
-        repository.observeAllPackages()
-    ) { day, baseline, week, syncs, packages ->
-        TelemetryBundle(day, baseline, week, syncs, packages)
+        repository.observeAllPackages(),
+        favoriteTracksStore.keys
+    ) { day, baseline, syncs, packages, favKeys ->
+        TelemetryBundle(day, baseline, syncs, packages, favKeys)
     }
 
     private val chromeFlow = combine(
-        periodModeFlow,
         selectedDateFlow,
         permissionsFlow,
-        isSyncingFlow,
+        isPullRefreshingFlow,
         feedbackFlow
-    ) { mode, date, perms, syncing, feedback ->
-        HomeChrome(mode, date, perms, syncing, feedback)
+    ) { date, perms, syncing, feedback ->
+        HomeChrome(date, perms, syncing, feedback)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
         telemetryBundleFlow,
         chromeFlow,
         prefsStore.settings,
-        MediaSessionLiveRegistry.state
-    ) { bundle, chrome, settings, mediaLive ->
+        stableLiveMediaFlow
+    ) { bundle, chrome, settings, stableLive ->
         val today = LocalDate.now()
         val isToday = chrome.date == today
-        val summary = bundle.day
+        val rawSummary = bundle.day
+        val enrichedTracks = rawSummary.smartMediaTracks.map { track ->
+            val key = FavoriteTracksStore.canonicalTrackKey(track.artist, track.title)
+            if (!track.liked && key != null && key in bundle.favoriteKeys) {
+                track.copy(liked = true)
+            } else {
+                track
+            }
+        }
+        val summary = if (enrichedTracks == rawSummary.smartMediaTracks) {
+            rawSummary
+        } else {
+            rawSummary.copy(smartMediaTracks = enrichedTracks)
+        }
+
         val homePresence = HomePresenceAnalyzer.analyze(
             snapshots = summary.daySnapshots,
             homeNetworkHash = settings.homeNetworkHash,
@@ -130,15 +152,15 @@ class HomeViewModel(
         }
         val liveRows = if (isToday && settings.mediaTrackingEnabled) {
             val nowMs = System.currentTimeMillis()
-            mediaLive.activeSessions
-                .filter { it.playedMsSoFar >= MediaSessionAccumulator.MIN_PLAYED_DURATION_MS }
+            stableLive
+                .filter { it.playedBucketSec * 1000L >= MediaSessionAccumulator.MIN_PLAYED_DURATION_MS }
                 .map { s ->
                     DayTimelineEventRow(
                         tsMs = nowMs,
                         kind = EventKind.MEDIA_SESSION,
                         pkgId = null,
                         pkgName = s.packageName,
-                        valInt = s.playedMsSoFar,
+                        valInt = s.playedBucketSec * 1000L,
                         metaJson = MediaSessionAccumulator.encodeMeta(
                             MediaSessionMeta(artist = s.artist, title = s.title, audioOut = s.audioOutput)
                         )
@@ -162,42 +184,13 @@ class HomeViewModel(
         } else {
             null
         }
-        val weekScroll = if (chrome.periodMode == HomePeriodMode.WEEK &&
-            (settings.scrollTrackingEnabled || settings.mediaTrackingEnabled)
-        ) {
-            val zone = ZoneId.systemDefault()
-            val endDate = bundle.week.endDate
-            val byDate = bundle.week.weekRows.groupBy { java.time.Instant.ofEpochMilli(it.tsMs).atZone(zone).toLocalDate() }
-            val perDay = (6L downTo 0L).map { offset ->
-                val d = endDate.minusDays(offset)
-                val dStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
-                val dEnd = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                val baseRows = byDate[d].orEmpty()
-                val dRows = if (d == today && liveRows.isNotEmpty()) baseRows + liveRows else baseRows
-                ScrollBehaviorAnalyzer.analyzeDay(
-                    dayRows = dRows,
-                    dayStartMs = dStart,
-                    dayEndMs = dEnd,
-                    watchlistPackages = activeWatchlist,
-                    longSessionThresholdMin = settings.scrollLongSessionThresholdMin,
-                    mediaTrackingEnabled = settings.mediaTrackingEnabled,
-                    packageLabels = pkgLabels,
-                    mediaVerifiedSinceMs = settings.mediaTrackingVerifiedSinceMs
-                )
-            }
-            ScrollBehaviorAnalyzer.combineDays(perDay)
-        } else {
-            null
-        }
+
         HomeUiState(
-            periodMode = chrome.periodMode,
             selectedDate = chrome.date,
             isToday = isToday,
             daySummary = summary,
             baseline = bundle.baseline,
-            weekOverview = bundle.week,
             dayScrollSummary = dayScroll,
-            weekScrollSummary = weekScroll,
             latestSnapshotMeta = DeviceSnapshotCollector.parseMeta(summary.latestDeviceSnapshot?.metaJson),
             homePresence = homePresence,
             syncStates = bundle.syncs,
@@ -211,58 +204,85 @@ class HomeViewModel(
         initialValue = HomeUiState()
     )
 
-    fun setPeriodMode(mode: HomePeriodMode) {
-        periodModeFlow.value = mode
-    }
-
-    fun selectDateAndShowDay(date: LocalDate) {
-        selectPeriodEnd(date)
-        periodModeFlow.value = HomePeriodMode.DAY
-    }
-
-    fun selectPeriodEnd(date: LocalDate) {
-        selectedDateFlow.value = minOf(date, LocalDate.now())
+    fun selectDate(date: LocalDate) {
+        val today = LocalDate.now()
+        pinnedTodayDate = today
+        selectedDateFlow.value = minOf(date, today)
     }
 
     fun refreshLocalState() {
         viewModelScope.launch {
+            advanceDateIfMidnightPassed()
             permissionsFlow.value = withContext(Dispatchers.IO) {
                 PermissionInspector.audit(appContext)
             }
         }
     }
 
-    fun collectNow() {
-        if (isSyncingFlow.value) return
+    /**
+     * Called on Activity ON_RESUME and when returning to the Today tab:
+     * advances past midnight if needed and silently refreshes UsageStats whenever at least
+     * [AUTO_REFRESH_COOLDOWN_MS] has elapsed since the previous sync.
+     */
+    fun onAppResumed() {
         viewModelScope.launch {
-            isSyncingFlow.value = true
-            feedbackFlow.value = null
-            runCatching {
-                val report = syncCoordinator.runFullSync()
-                permissionsFlow.value = PermissionInspector.audit(appContext)
-                if (report.usageResult.status == "no_permission") {
-                    feedbackFlow.value = "нет доступа к статистике"
-                } else {
-                    feedbackFlow.value = null
-                }
-            }.onFailure { err ->
-                feedbackFlow.value = "ошибка сбора: ${err.message ?: err::class.java.simpleName}"
+            advanceDateIfMidnightPassed()
+            val perms = withContext(Dispatchers.IO) {
+                PermissionInspector.audit(appContext)
             }
-            isSyncingFlow.value = false
-        }
-    }
-
-    fun maybeAutoCatchUp() {
-        viewModelScope.launch {
-            val perms = PermissionInspector.audit(appContext)
             permissionsFlow.value = perms
             if (!perms.usageStatsGranted) return@launch
             val lastRun = withContext(Dispatchers.IO) {
                 repository.getSyncState(SyncSource.USAGE_EVENTS)?.lastRunTsMs ?: 0L
             }
-            if (System.currentTimeMillis() - lastRun > 2L * 60L * 1000L) {
-                collectNow()
+            if (System.currentTimeMillis() - lastRun >= AUTO_REFRESH_COOLDOWN_MS) {
+                collectInternal(showPullIndicator = false)
             }
+        }
+    }
+
+    fun collectNow() {
+        viewModelScope.launch {
+            advanceDateIfMidnightPassed()
+            collectInternal(showPullIndicator = true)
+        }
+    }
+
+    private suspend fun collectInternal(showPullIndicator: Boolean) {
+        if (!syncInFlight.compareAndSet(false, true)) return
+        if (showPullIndicator) {
+            isPullRefreshingFlow.value = true
+            feedbackFlow.value = null
+        }
+        try {
+            val report = syncCoordinator.runFullSync()
+            permissionsFlow.value = withContext(Dispatchers.IO) {
+                PermissionInspector.audit(appContext)
+            }
+            if (report.usageResult.status == "no_permission") {
+                feedbackFlow.value = "нет доступа к статистике"
+            } else if (showPullIndicator) {
+                feedbackFlow.value = null
+            }
+        } catch (err: Exception) {
+            if (showPullIndicator) {
+                feedbackFlow.value = "ошибка сбора: ${err.message ?: err::class.java.simpleName}"
+            }
+        } finally {
+            if (showPullIndicator) {
+                isPullRefreshingFlow.value = false
+            }
+            syncInFlight.set(false)
+        }
+    }
+
+    private fun advanceDateIfMidnightPassed() {
+        val nowDate = LocalDate.now()
+        if (nowDate != pinnedTodayDate) {
+            if (selectedDateFlow.value == pinnedTodayDate) {
+                selectedDateFlow.value = nowDate
+            }
+            pinnedTodayDate = nowDate
         }
     }
 
@@ -276,25 +296,44 @@ class HomeViewModel(
         private val context: Context,
         private val repository: TelemetryRepository,
         private val coordinator: TelemetrySyncCoordinator,
-        private val prefsStore: KagamiPrefsStore
+        private val prefsStore: KagamiPrefsStore,
+        private val favoriteTracksStore: FavoriteTracksStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeViewModel(context.applicationContext, repository, coordinator, prefsStore) as T
+            return HomeViewModel(
+                context.applicationContext,
+                repository,
+                coordinator,
+                prefsStore,
+                favoriteTracksStore
+            ) as T
         }
     }
+
+    companion object {
+        private const val AUTO_REFRESH_COOLDOWN_MS = 20_000L
+    }
 }
+
+private data class StableLiveSession(
+    val packageName: String,
+    val artist: String?,
+    val title: String?,
+    val audioOutput: String,
+    val isPlaying: Boolean,
+    val playedBucketSec: Long
+)
 
 private data class TelemetryBundle(
     val day: DaySummarySnapshot,
     val baseline: BaselineComparison?,
-    val week: WeekOverviewSnapshot,
     val syncs: List<SyncStateEntity>,
-    val packages: List<PackageEntity>
+    val packages: List<PackageEntity>,
+    val favoriteKeys: Set<String>
 )
 
 private data class HomeChrome(
-    val periodMode: HomePeriodMode,
     val date: LocalDate,
     val permissions: PermissionAudit,
     val isSyncing: Boolean,

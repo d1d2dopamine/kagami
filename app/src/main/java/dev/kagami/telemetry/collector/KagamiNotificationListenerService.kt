@@ -188,7 +188,12 @@ class KagamiNotificationListenerService : NotificationListenerService() {
 
         val trackKey = extractTrackKey(pkg, controller.metadata)
         val audioOut = currentAudioOutput()
-        val isLiked = detectLikedState(controller.metadata, pb)
+        val detectedLike = detectLikedState(controller.metadata, pb)
+        if (detectedLike) {
+            app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title)
+        }
+        val isLiked = detectedLike || app.favoriteTracksStore.isFavorite(trackKey.artist, trackKey.title)
+        cacheArtAsync(app, trackKey.artist, trackKey.title, pkg, controller.metadata)
 
         val completed = accumulator.onPlaybackUpdate(
             packageName = pkg,
@@ -260,6 +265,10 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             val title = desc.title?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
             val artist = desc.subtitle?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             val album = desc.description?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val queueBmp = runCatching { desc.iconBitmap }.getOrNull()
+            if (queueBmp != null && !queueBmp.isRecycled) {
+                scope.launch { app.mediaArtCache.storeIfAbsent(artist, title, pkg, queueBmp) }
+            }
             val dedupKey = "$pkg|${artist.orEmpty().lowercase()}|${title.lowercase()}"
             if (discoveredQueueKeys.size > 4_000) {
                 discoveredQueueKeys.clear()
@@ -306,7 +315,15 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             val playedSoFar = accumulator.currentPlayedMs(pkg, nowMs)
             val queueSize = runCatching { controller.queue?.size ?: 0 }.getOrDefault(0)
-            val isLiked = detectLikedState(meta, pb)
+            val app = applicationContext as? KagamiApplication
+            val detectedLike = detectLikedState(meta, pb)
+            if (detectedLike && app != null) {
+                app.favoriteTracksStore.markFavorite(artist, title)
+            }
+            val isLiked = detectedLike || (app?.favoriteTracksStore?.isFavorite(artist, title) == true)
+            if (app != null && meta != null) {
+                cacheArtAsync(app, artist, title, pkg, meta)
+            }
             val customHint = pb?.customActions
                 ?.mapNotNull { act ->
                     val label = act.name?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: act.action
@@ -350,6 +367,25 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             }
         }
         return false
+    }
+
+    private fun cacheArtAsync(
+        app: KagamiApplication,
+        artist: String?,
+        title: String?,
+        pkg: String,
+        meta: MediaMetadata?
+    ) {
+        if (meta == null || title.isNullOrBlank()) return
+        val bitmap = runCatching {
+            meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        }.getOrNull() ?: return
+        if (bitmap.isRecycled) return
+        scope.launch {
+            app.mediaArtCache.storeIfAbsent(artist, title, pkg, bitmap)
+        }
     }
 
     private fun extractTrackKey(pkg: String, meta: MediaMetadata?): MediaTrackKey {

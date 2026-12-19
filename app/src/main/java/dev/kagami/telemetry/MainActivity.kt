@@ -17,17 +17,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,13 +52,15 @@ import dev.kagami.telemetry.diagnostics.PermissionInspector
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiHairline
+import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.health.HealthScreen
 import dev.kagami.telemetry.ui.health.HealthViewModel
-import dev.kagami.telemetry.ui.home.HomePeriodMode
-import dev.kagami.telemetry.ui.music.MusicScreen
 import dev.kagami.telemetry.ui.home.HomeScreen
 import dev.kagami.telemetry.ui.home.HomeViewModel
+import dev.kagami.telemetry.ui.music.MusicScreen
 import dev.kagami.telemetry.ui.onboarding.OnboardingScreen
+import dev.kagami.telemetry.ui.profile.ProfileScreen
+import dev.kagami.telemetry.ui.profile.ProfileViewModel
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.KagamiTheme
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
@@ -68,7 +72,8 @@ import java.time.format.DateTimeFormatter
 
 private enum class KagamiTab(val label: String, val glyph: KagamiGlyph) {
     TODAY("сегодня", KagamiGlyph.RHYTHM),
-    MUSIC("музыка", KagamiGlyph.HEADPHONES),
+    MUSIC("музыка", KagamiGlyph.VINYL),
+    PROFILE("профиль", KagamiGlyph.PERSON),
     SYSTEM("система", KagamiGlyph.SLIDERS)
 }
 
@@ -84,7 +89,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiSettings by app.prefsStore.settings.collectAsStateWithLifecycle()
             KagamiTheme(settings = uiSettings) {
-                KagamiRootApp(app, uiSettings)
+                CompositionLocalProvider(LocalRecordingMode provides uiSettings.recordingModeEnabled) {
+                    KagamiRootApp(app, uiSettings)
+                }
             }
         }
     }
@@ -99,7 +106,20 @@ private fun KagamiRootApp(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val homeViewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.Factory(context, app.repository, app.syncCoordinator, app.prefsStore)
+        factory = HomeViewModel.Factory(
+            context,
+            app.repository,
+            app.syncCoordinator,
+            app.prefsStore,
+            app.favoriteTracksStore
+        )
+    )
+    val profileViewModel: ProfileViewModel = viewModel(
+        factory = ProfileViewModel.Factory(
+            app.database,
+            app.repository,
+            app.listeningStore
+        )
     )
     val healthViewModel: HealthViewModel = viewModel(
         factory = HealthViewModel.Factory(
@@ -115,6 +135,7 @@ private fun KagamiRootApp(
     )
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
     val healthState by healthViewModel.uiState.collectAsStateWithLifecycle()
 
     var showOnboarding by rememberSaveable {
@@ -150,14 +171,14 @@ private fun KagamiRootApp(
     }
 
     LaunchedEffect(Unit) {
-        homeViewModel.maybeAutoCatchUp()
+        homeViewModel.onAppResumed()
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 PermissionInspector.requestMediaListenerRebindIfGranted(context)
-                homeViewModel.refreshLocalState()
+                homeViewModel.onAppResumed()
                 healthViewModel.refresh()
             }
         }
@@ -206,10 +227,10 @@ private fun KagamiRootApp(
                 activeTab = activeTab,
                 onSelect = { tab ->
                     activeTab = tab
-                    if (tab == KagamiTab.SYSTEM) {
-                        healthViewModel.refresh()
-                    } else {
-                        homeViewModel.refreshLocalState()
+                    when (tab) {
+                        KagamiTab.SYSTEM -> healthViewModel.refresh()
+                        KagamiTab.TODAY -> homeViewModel.onAppResumed()
+                        else -> homeViewModel.refreshLocalState()
                     }
                 }
             )
@@ -228,16 +249,13 @@ private fun KagamiRootApp(
                         mediaTrackingEnabled = settings.mediaTrackingEnabled,
                         scrollTrackingEnabled = settings.scrollTrackingEnabled,
                         onOpenMusic = {
-                            // This shortcut opens all tracks for the summary, regardless of earlier filters.
                             tabState.removeState(KagamiTab.MUSIC.name)
-                            musicDays = if (homeState.periodMode == HomePeriodMode.WEEK) 7 else 1
+                            musicDays = 1
                             musicEnd = homeState.selectedDate.toEpochDay()
                             activeTab = KagamiTab.MUSIC
                         },
-                        onSetPeriodMode = { homeViewModel.setPeriodMode(it) },
-                        onSelectDateFromWeek = { homeViewModel.selectDateAndShowDay(it) },
                         onCollectNow = { homeViewModel.collectNow() },
-                        onSelectPeriodEnd = homeViewModel::selectPeriodEnd,
+                        onSelectDate = homeViewModel::selectDate,
                         onOpenOnboarding = { showOnboarding = true },
                         onSaveMoodTag = { e, a, f, tags, note ->
                             homeViewModel.saveMoodTag(e, a, f, tags, note)
@@ -255,6 +273,9 @@ private fun KagamiRootApp(
                         tracking = settings.mediaTrackingEnabled,
                         access = healthState.permissions?.notificationAccessGranted == true,
                         live = healthState.mediaLiveState,
+                        onToggleFavorite = { artist, title ->
+                            app.favoriteTracksStore.toggleFavorite(artist, title)
+                        },
                         onEnable = {
                             app.prefsStore.setMediaTrackingEnabled(true)
                             if (healthState.permissions?.notificationAccessGranted == true) {
@@ -265,12 +286,26 @@ private fun KagamiRootApp(
                         },
                         onBack = { activeTab = KagamiTab.TODAY }
                     )
+                    KagamiTab.PROFILE -> ProfileScreen(
+                        state = profileState,
+                        onSelectDateFromWeek = { date ->
+                            homeViewModel.selectDate(date)
+                            activeTab = KagamiTab.TODAY
+                        },
+                        onOpenMusic = {
+                            tabState.removeState(KagamiTab.MUSIC.name)
+                            musicDays = 0
+                            musicEnd = LocalDate.now().toEpochDay()
+                            activeTab = KagamiTab.MUSIC
+                        }
+                    )
                     KagamiTab.SYSTEM -> HealthScreen(
                         state = healthState,
                         settings = settings,
                         onSelectPalette = { app.prefsStore.setPalette(it) },
                         onSetGreyLighting = { app.prefsStore.setUseGreyLighting(it) },
                         onSetRoundedCorners = { app.prefsStore.setRoundedCorners(it) },
+                        onSetRecordingModeEnabled = { app.prefsStore.setRecordingModeEnabled(it) },
                         onSetMoodTagsEnabled = { app.prefsStore.setMoodTagsEnabled(it) },
                         onSetVespianBridgeEnabled = { app.prefsStore.setVespianBridgeEnabled(it) },
                         onSetMediaTrackingEnabled = { enabled ->
@@ -349,33 +384,38 @@ private fun KagamiBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .selectableGroup()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = KagamiSpace.sm),
+                .heightIn(min = 60.dp)
+                .padding(horizontal = KagamiSpace.sm, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             KagamiTab.entries.forEach { tab ->
                 val selected = tab == activeTab
-                Row(
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 50.dp)
                         .clip(shape)
                         .background(if (selected) colors.panel else colors.background)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) }),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     KagamiGlyphIcon(
                         glyph = tab.glyph,
                         color = if (selected) colors.accent else colors.muted,
-                        size = 17.dp
+                        accentColor = if (selected) colors.accent else colors.muted,
+                        size = 18.dp
                     )
-                    Spacer(Modifier.width(KagamiSpace.xs))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selected) colors.ink else colors.muted
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) colors.ink else colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

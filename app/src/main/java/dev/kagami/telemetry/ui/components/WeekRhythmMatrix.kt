@@ -119,16 +119,27 @@ fun WeekRhythmMatrix(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Text(
-                        text = "открыть →",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.ink,
-                        maxLines = 1,
+                    Row(
                         modifier = Modifier
                             .clip(if (rounded) RoundedCornerShape(4.dp) else RoundedCornerShape(0.dp))
                             .clickable { onSelectDate(inspected.date) }
-                            .padding(horizontal = KagamiSpace.xs, vertical = 2.dp)
-                    )
+                            .padding(horizontal = KagamiSpace.xs, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "открыть",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.ink,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        KagamiGlyphIcon(
+                            glyph = KagamiGlyph.ARROW_RIGHT,
+                            color = colors.accent,
+                            size = 12.dp
+                        )
+                    }
                 }
             } else {
                 Text(

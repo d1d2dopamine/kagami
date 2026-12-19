@@ -56,7 +56,8 @@ internal fun relevantArchive(month: String, start: LocalDate, end: LocalDate): B
 
 class ListeningStore(
     private val database: KagamiDatabase,
-    private val archiver: ColdArchiver
+    private val archiver: ColdArchiver,
+    private val favoriteTracksStore: FavoriteTracksStore? = null
 ) {
     private fun archives(start: LocalDate?, end: LocalDate) = database.archiveIndexDao().observeAll()
         .distinctUntilChanged().map { entries ->
@@ -91,9 +92,10 @@ class ListeningStore(
         val sessions = database.eventDao()
             .observeEventsByKindInRange(EventKind.MEDIA_SESSION, from, readUntil)
             .distinctUntilChanged()
+        val favoritesFlow = favoriteTracksStore?.keys ?: flowOf(emptySet())
         // Source changes reuse the existing database result and decompressed months.
-        return combine(sessions, archives(start, endDay), players, source) { hot, cold, packages, filter ->
-            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter)
+        return combine(sessions, archives(start, endDay), players, source, favoritesFlow) { hot, cold, packages, filter, favKeys ->
+            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys)
         }.flowOn(Dispatchers.Default).catch {
             emit(ListeningLibrary(emptyList(), 0, 0, 0, 0, failed = true))
         }

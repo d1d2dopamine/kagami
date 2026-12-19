@@ -36,12 +36,29 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
 
+data class HourAppSlice(
+    val pkgName: String,
+    val label: String,
+    val durationMs: Long
+)
+
+data class HourTrackSlice(
+    val pkgName: String,
+    val artist: String?,
+    val title: String,
+    val playedMs: Long
+)
+
 data class HourRhythmBucket(
     val hour: Int,
     val activeMs: Long,
     val unlocks: Int,
     val screenOns: Int,
-    val steps: Int
+    val steps: Int,
+    val topApps: List<HourAppSlice> = emptyList(),
+    val topTrack: HourTrackSlice? = null,
+    val mediaMs: Long = 0L,
+    val inSleepWindow: Boolean = false
 ) {
     val activeMinutes: Int get() = (activeMs / 60_000L).toInt().coerceIn(0, 60)
 }
@@ -188,8 +205,9 @@ class TelemetryRepository(
             baseFlow,
             eventDao.observeEventsByKindInRange(EventKind.DEVICE_SNAPSHOT, dayStartMs, dayEndMs),
             eventDao.observeMediaSessionsInRange(EventKind.MEDIA_SESSION, dayStartMs, dayEndMs + 86_400_000L)
-                .map { clipSessions(it, dayStartMs, dayEndMs) }
-        ) { base, snapshotEvents, rawMedia ->
+                .map { clipSessions(it, dayStartMs, dayEndMs) },
+            packageDao.observeAll()
+        ) { base, snapshotEvents, rawMedia, allPackages ->
             val dayRows = base.lookbackRows.filter { it.tsMs >= dayStartMs }
             val attention = SummaryAggregator.computeAttentionMetrics(
                 dayRows = dayRows,
@@ -210,7 +228,15 @@ class TelemetryRepository(
             val parsedMedia = rawMedia.mapNotNull { toMediaSummaryItem(it) }
             val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(rawMedia)
             val totalMediaMs = parsedMedia.sumOf { it.playedMs }
-            val rhythm = buildHourlyRhythm(dayRows, dayStartMs)
+            val labelByPkg = allPackages.associate { it.pkgName to (it.label ?: fallbackLabel(it.pkgName)) }
+            val sleepRange = attention.sleepEstimate?.let { it.startMs to it.endMs }
+            val rhythm = buildHourlyRhythm(
+                rows = dayRows,
+                dayStartMs = dayStartMs,
+                packageLabels = labelByPkg,
+                mediaSessions = rawMedia,
+                sleepWindow = sleepRange
+            )
 
             DaySummarySnapshot(
                 date = date,
@@ -491,12 +517,18 @@ class TelemetryRepository(
 
         fun buildHourlyRhythm(
             rows: List<DayTimelineEventRow>,
-            dayStartMs: Long
+            dayStartMs: Long,
+            packageLabels: Map<String, String> = emptyMap(),
+            mediaSessions: List<MediaSessionEventRow> = emptyList(),
+            sleepWindow: Pair<Long, Long>? = null
         ): List<HourRhythmBucket> {
             val activeMs = LongArray(24)
             val unlocks = IntArray(24)
             val screenOns = IntArray(24)
             val steps = IntArray(24)
+            val mediaMs = LongArray(24)
+            val appsByHour = Array(24) { HashMap<String, Long>() }
+            val tracksByHour = Array(24) { HashMap<String, HourTrackSlice>() }
             val hourMs = 60L * 60L * 1000L
             val dayEndMs = dayStartMs + 24L * hourMs
 
@@ -506,7 +538,8 @@ class TelemetryRepository(
                 when (row.kind) {
                     EventKind.ACTIVITY_PAUSED -> {
                         val dur = row.valInt ?: 0L
-                        if (dur > 0L && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
+                        val pkg = row.pkgName
+                        if (dur > 0L && !UsageEventsCollector.isSystemNoisePackage(pkg)) {
                             var cursor = (row.tsMs - dur).coerceAtLeast(dayStartMs)
                             val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
                             while (cursor < clampedEnd) {
@@ -515,6 +548,9 @@ class TelemetryRepository(
                                 val sliceEnd = minOf(clampedEnd, bucketEnd)
                                 val slice = (sliceEnd - cursor).coerceAtLeast(0L)
                                 activeMs[h] = (activeMs[h] + slice).coerceAtMost(hourMs)
+                                if (pkg != null && slice > 0L) {
+                                    appsByHour[h][pkg] = (appsByHour[h][pkg] ?: 0L) + slice
+                                }
                                 cursor = sliceEnd
                             }
                         }
@@ -528,13 +564,68 @@ class TelemetryRepository(
                 }
             }
 
+            for (mRow in mediaSessions) {
+                val played = (mRow.valInt ?: 0L).coerceAtLeast(0L)
+                if (played <= 0L) continue
+                val meta = MediaSessionAccumulator.parseMeta(mRow.metaJson)
+                val title = meta?.title?.trim()?.takeIf { it.isNotEmpty() }
+                val artist = meta?.artist?.trim()?.takeIf { it.isNotEmpty() }
+                val pkg = mRow.pkgName ?: "unknown"
+                val intervals = meta?.intervals.orEmpty()
+                    .takeIf { it.isNotEmpty() }
+                    ?: listOf(dev.kagami.telemetry.collector.PlayedInterval(mRow.tsMs - played, mRow.tsMs))
+                for (span in intervals) {
+                    var cursor = span.from.coerceAtLeast(dayStartMs)
+                    val clampedEnd = span.until.coerceAtMost(dayEndMs)
+                    while (cursor < clampedEnd) {
+                        val h = ((cursor - dayStartMs) / hourMs).toInt().coerceIn(0, 23)
+                        val bucketEnd = dayStartMs + (h + 1L) * hourMs
+                        val sliceEnd = minOf(clampedEnd, bucketEnd)
+                        val slice = (sliceEnd - cursor).coerceAtLeast(0L)
+                        if (slice > 0L) {
+                            mediaMs[h] = (mediaMs[h] + slice).coerceAtMost(hourMs)
+                            if (title != null) {
+                                val tKey = "${artist.orEmpty().lowercase()}|${title.lowercase()}"
+                                val prev = tracksByHour[h][tKey]
+                                tracksByHour[h][tKey] = HourTrackSlice(
+                                    pkgName = pkg,
+                                    artist = artist,
+                                    title = title,
+                                    playedMs = (prev?.playedMs ?: 0L) + slice
+                                )
+                            }
+                        }
+                        cursor = sliceEnd
+                    }
+                }
+            }
+
             return List(24) { hour ->
+                val bucketStart = dayStartMs + hour * hourMs
+                val bucketEnd = bucketStart + hourMs
+                val inSleep = sleepWindow != null &&
+                    minOf(bucketEnd, sleepWindow.second) - maxOf(bucketStart, sleepWindow.first) >= 20L * 60_000L
+                val topApps = appsByHour[hour].entries
+                    .sortedByDescending { it.value }
+                    .take(3)
+                    .map { (pkg, dur) ->
+                        HourAppSlice(
+                            pkgName = pkg,
+                            label = (packageLabels[pkg] ?: fallbackLabel(pkg)).lowercase(),
+                            durationMs = dur
+                        )
+                    }
+                val topTrack = tracksByHour[hour].values.maxByOrNull { it.playedMs }
                 HourRhythmBucket(
                     hour = hour,
                     activeMs = activeMs[hour],
                     unlocks = unlocks[hour],
                     screenOns = screenOns[hour],
-                    steps = steps[hour]
+                    steps = steps[hour],
+                    topApps = topApps,
+                    topTrack = topTrack,
+                    mediaMs = mediaMs[hour],
+                    inSleepWindow = inSleep
                 )
             }
         }

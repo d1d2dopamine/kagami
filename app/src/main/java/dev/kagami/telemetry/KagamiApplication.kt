@@ -34,7 +34,11 @@ class KagamiApplication : Application() {
     val database: KagamiDatabase by lazy { KagamiDatabase.getInstance(this) }
     val repository: TelemetryRepository by lazy { TelemetryRepository(this, database) }
     val coldArchiver: ColdArchiver by lazy { ColdArchiver(this, database) }
-    val listeningStore by lazy { dev.kagami.telemetry.data.music.ListeningStore(database, coldArchiver) }
+    val mediaArtCache by lazy { dev.kagami.telemetry.data.music.MediaArtCache(this) }
+    val favoriteTracksStore by lazy { dev.kagami.telemetry.data.music.FavoriteTracksStore(this) }
+    val listeningStore by lazy {
+        dev.kagami.telemetry.data.music.ListeningStore(database, coldArchiver, favoriteTracksStore)
+    }
     val vespianBridge: VespianBridgeClient by lazy { VespianBridgeClient(this, database) }
     val lanSyncStore: LanSyncStore by lazy { LanSyncStore(this) }
     val lanSyncClient: LanSyncClient by lazy {
@@ -69,6 +73,9 @@ class KagamiApplication : Application() {
                         }
                     }
                     prefsStore.markMediaTrackingVerified(session.endTsMs - session.playedMs)
+                    if (session.meta.liked) {
+                        favoriteTracksStore.markFavorite(session.meta.artist, session.meta.title)
+                    }
                     val label = listOfNotNull(session.meta.artist, session.meta.title)
                         .joinToString(" — ").ifBlank { session.packageName.substringAfterLast('.') }
                     MediaSessionLiveRegistry.recordLastSaved(

@@ -1,11 +1,12 @@
 package dev.kagami.telemetry.ui.music
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -15,21 +16,23 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.kagami.telemetry.collector.ActiveMediaSessionInfo
 import dev.kagami.telemetry.collector.MediaSessionLiveState
 import dev.kagami.telemetry.data.music.*
 import dev.kagami.telemetry.ui.components.*
 import dev.kagami.telemetry.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 
 private val ru = Locale.forLanguageTag("ru")
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", ru)
@@ -50,7 +53,7 @@ internal fun duration(ms: Long): String {
     val seconds = ms / 1000 % 60
     return when {
         minutes == 0L -> "$seconds с"
-        minutes < 60 && seconds > 0L -> "$minutes мин $seconds с"
+        minutes < 60 && seconds > 0L -> "$minutes м $seconds с"
         else -> TelemetryFormatters.formatDuration(ms)
     }
 }
@@ -65,6 +68,7 @@ fun MusicScreen(
     tracking: Boolean,
     access: Boolean,
     live: MediaSessionLiveState,
+    onToggleFavorite: (artist: String?, title: String?) -> Unit,
     onEnable: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -97,6 +101,7 @@ fun MusicScreen(
     val artists = result?.second.orEmpty()
     val detail = selected?.let { id -> library?.tracks?.find { it.key == id } }
     val artist = artistKey?.let { id -> artists.find { it.key == id } }
+
     BackHandler {
         when {
             selected != null -> selected = null
@@ -105,15 +110,25 @@ fun MusicScreen(
         }
     }
     if (detail != null) {
-        TrackHistory(detail, onBack = { selected = null })
+        TrackHistory(
+            track = detail,
+            onToggleFavorite = { onToggleFavorite(detail.artist, detail.title) },
+            onBack = { selected = null }
+        )
         return
     }
     if (artist != null) {
-        ArtistSongs(artist, order, artistList, onBack = { artistKey = null }, onTrack = { selected = it })
+        ArtistSongs(
+            artist = artist,
+            order = order,
+            state = artistList,
+            onToggleFavorite = onToggleFavorite,
+            onBack = { artistKey = null },
+            onTrack = { selected = it }
+        )
         return
     }
 
-    // A short loading list would clamp the saved scroll position before the rows arrive.
     if ((library == null || (!library.failed && result == null)) && list.firstVisibleItemIndex > 0) {
         Text("Читаем историю…", Modifier.padding(KagamiSpace.edge), color = colors.muted)
         return
@@ -126,37 +141,36 @@ fun MusicScreen(
     ) {
         item(key = "header") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("музыка", color = colors.ink, style = type.headlineMedium)
+                Text(
+                    text = "музыка",
+                    color = colors.ink,
+                    style = type.headlineMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 Spacer(Modifier.width(KagamiSpace.sm))
                 PlayerPicker(library?.players.orEmpty(), source, { source = it }, Modifier.weight(1f))
             }
             Spacer(Modifier.height(KagamiSpace.md))
             KagamiSegmentedControl(
                 options = listOf(1 to "день", 7 to "7 дн.", 30 to "30 дн.", 0 to "всё"),
-                selected = days, onSelect = onDays
+                selected = days,
+                onSelect = onDays
             )
             if (days > 0) {
                 KagamiPeriodNavigator(endDay, days, onSelectPeriodEnd)
             } else {
-                Spacer(Modifier.height(KagamiSpace.lg))
+                Spacer(Modifier.height(KagamiSpace.md))
             }
-            if (!tracking || !access) {
-                Text(
-                    if (!tracking) "Сбор выключен. Сохранённая история доступна."
-                    else "Для новых записей нужен доступ к уведомлениям. Тексты уведомлений не сохраняются.",
-                    style = type.bodyMedium, color = colors.muted
-                )
-                KagamiTextAction(if (!tracking) "Включить сбор" else "Открыть доступ", onEnable, color = colors.accent)
-            } else if (!live.listenerConnected) {
-                Text("Ожидаем подключения к плеерам", style = type.bodyMedium, color = colors.muted)
-            } else {
-                live.activeSessions.firstOrNull { it.isPlaying }?.let {
-                    Text("Сейчас играет · " + it.displayTrack(), style = type.bodyMedium, color = colors.accent,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(KagamiSpace.md))
-                }
-            }
-            if (live.saveFailed) Text("Последний сеанс не сохранился", color = colors.danger, style = type.bodyMedium)
+
+            // Fixed-height live status bar so starting/stopping/switching tracks NEVER shifts page layout
+            StableNowPlayingBar(
+                tracking = tracking,
+                access = access,
+                live = live,
+                onEnable = onEnable
+            )
+            Spacer(Modifier.height(KagamiSpace.md))
         }
 
         when {
@@ -167,29 +181,42 @@ fun MusicScreen(
             }
             else -> {
                 item(key = "stats") {
-                    Text(duration(library.totalMs), style = type.displaySmall, color = colors.ink)
+                    Text(
+                        text = duration(library.totalMs),
+                        style = type.displaySmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     val summary = listOf(
                         number(library.tracks.size, "трек", "трека", "треков"),
-                        number(library.activeDays, "день", "дня", "дней") + " с записями"
+                        number(library.activeDays, "день", "дня", "дней")
                     )
-                    Text(summary.joinToString(" · "), style = type.bodyMedium, color = colors.muted)
+                    Text(
+                        text = summary.joinToString(" · "),
+                        style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     if (library.totalMs > 0L) MusicHours(library.hourlyMs)
-                    if (library.unidentified > 0) {
-                        Text("Без названия · " + library.unidentified + ". Учтены только во времени.",
-                            color = colors.muted, style = type.bodySmall)
-                    }
                     if (library.archiveErrors > 0) {
-                        Text("История неполная. Не прочитано архивов — " + library.archiveErrors,
-                            color = colors.danger, style = type.bodyMedium)
+                        Spacer(Modifier.height(KagamiSpace.xs))
+                        Text(
+                            text = "Не прочитано архивов: ${library.archiveErrors}",
+                            color = colors.danger,
+                            style = type.bodySmall,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Spacer(Modifier.height(KagamiSpace.lg))
                     if (library.tracks.isEmpty()) {
                         if (source != SOURCE_ALL) {
-                            Text("У выбранного источника нет треков за этот период.", color = colors.muted)
+                            Text("У выбранного плеера нет треков за период", color = colors.muted, style = type.bodySmall)
                             KagamiTextAction("Все плееры", { source = SOURCE_ALL }, color = colors.accent)
                         } else {
-                            Text("Пока нет треков за этот период. История пополняется после завершения сеанса.",
-                                style = type.bodyMedium, color = colors.muted)
+                            Text("За этот период треков пока нет", style = type.bodySmall, color = colors.muted)
                         }
                     }
                 }
@@ -197,65 +224,138 @@ fun MusicScreen(
                     item(key = "filters") {
                         KagamiSegmentedControl(
                             listOf(false to "треки", true to "исполнители"),
-                            selected = showArtists, onSelect = { showArtists = it }
+                            selected = showArtists,
+                            onSelect = { showArtists = it }
                         )
-                        Spacer(Modifier.height(KagamiSpace.md))
+                        Spacer(Modifier.height(KagamiSpace.sm))
                         OutlinedTextField(
-                            value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text("Трек, исполнитель или плеер", style = type.bodyMedium) },
-                            textStyle = type.bodyLarge, modifier = Modifier.fillMaxWidth(),
-                            shape = kagamiControlShape(),
-                            trailingIcon = if (query.isBlank()) null else {
-                                { KagamiTextAction("Сброс", { query = "" }) }
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = "трек, исполнитель или плеер",
+                                    style = type.bodyMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
+                            leadingIcon = {
+                                KagamiGlyphIcon(KagamiGlyph.SEARCH, colors.muted, size = 16.dp)
+                            },
+                            trailingIcon = if (query.isBlank()) null else {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(kagamiCompactShape())
+                                            .clickable { query = "" },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        KagamiGlyphIcon(KagamiGlyph.CLOSE, colors.muted, size = 15.dp, contentDescription = "Очистить")
+                                    }
+                                }
+                            },
+                            textStyle = type.bodyMedium,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = kagamiControlShape(),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.ink, unfocusedTextColor = colors.ink,
-                                focusedBorderColor = colors.accent, unfocusedBorderColor = colors.line,
-                                focusedPlaceholderColor = colors.muted, unfocusedPlaceholderColor = colors.muted,
+                                focusedTextColor = colors.ink,
+                                unfocusedTextColor = colors.ink,
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.line,
+                                focusedPlaceholderColor = colors.muted,
+                                unfocusedPlaceholderColor = colors.muted,
                                 cursorColor = colors.accent
                             )
                         )
-                        Spacer(Modifier.height(KagamiSpace.md))
+                        Spacer(Modifier.height(KagamiSpace.sm))
                         KagamiSegmentedControl(
-                            options = listOf(TrackOrder.TIME to "время", TrackOrder.COUNT to "запуски",
-                                TrackOrder.RECENT to "недавние"),
-                            selected = order, onSelect = { order = it }
+                            options = listOf(
+                                TrackOrder.TIME to "время",
+                                TrackOrder.COUNT to "запуски",
+                                TrackOrder.RECENT to "недавние"
+                            ),
+                            selected = order,
+                            onSelect = { order = it }
                         )
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = KagamiSpace.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             val countLabel = if (showArtists) {
                                 number(artists.size, "исполнитель", "исполнителя", "исполнителей")
-                            } else number(tracks.size, "трек", "трека", "треков")
-                            Text(if (result == null) "Поиск…" else countLabel,
-                                Modifier.weight(1f).padding(vertical = KagamiSpace.sm),
-                                style = type.bodySmall, color = colors.muted)
-                            if (liked || library.tracks.any { it.liked }) {
-                                KagamiTextAction(if (liked) "♥ любимые" else "♡ любимые", { liked = !liked },
-                                    color = if (liked) colors.accent else colors.muted)
+                            } else {
+                                number(tracks.size, "трек", "трека", "треков")
+                            }
+                            Text(
+                                text = if (result == null) "поиск…" else countLabel,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = KagamiSpace.sm),
+                                style = type.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(kagamiCompactShape())
+                                    .clickable { liked = !liked }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                KagamiGlyphIcon(
+                                    glyph = if (liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
+                                    color = if (liked) colors.accent else colors.muted,
+                                    accentColor = colors.accent,
+                                    size = 14.dp
+                                )
+                                Text(
+                                    text = "любимые",
+                                    style = type.labelMedium,
+                                    color = if (liked) colors.accent else colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                         KagamiDashedRule()
                         if (result != null && showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
-                            Text("Плеер не указал исполнителя.", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted)
+                            Text("Плеер не указал исполнителя", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted, style = type.bodySmall)
                         } else if (result != null && tracks.isEmpty()) {
-                            Text("Совпадений нет", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted)
-                            KagamiTextAction("Сбросить фильтры", { query = ""; liked = false })
+                            Text("Совпадений нет", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted, style = type.bodySmall)
+                            KagamiTextAction("Сбросить фильтры", { query = ""; liked = false }, color = colors.accent)
                         }
                     }
                     if (showArtists) {
                         itemsIndexed(artists, key = { _, a -> "artist:" + a.key }) { index, a ->
-                            RankedRow(index, a.name, number(a.tracks.size, "трек", "трека", "треков"),
-                                a.totalMs, a.starts, a.lastMs, order) {
-                                artistKey = a.key
-                            }
+                            val leadTrack = a.tracks.maxByOrNull { it.totalMs }
+                            ArtistRankedRow(
+                                index = index,
+                                artist = a,
+                                leadTrack = leadTrack,
+                                order = order,
+                                onClick = { artistKey = a.key }
+                            )
                         }
                     } else {
                         itemsIndexed(tracks, key = { _, track -> track.key }) { index, track ->
-                            TrackRow(index, track, order) { selected = track.key }
+                            TrackRow(
+                                index = index,
+                                track = track,
+                                order = order,
+                                onToggleFavorite = { onToggleFavorite(track.artist, track.title) },
+                                onClick = { selected = track.key }
+                            )
                         }
                     }
                     item {
-                        Text("Запуск учитывается в день начала. Паузы короче 30 с объединяются. Фильтр видео работает по списку приложений. У одного трека в разных плеерах отдельные строки.",
-                            Modifier.padding(vertical = KagamiSpace.lg), color = colors.muted, style = type.bodySmall)
+                        Spacer(Modifier.height(KagamiSpace.lg))
                     }
                 }
             }
@@ -264,33 +364,239 @@ fun MusicScreen(
 }
 
 @Composable
-private fun TrackHistory(track: LibraryTrack, onBack: () -> Unit) {
+private fun StableNowPlayingBar(
+    tracking: Boolean,
+    access: Boolean,
+    live: MediaSessionLiveState,
+    onEnable: () -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    val type = MaterialTheme.typography
+    val playing: ActiveMediaSessionInfo? = live.activeSessions.firstOrNull { it.isPlaying }
+        ?: live.activeSessions.firstOrNull()
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(kagamiControlShape())
+            .background(colors.panel)
+            .clickable(enabled = !tracking || !access, onClick = onEnable)
+            .padding(horizontal = KagamiSpace.md),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        when {
+            !tracking || !access -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (!tracking) "сбор музыки выключен" else "нужен доступ к уведомлениям",
+                        style = type.bodySmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(KagamiSpace.sm))
+                    Text(
+                        text = if (!tracking) "включить" else "открыть",
+                        style = type.labelMedium,
+                        color = colors.accent,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            live.saveFailed -> {
+                Text(
+                    text = "последний сеанс не сохранился",
+                    style = type.bodySmall,
+                    color = colors.danger,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            playing != null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                ) {
+                    TrackCoverArt(
+                        artist = playing.artist,
+                        title = playing.title,
+                        packageName = playing.packageName,
+                        size = 28.dp
+                    )
+                    Text(
+                        text = playing.displayTrack().lowercase(Locale.getDefault()),
+                        style = type.bodySmall,
+                        color = if (playing.isPlaying) colors.ink else colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (playing.isLiked) {
+                        KagamiGlyphIcon(
+                            glyph = KagamiGlyph.HEART_FILLED,
+                            color = colors.accent,
+                            accentColor = colors.accent,
+                            size = 13.dp
+                        )
+                    }
+                    KagamiStatusDot(if (playing.isPlaying) colors.accent else colors.faint)
+                }
+            }
+            else -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                ) {
+                    KagamiStatusDot(if (live.listenerConnected) colors.ok else colors.faint)
+                    Text(
+                        text = if (live.listenerConnected) "тишина · ожидание плеера" else "подключение к плеерам…",
+                        style = type.bodySmall,
+                        color = colors.faint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackHistory(
+    track: LibraryTrack,
+    onToggleFavorite: () -> Unit,
+    onBack: () -> Unit
+) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
     val zone = ZoneId.systemDefault()
     Column(Modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
-        KagamiTextAction("‹ Назад", onBack, color = colors.accent)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = KagamiSpace.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(kagamiCompactShape())
+                    .clickable(onClick = onBack)
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.accent, size = 16.dp)
+                Text("назад", style = type.titleSmall, color = colors.accent, maxLines = 1, softWrap = false)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(kagamiCompactShape())
+                    .clickable(onClick = onToggleFavorite)
+                    .padding(vertical = 8.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                KagamiGlyphIcon(
+                    glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
+                    color = if (track.liked) colors.accent else colors.muted,
+                    accentColor = colors.accent,
+                    size = 16.dp
+                )
+                Text(
+                    text = if (track.liked) "в любимых" else "в любимые",
+                    style = type.labelMedium,
+                    color = if (track.liked) colors.accent else colors.muted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
         LazyColumn {
             item {
-                Text(track.title, style = type.headlineMedium, color = colors.ink)
-                Text(listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · "),
-                    style = type.bodyLarge, color = colors.muted)
-                Text(duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков"),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = KagamiSpace.xs),
+                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TrackCoverArt(
+                        artist = track.artist,
+                        title = track.title,
+                        packageName = track.packageName,
+                        size = 56.dp
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = track.title,
+                            style = type.headlineSmall,
+                            color = colors.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · "),
+                            style = type.bodyMedium,
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Text(
+                    text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков"),
                     modifier = Modifier.padding(vertical = KagamiSpace.lg),
-                    style = type.headlineSmall, color = colors.ink)
-                Text("Конец в выбранном периоде · длительность", style = type.bodySmall, color = colors.muted)
+                    style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                    color = colors.ink,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 KagamiDashedRule()
             }
             itemsIndexed(track.sessions) { _, session ->
-                Row(Modifier.fillMaxWidth().padding(vertical = KagamiSpace.md),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = KagamiSpace.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
-                        Text(Instant.ofEpochMilli(session.endMs).atZone(zone).format(eventDate),
-                            color = colors.ink, style = type.bodyMedium)
-                        if (!session.startedHere) Text("Начался раньше", color = colors.muted, style = type.bodySmall)
-                        if (session.continues) Text("Продолжился за пределами периода", color = colors.muted, style = type.bodySmall)
+                        Text(
+                            text = Instant.ofEpochMilli(session.endMs).atZone(zone).format(eventDate),
+                            color = colors.ink,
+                            style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (!session.startedHere) {
+                            Text("начался раньше", color = colors.muted, style = type.bodySmall, maxLines = 1, softWrap = false)
+                        }
+                        if (session.continues) {
+                            Text("продолжился дальше", color = colors.muted, style = type.bodySmall, maxLines = 1, softWrap = false)
+                        }
                     }
-                    Text(duration(session.durationMs), color = colors.ink, style = type.labelLarge)
+                    Text(
+                        text = duration(session.durationMs),
+                        color = colors.ink,
+                        style = type.labelLarge.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 KagamiListDivider(verticalPadding = 0.dp)
             }
@@ -298,68 +604,264 @@ private fun TrackHistory(track: LibraryTrack, onBack: () -> Unit) {
     }
 }
 
-
 @Composable
-private fun RankedRow(
-    index: Int, title: String, subtitle: String, totalMs: Long, starts: Int, lastMs: Long,
-    order: TrackOrder, onClick: () -> Unit
+private fun TrackRow(
+    index: Int,
+    track: LibraryTrack,
+    order: TrackOrder,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = KagamiSpace.md),
+    val subtitle = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
-        Text((index + 1).toString(), style = type.labelLarge,
-            color = if (index == 0) colors.accent else colors.muted)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = type.titleMedium, color = colors.ink,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = type.bodySmall, color = colors.muted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            val time = duration(totalMs)
-            val count = "× " + starts
-            val main = when (order) {
-                TrackOrder.TIME -> time
-                TrackOrder.COUNT -> count
-                TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
-                    .atZone(ZoneId.systemDefault()).format(shortDate)
+        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+    ) {
+        Text(
+            text = (index + 1).toString(),
+            style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+            color = if (index == 0) colors.accent else colors.faint,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.width(22.dp)
+        )
+        TrackCoverArt(
+            artist = track.artist,
+            title = track.title,
+            packageName = track.packageName,
+            size = 38.dp
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = track.title,
+                    style = type.bodyMedium,
+                    color = colors.ink,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(kagamiCompactShape())
+                        .clickable(onClick = onToggleFavorite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KagamiGlyphIcon(
+                        glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
+                        color = if (track.liked) colors.accent else colors.line,
+                        accentColor = colors.accent,
+                        size = 13.dp,
+                        contentDescription = if (track.liked) "Убрать из любимых" else "Добавить в любимые"
+                    )
+                }
             }
-            Text(main, style = type.labelLarge, color = colors.ink)
-            Text(if (order == TrackOrder.TIME) count else time,
-                style = type.labelLarge, color = colors.muted)
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = type.bodySmall,
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+        MetricTrailing(
+            totalMs = track.totalMs,
+            starts = track.starts,
+            lastMs = track.lastMs,
+            order = order
+        )
     }
     KagamiListDivider(verticalPadding = 0.dp)
 }
 
 @Composable
-private fun TrackRow(index: Int, track: LibraryTrack, order: TrackOrder, onClick: () -> Unit) {
-    val subtitle = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · ")
-    RankedRow(index, track.title, subtitle, track.totalMs, track.starts, track.lastMs, order, onClick)
+private fun ArtistRankedRow(
+    index: Int,
+    artist: LibraryArtist,
+    leadTrack: LibraryTrack?,
+    order: TrackOrder,
+    onClick: () -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    val type = MaterialTheme.typography
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+    ) {
+        Text(
+            text = (index + 1).toString(),
+            style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+            color = if (index == 0) colors.accent else colors.faint,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.width(22.dp)
+        )
+        TrackCoverArt(
+            artist = leadTrack?.artist ?: artist.name,
+            title = leadTrack?.title,
+            packageName = leadTrack?.packageName,
+            size = 36.dp
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = artist.name,
+                style = type.bodyMedium,
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = number(artist.tracks.size, "трек", "трека", "треков"),
+                style = type.bodySmall,
+                color = colors.muted,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        MetricTrailing(
+            totalMs = artist.totalMs,
+            starts = artist.starts,
+            lastMs = artist.lastMs,
+            order = order
+        )
+    }
+    KagamiListDivider(verticalPadding = 0.dp)
+}
+
+@Composable
+private fun MetricTrailing(
+    totalMs: Long,
+    starts: Int,
+    lastMs: Long,
+    order: TrackOrder
+) {
+    val colors = LocalKagamiColors.current
+    val type = MaterialTheme.typography
+    val time = TelemetryFormatters.formatDurationCompact(totalMs)
+    val main = when (order) {
+        TrackOrder.TIME -> time
+        TrackOrder.COUNT -> "$starts"
+        TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
+            .atZone(ZoneId.systemDefault()).format(shortDate)
+    }
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (order == TrackOrder.COUNT) {
+                KagamiGlyphIcon(KagamiGlyph.REPEAT, colors.accent, size = 11.dp)
+            }
+            Text(
+                text = main,
+                style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (order == TrackOrder.TIME) {
+                KagamiGlyphIcon(KagamiGlyph.REPEAT, colors.faint, size = 10.dp)
+                Text(
+                    text = "$starts",
+                    style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            } else {
+                Text(
+                    text = time,
+                    style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun ArtistSongs(
-    artist: LibraryArtist, order: TrackOrder, state: LazyListState,
-    onBack: () -> Unit, onTrack: (String) -> Unit
+    artist: LibraryArtist,
+    order: TrackOrder,
+    state: LazyListState,
+    onToggleFavorite: (artist: String?, title: String?) -> Unit,
+    onBack: () -> Unit,
+    onTrack: (String) -> Unit
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
     Column(Modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
-        KagamiTextAction("‹ Исполнители", onBack, color = colors.accent)
+        Row(
+            modifier = Modifier
+                .clip(kagamiCompactShape())
+                .clickable(onClick = onBack)
+                .padding(vertical = 12.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.accent, size = 16.dp)
+            Text("исполнители", style = type.titleSmall, color = colors.accent, maxLines = 1, softWrap = false)
+        }
         LazyColumn(state = state) {
             item {
-                Text(artist.name, style = type.headlineMedium, color = colors.ink)
-                Text(duration(artist.totalMs) + " · " + number(artist.starts, "запуск", "запуска", "запусков"),
-                    Modifier.padding(vertical = KagamiSpace.md), style = type.headlineSmall, color = colors.ink)
+                Text(
+                    text = artist.name,
+                    style = type.headlineMedium,
+                    color = colors.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = duration(artist.totalMs) + " · " + number(artist.starts, "запуск", "запуска", "запусков"),
+                    modifier = Modifier.padding(vertical = KagamiSpace.md),
+                    style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 KagamiDashedRule()
             }
             itemsIndexed(artist.tracks, key = { _, track -> track.key }) { index, track ->
-                RankedRow(index, track.title, track.player, track.totalMs, track.starts, track.lastMs, order) {
-                    onTrack(track.key)
-                }
+                TrackRow(
+                    index = index,
+                    track = track,
+                    order = order,
+                    onToggleFavorite = { onToggleFavorite(track.artist, track.title) },
+                    onClick = { onTrack(track.key) }
+                )
             }
         }
     }

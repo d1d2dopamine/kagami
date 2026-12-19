@@ -130,14 +130,29 @@ fun MediaSessionDiagnosticsCard(
                                     add(pkgShort)
                                     add(session.audioOutput)
                                     if (session.queueSize > 0) add("очер. ${session.queueSize}")
-                                    if (session.isLiked) add("♥")
                                 }.joinToString(" · ")
-                                Text(
-                                    text = statusMeta,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                                    color = colors.faint,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = statusMeta,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
+                                        color = colors.faint,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (session.isLiked) {
+                                        KagamiGlyphIcon(
+                                            glyph = KagamiGlyph.HEART_FILLED,
+                                            color = colors.accent,
+                                            accentColor = colors.accent,
+                                            size = 11.dp
+                                        )
+                                    }
+                                }
                                 if (!session.customActionsHint.isNullOrBlank()) {
                                     Text(
                                         text = "кнопки: ${session.customActionsHint.lowercase(Locale.getDefault())}",
@@ -214,7 +229,7 @@ fun MediaSessionDiagnosticsCard(
                             modifier = Modifier.weight(1f)
                         )
                         KagamiSecondaryButton(
-                            label = "О приложении (⋮)",
+                            label = "О приложении",
                             onClick = onOpenAppDetails,
                             leadingGlyph = KagamiGlyph.MORE_VERT,
                             modifier = Modifier.weight(1f)

@@ -120,7 +120,10 @@ fun KagamiPrimaryButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = fg
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -162,7 +165,10 @@ fun KagamiSecondaryButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
-                color = if (enabled) colors.ink else colors.muted
+                color = if (enabled) colors.ink else colors.muted,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -186,7 +192,10 @@ fun KagamiTextAction(
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
-            color = color
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -267,7 +276,10 @@ fun <T> KagamiSegmentedControl(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
                     textAlign = TextAlign.Center,
-                    color = if (isSelected) colors.accent else colors.muted
+                    color = if (isSelected) colors.accent else colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -346,6 +358,7 @@ fun DeviceStatusIconStrip(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
+    val recordingMode = LocalRecordingMode.current
     val isCharging = snap.chargeState != "none"
     val netGlyph = when (snap.networkType) {
         "wifi" -> KagamiGlyph.WIFI
@@ -418,7 +431,7 @@ fun DeviceStatusIconStrip(
             contentDescription = "Режим звука"
         )
 
-        if (homePresence != null) {
+        if (homePresence != null && !recordingMode) {
             val isHome = homePresence.currentState == PresenceState.HOME
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -434,9 +447,129 @@ fun DeviceStatusIconStrip(
                 Text(
                     text = homePresence.compactLabel(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isHome) colors.muted else colors.accent
+                    color = if (isHome) colors.muted else colors.accent,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun KagamiSectionHeader(
+    glyph: KagamiGlyph,
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val colors = LocalKagamiColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+        ) {
+            KagamiGlyphIcon(
+                glyph = glyph,
+                color = colors.muted,
+                accentColor = colors.accent,
+                size = 17.dp
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(KagamiSpace.sm))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun KagamiSettingsJumpRow(
+    glyph: KagamiGlyph,
+    title: String,
+    subtitle: String? = null,
+    value: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalKagamiColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(kagamiControlShape())
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
+            KagamiGlyphIcon(
+                glyph = glyph,
+                color = colors.muted,
+                accentColor = colors.accent,
+                size = 18.dp
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.ink,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(KagamiSpace.sm))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!value.isNullOrBlank()) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = PlexMonoFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            KagamiGlyphIcon(
+                glyph = KagamiGlyph.CHEVRON_RIGHT,
+                color = colors.muted,
+                size = 15.dp
+            )
         }
     }
 }
@@ -459,12 +592,23 @@ fun KagamiKeyValueRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.muted
+            color = colors.muted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
+        Spacer(Modifier.width(KagamiSpace.md))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = PlexMonoFamily),
-            color = valueColor
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = PlexMonoFamily,
+                fontFeatureSettings = "tnum"
+            ),
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

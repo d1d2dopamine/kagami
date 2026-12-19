@@ -50,12 +50,11 @@ import dev.kagami.telemetry.ui.components.KagamiListDivider
 import dev.kagami.telemetry.ui.components.KagamiPeriodNavigator
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
-import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
-import dev.kagami.telemetry.ui.components.KagamiTextAction
 import dev.kagami.telemetry.ui.components.KagamiStatusDot
 import dev.kagami.telemetry.ui.components.KagamiWell
+import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
-import dev.kagami.telemetry.ui.components.WeekRhythmMatrix
+import dev.kagami.telemetry.ui.components.TrackCoverArt
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
@@ -75,18 +74,16 @@ fun HomeScreen(
     mediaTrackingEnabled: Boolean,
     scrollTrackingEnabled: Boolean,
     onOpenMusic: () -> Unit,
-    onSetPeriodMode: (HomePeriodMode) -> Unit,
-    onSelectDateFromWeek: (LocalDate) -> Unit,
     onCollectNow: () -> Unit,
-    onSelectPeriodEnd: (LocalDate) -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
     onOpenOnboarding: () -> Unit,
     onSaveMoodTag: (Int?, Int?, Int?, List<String>, String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
+    val recordingMode = LocalRecordingMode.current
     val summary = state.daySummary
     val attention = summary?.attention
-    val week = state.weekOverview
     var moodComposerOpen by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
@@ -102,50 +99,73 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
+            // 1. Ultra-minimal header: wordmark + quiet status pill + single-day calendar navigator
             item(key = "header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        KagamiGlyphIcon(
-                            glyph = KagamiGlyph.MIRROR,
-                            color = colors.ink,
-                            accentColor = colors.accent,
-                            size = 18.dp
-                        )
-                        Text(
-                            text = "kagami",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.ink
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        ) {
+                            KagamiGlyphIcon(
+                                glyph = KagamiGlyph.MIRROR,
+                                color = colors.ink,
+                                accentColor = colors.accent,
+                                size = 18.dp
+                            )
+                            Text(
+                                text = "kagami",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        if (recordingMode) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(kagamiCompactShape())
+                                    .background(colors.panel)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                KagamiGlyphIcon(
+                                    glyph = KagamiGlyph.EYE_OFF,
+                                    color = colors.accent,
+                                    accentColor = colors.accent,
+                                    size = 13.dp
+                                )
+                                Text(
+                                    text = "запись",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
 
-                    KagamiSegmentedControl(
-                        options = listOf(HomePeriodMode.DAY to "день", HomePeriodMode.WEEK to "неделя"),
-                        selected = state.periodMode,
-                        onSelect = onSetPeriodMode,
-                        modifier = Modifier.weight(1f)
+                    KagamiPeriodNavigator(
+                        end = state.selectedDate,
+                        days = 1,
+                        onSelect = onSelectDate
                     )
                 }
-                KagamiPeriodNavigator(
-                    end = state.selectedDate,
-                    days = if (state.periodMode == HomePeriodMode.WEEK) 7 else 1,
-                    onSelect = onSelectPeriodEnd
-                )
             }
 
-            // Compact icon-only device status row (plus optional home/away Wi-Fi label when configured)
-            if (state.periodMode == HomePeriodMode.DAY && state.isToday && state.latestSnapshotMeta != null) {
+            // Quiet icon-only status bar for today (home/away tag hidden automatically in Recording Mode)
+            if (state.isToday && state.latestSnapshotMeta != null) {
                 item(key = "status_icons") {
                     DeviceStatusIconStrip(
                         snap = state.latestSnapshotMeta,
-                        homePresence = state.homePresence,
-                        modifier = Modifier.padding(top = 2.dp)
+                        homePresence = state.homePresence
                     )
                 }
             }
@@ -159,17 +179,13 @@ fun HomeScreen(
                         ) {
                             KagamiStatusDot(colors.danger)
                             Text(
-                                text = "нет доступа к статистике экрана",
+                                text = "нет доступа к статистике",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = colors.ink
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        Spacer(Modifier.height(KagamiSpace.sm))
-                        Text(
-                            text = "Откройте мастер настройки — внутри есть пошаговый обход «Ограниченных настроек» Android 13–16.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.muted
-                        )
                         Spacer(Modifier.height(KagamiSpace.md))
                         KagamiPrimaryButton(
                             label = "Настроить доступ",
@@ -180,329 +196,208 @@ fun HomeScreen(
                 }
             }
 
-            if (state.periodMode == HomePeriodMode.DAY) {
-                // 2. DAY MODE — Editorial bracketed hero with 7-day baseline deltas
-                item(key = "hero_bracket_day") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = KagamiSpace.sm, vertical = KagamiSpace.sm)
+            // 2. Editorial bracketed day hero (Apple minimalism + ikna framing)
+            item(key = "hero_bracket_day") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = KagamiSpace.sm, vertical = KagamiSpace.sm)
+                    ) {
+                        val currentScreenMs = attention?.screenTimeMs ?: 0L
+                        val screenDeltaLabel = state.baseline?.let { base ->
+                            if (currentScreenMs > 0L) {
+                                TelemetryFormatters.formatDeltaDuration(base.screenTimeDeltaMs(currentScreenMs))
+                            } else null
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            val currentScreenMs = attention?.screenTimeMs ?: 0L
-                            val screenDeltaLabel = state.baseline?.let { base ->
-                                if (currentScreenMs > 0L) {
-                                    TelemetryFormatters.formatDeltaDuration(base.screenTimeDeltaMs(currentScreenMs))
-                                } else null
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
+                            Text(
+                                text = TelemetryFormatters.formatDuration(currentScreenMs),
+                                style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (screenDeltaLabel != null) {
+                                val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
                                 Text(
-                                    text = TelemetryFormatters.formatDuration(currentScreenMs),
-                                    style = MaterialTheme.typography.displayMedium,
-                                    color = colors.ink
-                                )
-                                if (screenDeltaLabel != null) {
-                                    val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
-                                    Text(
-                                        text = screenDeltaLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
-                                        color = if (deltaMs < -5L * 60_000L) colors.ok else colors.muted,
-                                        modifier = Modifier.padding(bottom = 6.dp)
-                                    )
-                                }
-                            }
-
-                            val sleep = attention?.sleepEstimate
-                            if (sleep != null) {
-                                Spacer(Modifier.height(KagamiSpace.sm))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    KagamiGlyphIcon(
-                                        glyph = KagamiGlyph.MOON,
-                                        color = colors.accent,
-                                        size = 14.dp
-                                    )
-                                    val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
-                                    val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
-                                    Text(
-                                        text = "сон $sleepRange · ${TelemetryFormatters.formatDuration(sleep.durationMs)}$nightNote",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.muted
-                                    )
-                                }
-                            } else if (state.lastFeedback != null) {
-                                Spacer(Modifier.height(KagamiSpace.xs))
-                                Text(
-                                    text = state.lastFeedback,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.danger
-                                )
-                            }
-
-                            Spacer(Modifier.height(KagamiSpace.lg))
-
-                            val currentSteps = summary?.steps ?: 0
-                            val stepsDeltaLabel = state.baseline?.let { base ->
-                                if (currentSteps > 0) {
-                                    TelemetryFormatters.formatDeltaSteps(base.stepsDelta(currentSteps))
-                                } else null
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                val emptySub = if ((attention?.emptyChecksCount ?: 0) > 0) {
-                                    "пустых ${attention?.emptyChecksCount}"
-                                } else {
-                                    "разбл."
-                                }
-                                QuietFigure(
-                                    value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
-                                    label = emptySub
-                                )
-                                QuietFigure(
-                                    value = if ((attention?.avgSessionMs ?: 0L) > 0L) {
-                                        TelemetryFormatters.formatDuration(attention?.avgSessionMs ?: 0L)
-                                    } else "—",
-                                    label = "ср. сессия"
-                                )
-                                QuietFigure(
-                                    value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
-                                        "${attention?.switchesPerHour}"
-                                    } else "0",
-                                    label = "перекл./ч"
-                                )
-                                QuietFigure(
-                                    value = TelemetryFormatters.formatCount(currentSteps),
-                                    label = stepsDeltaLabel ?: "шагов"
-                                )
-                            }
-                        }
-                        KagamiEditorialBracket(direction = KagamiBracketDirection.UP)
-                    }
-                }
-
-                // 3. Quiet opt-in scroll & storefront summary (neutral numbers only, hidden by default)
-                val dayScroll = state.dayScrollSummary
-                if (scrollTrackingEnabled && dayScroll != null && dayScroll.browseTotalMs > 0L) {
-                    item(key = "day_scroll_summary") {
-                        QuietScrollSummaryRow(
-                            prefix = "скролл",
-                            scroll = dayScroll
-                        )
-                    }
-                }
-
-                // 3b. Interactive 24-hour day rhythm mirror
-                item(key = "day_rhythm") {
-                    DayRhythmStrip(
-                        buckets = summary?.hourlyRhythm.orEmpty(),
-                        isToday = state.isToday
-                    )
-                }
-
-                // 4. Optional passive media sessions (ONLY visible when opted in)
-                if (mediaTrackingEnabled) {
-                    item(key = "day_media_opt_in") {
-                        MediaSessionsSection(
-                            title = "медиа",
-                            totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
-                            tracks = summary?.smartMediaTracks.orEmpty(),
-                            onOpenMusic = onOpenMusic,
-                            accessGranted = state.permissions?.notificationAccessGranted == true
-                        )
-                    }
-                }
-
-                // 5. Optional mood tags (ONLY visible when opted in)
-                if (moodTagsEnabled && state.isToday) {
-                    item(key = "mood_opt_in") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            KagamiDashedRule()
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { moodComposerOpen = !moodComposerOpen }
-                                    .padding(vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "метка состояния",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.ink
-                                )
-                                KagamiGlyphIcon(
-                                    glyph = if (moodComposerOpen) KagamiGlyph.CHEVRON_DOWN else KagamiGlyph.PLUS,
-                                    color = colors.accent,
-                                    size = 16.dp
-                                )
-                            }
-                            AnimatedVisibility(visible = moodComposerOpen) {
-                                QuickMoodPanel(
-                                    onSave = { e, a, f, tags ->
-                                        onSaveMoodTag(e, a, f, tags, null)
-                                        moodComposerOpen = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item(key = "apps_divider") {
-                    KagamiDashedRule()
-                }
-
-                // 6. Day apps — lowercase names preceded by 15.dp rounded square icon badges
-                val topApps = summary?.topApps.orEmpty()
-                item(key = "apps_section") {
-                    AppsUsageSection(
-                        title = "приложения",
-                        apps = topApps,
-                        videoBreakdowns = if (mediaTrackingEnabled) {
-                            state.dayScrollSummary?.videoBreakdowns.orEmpty()
-                        } else {
-                            emptyMap()
-                        },
-                        emptyText = if (state.isToday) {
-                            "Потяните экран вниз, чтобы подтянуть свежие данные дня."
-                        } else {
-                            "За этот день записей нет."
-                        }
-                    )
-                }
-            } else {
-                // WEEK MODE — 7-day average hero + 7-day sleep & activity matrix + 7-day top apps
-                val weekSummary = week?.summary
-                item(key = "hero_bracket_week") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = KagamiSpace.sm, vertical = KagamiSpace.sm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Text(
-                                    text = TelemetryFormatters.formatDuration(weekSummary?.avgScreenTimeMs ?: 0L),
-                                    style = MaterialTheme.typography.displayMedium,
-                                    color = colors.ink
-                                )
-                                Text(
-                                    text = "в среднем / день",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.muted,
+                                    text = screenDeltaLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (deltaMs < -5L * 60_000L) colors.ok else colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(bottom = 6.dp)
                                 )
                             }
-
-                            val avgSleep = weekSummary?.avgSleepDurationMs
-                            if (avgSleep != null) {
-                                Spacer(Modifier.height(KagamiSpace.sm))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    KagamiGlyphIcon(
-                                        glyph = KagamiGlyph.MOON,
-                                        color = colors.accent,
-                                        size = 14.dp
-                                    )
-                                    Text(
-                                        text = "средний сон · ${TelemetryFormatters.formatDuration(avgSleep)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.muted
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(KagamiSpace.lg))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                QuietFigure(
-                                    value = TelemetryFormatters.formatCount(weekSummary?.avgUnlocks ?: 0),
-                                    label = "разбл./д"
-                                )
-                                QuietFigure(
-                                    value = TelemetryFormatters.formatCount(weekSummary?.avgSwitches ?: 0),
-                                    label = "перекл./д"
-                                )
-                                QuietFigure(
-                                    value = TelemetryFormatters.formatCount(weekSummary?.avgSteps ?: 0),
-                                    label = "шагов/д"
-                                )
-                                QuietFigure(
-                                    value = "${weekSummary?.activeDaysCount ?: 0}/7",
-                                    label = "акт. дн."
-                                )
-                            }
                         }
-                        KagamiEditorialBracket(direction = KagamiBracketDirection.UP)
-                    }
-                }
 
-                val weekScroll = state.weekScrollSummary
-                if (scrollTrackingEnabled && weekScroll != null && weekScroll.browseTotalMs > 0L) {
-                    item(key = "week_scroll_summary") {
-                        QuietScrollSummaryRow(
-                            prefix = "скролл за 7 дн.",
-                            scroll = weekScroll
-                        )
-                    }
-                }
+                        val sleep = attention?.sleepEstimate
+                        if (sleep != null) {
+                            Spacer(Modifier.height(KagamiSpace.sm))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                KagamiGlyphIcon(
+                                    glyph = KagamiGlyph.MOON,
+                                    color = colors.accent,
+                                    size = 14.dp
+                                )
+                                val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
+                                val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
+                                Text(
+                                    text = "сон $sleepRange · ${TelemetryFormatters.formatDuration(sleep.durationMs)}$nightNote",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else if (state.lastFeedback != null) {
+                            Spacer(Modifier.height(KagamiSpace.xs))
+                            Text(
+                                text = state.lastFeedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.danger,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                item(key = "week_matrix") {
-                    WeekRhythmMatrix(
-                        days = weekSummary?.days.orEmpty(),
-                        onSelectDate = onSelectDateFromWeek
+                        Spacer(Modifier.height(KagamiSpace.lg))
+
+                        val currentSteps = summary?.steps ?: 0
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            QuietFigure(
+                                value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
+                                label = "разбл.",
+                                modifier = Modifier.weight(1f)
+                            )
+                            QuietFigure(
+                                value = if ((attention?.avgSessionMs ?: 0L) > 0L) {
+                                    TelemetryFormatters.formatDurationCompact(attention?.avgSessionMs ?: 0L)
+                                } else "—",
+                                label = "сессия",
+                                modifier = Modifier.weight(1f)
+                            )
+                            QuietFigure(
+                                value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
+                                    "${attention?.switchesPerHour}"
+                                } else "0",
+                                label = "перекл./ч",
+                                modifier = Modifier.weight(1f)
+                            )
+                            QuietFigure(
+                                value = TelemetryFormatters.formatCount(currentSteps),
+                                label = "шагов",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    KagamiEditorialBracket(direction = KagamiBracketDirection.UP)
+                }
+            }
+
+            // 3. Quiet opt-in scroll line (neutral numbers only, hidden by default)
+            val dayScroll = state.dayScrollSummary
+            if (scrollTrackingEnabled && dayScroll != null && dayScroll.browseTotalMs > 0L) {
+                item(key = "day_scroll_summary") {
+                    QuietScrollSummaryRow(scroll = dayScroll)
+                }
+            }
+
+            // 4. Scrubbable 24-hour rhythm mirror with fixed-height hour inspector
+            item(key = "day_rhythm") {
+                DayRhythmStrip(
+                    buckets = summary?.hourlyRhythm.orEmpty(),
+                    isToday = state.isToday,
+                    dateKey = state.selectedDate.toString()
+                )
+            }
+
+            // 5. Optional day media preview with local album covers & vector glyphs
+            if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
+                item(key = "day_media_opt_in") {
+                    DayMediaSection(
+                        totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
+                        tracks = summary?.smartMediaTracks.orEmpty(),
+                        onOpenMusic = onOpenMusic
                     )
                 }
+            }
 
-                if (mediaTrackingEnabled) {
-                    item(key = "week_media_opt_in") {
-                        MediaSessionsSection(
-                            title = "медиа за 7 дн.",
-                            totalPlayedMs = week?.totalMediaPlayedMs ?: 0L,
-                            tracks = week?.smartMediaTracks.orEmpty(),
-                            onOpenMusic = onOpenMusic,
-                            accessGranted = state.permissions?.notificationAccessGranted == true
-                        )
+            // 6. Optional mood tags (hidden in Recording Mode to keep personal notes private)
+            if (moodTagsEnabled && state.isToday && !recordingMode) {
+                item(key = "mood_opt_in") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        KagamiDashedRule()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { moodComposerOpen = !moodComposerOpen }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "метка состояния",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            KagamiGlyphIcon(
+                                glyph = if (moodComposerOpen) KagamiGlyph.CHEVRON_DOWN else KagamiGlyph.PLUS,
+                                color = colors.accent,
+                                size = 16.dp
+                            )
+                        }
+                        AnimatedVisibility(visible = moodComposerOpen) {
+                            QuickMoodPanel(
+                                onSave = { e, a, f, tags ->
+                                    onSaveMoodTag(e, a, f, tags, null)
+                                    moodComposerOpen = false
+                                }
+                            )
+                        }
                     }
                 }
+            }
 
-                item(key = "week_apps_divider") {
-                    KagamiDashedRule()
-                }
+            item(key = "apps_divider") {
+                KagamiDashedRule()
+            }
 
-                item(key = "week_apps_section") {
-                    AppsUsageSection(
-                        title = "приложения за 7 дн.",
-                        apps = week?.topApps.orEmpty(),
-                        videoBreakdowns = if (mediaTrackingEnabled) {
-                            state.weekScrollSummary?.videoBreakdowns.orEmpty()
-                        } else {
-                            emptyMap()
-                        },
-                        emptyText = "За последние 7 дней записей пока нет."
-                    )
-                }
+            // 7. Day apps — lowercase names preceded by 15.dp rounded square icon badges
+            val topApps = summary?.topApps.orEmpty()
+            item(key = "apps_section") {
+                AppsUsageSection(
+                    apps = topApps,
+                    videoBreakdowns = if (mediaTrackingEnabled) {
+                        state.dayScrollSummary?.videoBreakdowns.orEmpty()
+                    } else {
+                        emptyMap()
+                    },
+                    emptyText = if (state.isToday) {
+                        "потяните вниз для обновления"
+                    } else {
+                        "за этот день записей нет"
+                    }
+                )
             }
 
             item(key = "bottom_space") {
@@ -513,19 +408,20 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MediaSessionsSection(
-    title: String,
+private fun DayMediaSection(
     totalPlayedMs: Long,
     tracks: List<SmartMediaTrackSummary>,
-    onOpenMusic: () -> Unit,
-    accessGranted: Boolean
+    onOpenMusic: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         KagamiDashedRule()
         Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenMusic)
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -534,156 +430,180 @@ private fun MediaSessionsSection(
                     horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                 ) {
                     KagamiGlyphIcon(
-                        glyph = KagamiGlyph.HEADPHONES,
-                        color = colors.accent,
-                        size = 15.dp
+                        glyph = KagamiGlyph.VINYL,
+                        color = colors.muted,
+                        accentColor = colors.accent,
+                        size = 16.dp
                     )
                     Text(
-                        text = title,
+                        text = "музыка дня",
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.ink
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                Text(
-                    text = if (totalPlayedMs > 0L) TelemetryFormatters.formatDuration(totalPlayedMs) else "0 мин",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = PlexMonoFamily),
-                    color = if (totalPlayedMs > 0L) colors.accent else colors.faint
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = TelemetryFormatters.formatDuration(totalPlayedMs),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = PlexMonoFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = colors.accent,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    KagamiGlyphIcon(
+                        glyph = KagamiGlyph.ARROW_RIGHT,
+                        color = colors.muted,
+                        size = 14.dp
+                    )
+                }
             }
 
-            if (!accessGranted && tracks.isEmpty()) {
-                Text(
-                    text = "Откройте «Музыку», чтобы разрешить запись новых треков.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
-                )
-            } else if (tracks.isEmpty()) {
-                Text(
-                    text = "За этот период пока нет сохранённых треков.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.muted
-                )
-            } else {
-                val visible = tracks.take(6)
-                visible.forEachIndexed { idx, item ->
-                    val trackTitle = item.displayTitle()
-                    val metaBits = buildList {
-                        if (item.liked) add("♥")
-                        if (item.playCount > 1) add("×${item.playCount}")
-                        if (item.maxConsecutivePlays >= 2) add("×${item.maxConsecutivePlays} подряд")
-                        item.avgCompletionPct?.let { pct ->
-                            if (pct > 0) add("$pct%")
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+            val visible = tracks.take(4)
+            visible.forEachIndexed { idx, item ->
+                val titleText = (item.title?.takeIf { it.isNotBlank() } ?: item.displayTitle())
+                    .lowercase(Locale.getDefault())
+                val artistText = item.artist?.takeIf { it.isNotBlank() }?.lowercase(Locale.getDefault())
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenMusic)
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        TrackCoverArt(
+                            artist = item.artist,
+                            title = item.title,
+                            packageName = item.pkgName,
+                            size = 32.dp
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                AppBadgeIcon(
-                                    pkgName = item.pkgName,
-                                    fallbackChar = trackTitle,
-                                    size = 15.dp
-                                )
                                 Text(
-                                    text = trackTitle,
+                                    text = titleText,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.ink,
                                     maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (item.liked) {
+                                    KagamiGlyphIcon(
+                                        glyph = KagamiGlyph.HEART_FILLED,
+                                        color = colors.accent,
+                                        accentColor = colors.accent,
+                                        size = 12.dp
+                                    )
+                                }
+                            }
+                            if (!artistText.isNullOrBlank()) {
+                                Text(
+                                    text = artistText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.width(KagamiSpace.md))
-                            Text(
-                                text = TelemetryFormatters.formatDuration(item.totalPlayedMs),
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
-                                color = if (idx == 0) colors.ink else colors.muted
-                            )
-                        }
-                        if (metaBits.isNotEmpty()) {
-                            Text(
-                                text = metaBits.joinToString(" · "),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.muted,
-                                modifier = Modifier.padding(start = 23.dp)
-                            )
                         }
                     }
-                    if (idx < visible.lastIndex) {
-                        KagamiListDivider(verticalPadding = 2.dp)
+                    Spacer(Modifier.width(KagamiSpace.sm))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (item.playCount > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                KagamiGlyphIcon(
+                                    glyph = KagamiGlyph.REPEAT,
+                                    color = colors.faint,
+                                    size = 11.dp
+                                )
+                                Text(
+                                    text = "${item.playCount}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Text(
+                            text = TelemetryFormatters.formatDurationCompact(item.totalPlayedMs),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (idx == 0) colors.ink else colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
+                if (idx < visible.lastIndex) {
+                    KagamiListDivider(verticalPadding = 2.dp)
+                }
             }
-            KagamiTextAction(
-                label = "Все треки →", onClick = onOpenMusic, color = colors.accent
-            )
         }
     }
 }
 
 @Composable
-private fun QuietScrollSummaryRow(
-    prefix: String,
-    scroll: DailyScrollSummary
-) {
+private fun QuietScrollSummaryRow(scroll: DailyScrollSummary) {
     val colors = LocalKagamiColors.current
     val perAppText = scroll.perApp
         .filter { it.browseMs > 0L }
         .take(3)
         .joinToString(", ") { app ->
-            "${app.label} ${TelemetryFormatters.formatDurationCompact(app.browseMs)}"
+            "${app.label.lowercase(Locale.getDefault())} ${TelemetryFormatters.formatDurationCompact(app.browseMs)}"
         }
     val headline = if (perAppText.isNotEmpty()) {
-        "$prefix · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)} ($perAppText)"
+        "скролл · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)} ($perAppText)"
     } else {
-        "$prefix · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)}"
+        "скролл · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)}"
     }
-
-    val details = buildList {
-        if (scroll.browseLongSessions > 0) add("длинных ${scroll.browseLongSessions}")
-        if (scroll.browseNightMs >= 60_000L) {
-            add("ночью ${TelemetryFormatters.formatDurationCompact(scroll.browseNightMs)}")
-        }
-        if (scroll.browseBurstHours > 0) add("частых ч. ${scroll.browseBurstHours}")
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KagamiSpace.sm, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = headline,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
-            color = colors.muted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (details.isNotEmpty()) {
-            Text(
-                text = details.joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.faint
-            )
-        }
-    }
+    Text(
+        text = headline,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = PlexMonoFamily,
+            fontFeatureSettings = "tnum"
+        ),
+        color = colors.muted,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = KagamiSpace.sm)
+    )
 }
 
 @Composable
 private fun AppsUsageSection(
-    title: String,
     apps: List<AppDurationRow>,
     videoBreakdowns: Map<String, VideoPlaybackBreakdown> = emptyMap(),
     emptyText: String
@@ -699,15 +619,19 @@ private fun AppsUsageSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = title,
+                text = "приложения",
                 style = MaterialTheme.typography.titleMedium,
-                color = colors.ink
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
             )
             if (apps.isNotEmpty()) {
                 Text(
                     text = "${apps.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.faint
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = colors.faint,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -739,19 +663,32 @@ private fun AppsUsageSection(
 @Composable
 private fun QuietFigure(
     value: String,
-    label: String
+    label: String,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = PlexMonoFamily),
-            color = colors.ink
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = PlexMonoFamily,
+                fontFeatureSettings = "tnum"
+            ),
+            color = colors.ink,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = colors.muted
+            color = colors.muted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -788,14 +725,17 @@ private fun AppBadgeRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.ink,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(KagamiSpace.md))
             Text(
                 text = TelemetryFormatters.formatDuration(app.totalMs),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (emphasized) colors.ink else colors.muted
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = if (emphasized) colors.ink else colors.muted,
+                maxLines = 1,
+                softWrap = false
             )
         }
         Box(
@@ -828,8 +768,14 @@ private fun AppBadgeRow(
             if (parts.isNotEmpty()) {
                 Text(
                     text = parts.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                    color = colors.muted
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = PlexMonoFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -872,7 +818,9 @@ private fun QuickMoodPanel(
                     Text(
                         text = tag,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (active) colors.accent else colors.muted
+                        color = if (active) colors.accent else colors.muted,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -902,7 +850,9 @@ private fun ScalePickerRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = colors.muted
+            color = colors.muted,
+            maxLines = 1,
+            softWrap = false
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (1..5).forEach { n ->
@@ -919,7 +869,9 @@ private fun ScalePickerRow(
                     Text(
                         text = n.toString(),
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) colors.background else colors.muted
+                        color = if (selected) colors.background else colors.muted,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

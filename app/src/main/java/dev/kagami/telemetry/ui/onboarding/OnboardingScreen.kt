@@ -331,7 +331,7 @@ private fun UsagePermissionStep(
 
             Spacer(Modifier.height(KagamiSpace.lg))
             KagamiSecondaryButton(
-                label = "2. Открыть «О приложении» (⋮)",
+                label = "2. Открыть «О приложении»",
                 onClick = onOpenAppDetails,
                 leadingGlyph = KagamiGlyph.MORE_VERT,
                 modifier = Modifier.fillMaxWidth()

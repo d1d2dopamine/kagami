@@ -28,7 +28,8 @@ data class LibraryTrack(
     val artist: String,
     val player: String,
     val liked: Boolean,
-    val sessions: List<ListeningSession>
+    val sessions: List<ListeningSession>,
+    val packageName: String = ""
 ) {
     val totalMs = sessions.sumOf { it.durationMs }
     val starts = sessions.count { it.startedHere }
@@ -102,14 +103,15 @@ internal fun clipSessions(rows: List<MediaSessionEventRow>, from: Long, until: L
         if (kept == 0L) null else row.copy(valInt = kept)
     }
 
-private class Song(val title: String, val artist: String, val player: String) {
+private class Song(val title: String, val artist: String, val player: String, val packageName: String) {
     val sessions = mutableListOf<ListeningSession>()
     var liked = false
 }
 
 internal fun listeningLibrary(
     hot: List<EventEntity>, cold: List<EventEntity>, players: Map<Long, PackageEntity>,
-    archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL
+    archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL,
+    favoriteKeys: Set<String> = emptySet()
 ): ListeningLibrary {
     val bySong = mutableMapOf<String, Song>()
     val seen = hashSetOf<Pair<Long, Long?>>()
@@ -166,12 +168,23 @@ internal fun listeningLibrary(
         val artist = meta?.artist?.trim().orEmpty()
         val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title)
             .joinToString("\u0000").lowercase(Locale.ROOT)
-        val song = bySong.getOrPut(key) { Song(title, artist, player) }
-        if (meta?.liked == true) song.liked = true
+        val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty()) }
+        val canonicalKey = FavoriteTracksStore.canonicalTrackKey(artist, title)
+        if (meta?.liked == true || (canonicalKey != null && canonicalKey in favoriteKeys)) {
+            song.liked = true
+        }
         song.sessions += ListeningSession(last, played, spans.first().from >= from, row.tsMs > until)
     }
     val tracks = bySong.map { (key, s) ->
-        LibraryTrack(key, s.title, s.artist, s.player, s.liked, s.sessions.sortedByDescending { it.endMs })
+        LibraryTrack(
+            key = key,
+            title = s.title,
+            artist = s.artist,
+            player = s.player,
+            liked = s.liked,
+            sessions = s.sessions.sortedByDescending { it.endMs },
+            packageName = s.packageName
+        )
     }
     return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size,
         hourlyMs = hourly.toList(), players = available.toList().sortedBy { it.second }.toMap())

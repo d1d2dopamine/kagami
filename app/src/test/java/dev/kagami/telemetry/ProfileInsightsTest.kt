@@ -1,0 +1,181 @@
+package dev.kagami.telemetry
+
+import dev.kagami.telemetry.collector.MediaSessionAccumulator
+import dev.kagami.telemetry.collector.MediaSessionMeta
+import dev.kagami.telemetry.data.db.DailySummaryEntity
+import dev.kagami.telemetry.data.db.DayTimelineEventRow
+import dev.kagami.telemetry.data.db.EventEntity
+import dev.kagami.telemetry.data.db.EventKind
+import dev.kagami.telemetry.data.db.HourlySummaryEntity
+import dev.kagami.telemetry.data.db.MediaSessionEventRow
+import dev.kagami.telemetry.data.db.PackageEntity
+import dev.kagami.telemetry.data.music.FavoriteTracksStore
+import dev.kagami.telemetry.data.music.MediaArtCache
+import dev.kagami.telemetry.data.music.listeningLibrary
+import dev.kagami.telemetry.data.profile.NA_LABEL
+import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
+import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.ui.components.RecordingMask
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+class ProfileInsightsTest {
+
+    private val zone = ZoneOffset.UTC
+    private val baseDay = LocalDate.of(2026, 12, 19)
+    private val midnight = baseDay.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    @Test
+    fun returnsHonestNaWhenDataIsInsufficient() {
+        val portrait = ProfileInsightsEngine.build(
+            dailies = emptyList(),
+            hourlies = emptyList(),
+            musicLibrary = null,
+            zoneId = zone
+        )
+        assertEquals(0, portrait.totalTrackedDays)
+        assertEquals(NA_LABEL, portrait.chronotype.label)
+        assertFalse(portrait.chronotype.hasData)
+        assertEquals(NA_LABEL, portrait.attention.label)
+        assertFalse(portrait.attention.hasData)
+        assertEquals(NA_LABEL, portrait.music.label)
+        assertFalse(portrait.music.hasData)
+        assertFalse(portrait.movement.hasData)
+    }
+
+    @Test
+    fun classifiesNightOwlAndMusicRepeaterCorrectly() {
+        val dailies = (0L..3L).map { offset ->
+            val d = baseDay.minusDays(offset)
+            val dStart = d.atStartOfDay(zone).toInstant().toEpochMilli()
+            // Bedtime at 01:30 UTC, wake at 09:00 UTC -> 7.5h sleep -> "сова"
+            val sleepStart = dStart + 90L * 60_000L
+            val sleepEnd = dStart + 540L * 60_000L
+            DailySummaryEntity(
+                dayKey = d.toString(),
+                screenTimeMs = 4L * 3_600_000L,
+                unlockCount = 30,
+                appSwitchCount = 40,
+                stepsTotal = 6500,
+                sleepEstMs = sleepEnd - sleepStart,
+                sleepStartMs = sleepStart,
+                sleepEndMs = sleepEnd
+            )
+        }
+        val hourlies = listOf(
+            HourlySummaryEntity(
+                hourStartMs = midnight + 23L * 3_600_000L,
+                screenTimeMs = 45L * 60_000L,
+                unlockCount = 4,
+                appSwitchCount = 8,
+                steps = 120
+            )
+        )
+        val players = mapOf(1L to PackageEntity(id = 1L, pkgName = "com.skiy.lane", label = "Lane"))
+        // 6 plays of same track (30 min total) -> "репитер"
+        val musicEvents = (1L..6L).map { idx ->
+            EventEntity(
+                tsMs = midnight + idx * 600_000L,
+                tzOffsetMin = 0,
+                kind = EventKind.MEDIA_SESSION,
+                pkgId = 1L,
+                valInt = 300_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Artist", "Fav Track"))
+            )
+        }
+        val favKey = FavoriteTracksStore.canonicalTrackKey("Artist", "Fav Track")!!
+        val lib = listeningLibrary(
+            hot = musicEvents,
+            cold = emptyList(),
+            players = players,
+            archiveErrors = 0,
+            from = midnight,
+            until = midnight + 86_400_000L,
+            zone = zone,
+            favoriteKeys = setOf(favKey)
+        )
+
+        assertTrue("Persisted favorite key must mark track as liked even without live flag", lib.tracks.single().liked)
+
+        val portrait = ProfileInsightsEngine.build(dailies, hourlies, lib, zone)
+        assertEquals("сова", portrait.chronotype.label)
+        assertEquals(23, portrait.chronotype.peakActivityHour)
+        assertEquals("глубокий фокус", portrait.attention.label)
+        assertEquals("репитер", portrait.music.label)
+        assertEquals(1, portrait.music.likedCount)
+        assertEquals(6500, portrait.movement.avgStepsPerDay)
+    }
+
+    @Test
+    fun hourlyRhythmPopulatesAppsTrackAndSleepWindow() {
+        val h14Start = midnight + 14L * 3_600_000L
+        val rows = listOf(
+            DayTimelineEventRow(
+                tsMs = h14Start + 20L * 60_000L,
+                kind = EventKind.ACTIVITY_PAUSED,
+                pkgId = 1L,
+                pkgName = "org.telegram.messenger",
+                valInt = 15L * 60_000L
+            ),
+            DayTimelineEventRow(
+                tsMs = h14Start + 35L * 60_000L,
+                kind = EventKind.KEYGUARD_HIDDEN,
+                pkgId = null,
+                pkgName = null,
+                valInt = null
+            )
+        )
+        val media = listOf(
+            MediaSessionEventRow(
+                tsMs = h14Start + 25L * 60_000L,
+                pkgName = "com.skiy.lane",
+                label = "Lane",
+                valInt = 4L * 60_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Artist", "Night Song"))
+            )
+        )
+        val sleepStart = midnight + 2L * 3_600_000L
+        val sleepEnd = midnight + 6L * 3_600_000L
+
+        val buckets = TelemetryRepository.buildHourlyRhythm(
+            rows = rows,
+            dayStartMs = midnight,
+            packageLabels = mapOf("org.telegram.messenger" to "Telegram"),
+            mediaSessions = media,
+            sleepWindow = sleepStart to sleepEnd
+        )
+
+        assertTrue(buckets[3].inSleepWindow)
+        assertFalse(buckets[14].inSleepWindow)
+        assertEquals("telegram", buckets[14].topApps.first().label)
+        assertEquals(15L * 60_000L, buckets[14].topApps.first().durationMs)
+        assertNotNull(buckets[14].topTrack)
+        assertEquals("Night Song", buckets[14].topTrack?.title)
+        assertEquals(4L * 60_000L, buckets[14].mediaMs)
+    }
+
+    @Test
+    fun recordingMaskHidesSensitiveNetworkInfoOnly() {
+        assertEquals("192.168.1.10:8765", RecordingMask.lanAddress("192.168.1.10", 8765, false))
+        assertEquals(RecordingMask.MASKED_HOST, RecordingMask.lanAddress("192.168.1.10", 8765, true))
+        assertEquals("#abcdef…", RecordingMask.wifiHash("abcdef123456", false))
+        assertEquals(RecordingMask.MASKED_HASH, RecordingMask.wifiHash("abcdef123456", true))
+        assertTrue(RecordingMask.deviceSummary("realme", "RMX3706", 36, true).contains("скрыто"))
+        assertFalse(RecordingMask.deviceSummary("realme", "RMX3706", 36, true).contains("RMX3706"))
+    }
+
+    @Test
+    fun mediaArtKeyNormalizesCaseAndWhitespace() {
+        val k1 = MediaArtCache.artKey("  Artist ", "Song Title", "com.skiy.lane")
+        val k2 = MediaArtCache.artKey("artist", "song title", "com.other")
+        assertNotNull(k1)
+        assertEquals(k1, k2)
+        assertNull(MediaArtCache.artKey("Artist", "   ", "com.skiy.lane"))
+    }
+}

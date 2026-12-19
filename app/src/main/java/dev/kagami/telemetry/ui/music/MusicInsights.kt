@@ -51,9 +51,15 @@ internal fun PlayerPicker(
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs)
         ) {
             val tint = if (source == SOURCE_ALL) colors.muted else colors.accent
-            Text(choices[source] ?: "Сменить плеер", style = MaterialTheme.typography.bodySmall,
-                color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
+            Text(
+                choices[source] ?: "Плеер",
+                style = MaterialTheme.typography.bodySmall,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
             KagamiGlyphIcon(KagamiGlyph.CHEVRON_DOWN, tint, size = 14.dp)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
@@ -78,17 +84,29 @@ internal fun MusicHours(hours: List<Long>) {
     val type = MaterialTheme.typography
     val peak = hours.indices.maxByOrNull { hours[it] } ?: return
     if (hours[peak] <= 0L) return
-    var inspected by remember(hours) { mutableIntStateOf(-1) }
-    val index = if (inspected >= 0) inspected else peak
+    var inspected by remember { mutableIntStateOf(-1) }
+    val index = if (inspected in 0..23) inspected else peak
     fun label(hour: Int) = hour.toString().padStart(2, '0') + ":00"
     val description = hours.indices.filter { hours[it] > 0 }.joinToString(", ") {
         label(it) + " — " + duration(hours[it])
     }
     Spacer(Modifier.height(KagamiSpace.md))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (inspected < 0) "пик прослушиваний" else "за этот час",
-            Modifier.weight(1f), color = colors.muted, style = type.bodySmall)
-        Text(label(index) + " · " + duration(hours[index]), color = colors.ink, style = type.labelLarge)
+        Text(
+            if (inspected < 0) "пик прослушиваний" else "за этот час",
+            Modifier.weight(1f),
+            color = colors.muted,
+            style = type.bodySmall,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            label(index) + " · " + duration(hours[index]),
+            color = colors.ink,
+            style = type.labelLarge.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            softWrap = false
+        )
     }
     Canvas(
         Modifier.fillMaxWidth().padding(top = KagamiSpace.sm).height(56.dp)

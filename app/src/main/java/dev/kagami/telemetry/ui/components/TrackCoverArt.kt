@@ -20,14 +20,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 
 /**
  * Local album-art thumbnail with 22% corner radius (matching the owner's editorial site aesthetic,
- * or 0% in angular mode). Reads strictly from [dev.kagami.telemetry.data.music.MediaArtCache].
+ * or 0% in angular mode). Reads strictly from [dev.kagami.telemetry.data.music.MediaArtCache]
+ * without subscribing every list row to global cache updates so scrolling stays smooth.
  */
 @Composable
 fun TrackCoverArt(
@@ -35,23 +35,35 @@ fun TrackCoverArt(
     title: String?,
     packageName: String?,
     size: Dp = 36.dp,
+    observeLiveUpdates: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val app = context.applicationContext as? KagamiApplication
-    val artCache = app?.mediaArtCache
+    val artCache = remember(context) {
+        (context.applicationContext as? KagamiApplication)?.mediaArtCache
+    }
     val colors = LocalKagamiColors.current
     val rounded = LocalKagamiRounded.current
-    val shape = if (rounded) RoundedCornerShape(percent = 22) else RoundedCornerShape(0.dp)
+    val shape = remember(rounded) {
+        if (rounded) RoundedCornerShape(percent = 22) else RoundedCornerShape(0.dp)
+    }
 
-    val revision = artCache?.revision?.collectAsStateWithLifecycle()?.value ?: 0
     var bitmap by remember(artist, title, packageName) {
         mutableStateOf<ImageBitmap?>(artCache?.peekMemory(artist, title, packageName))
     }
 
-    LaunchedEffect(artist, title, packageName, revision) {
-        if (artCache != null && bitmap == null) {
+    LaunchedEffect(artist, title, packageName, observeLiveUpdates) {
+        if (artCache == null) return@LaunchedEffect
+        if (bitmap == null) {
             bitmap = artCache.load(artist, title, packageName)
+        }
+        if (observeLiveUpdates && bitmap == null) {
+            artCache.revision.collect {
+                val loaded = artCache.load(artist, title, packageName)
+                if (loaded != null) {
+                    bitmap = loaded
+                }
+            }
         }
     }
 
@@ -76,7 +88,7 @@ fun TrackCoverArt(
                 glyph = KagamiGlyph.VINYL,
                 color = colors.faint,
                 accentColor = colors.muted,
-                size = size * 0.48f
+                size = size * 0.46f
             )
         }
     }

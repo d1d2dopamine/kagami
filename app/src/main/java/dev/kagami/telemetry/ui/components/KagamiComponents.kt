@@ -150,7 +150,7 @@ fun KagamiSecondaryButton(
         border = BorderStroke(KagamiSpace.hair, colors.line.copy(alpha = 0.55f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = KagamiSpace.md),
+            modifier = Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -158,13 +158,13 @@ fun KagamiSecondaryButton(
                 KagamiGlyphIcon(
                     glyph = leadingGlyph,
                     color = if (enabled) colors.ink else colors.muted,
-                    size = 16.dp
+                    size = 15.dp
                 )
-                Spacer(Modifier.width(KagamiSpace.sm))
+                Spacer(Modifier.width(6.dp))
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = if (enabled) colors.ink else colors.muted,
                 maxLines = 1,
                 softWrap = false,
@@ -266,15 +266,16 @@ fun <T> KagamiSegmentedControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 40.dp)
                     .clip(innerShape)
                     .background(if (isSelected) colors.panelRaised else Color.Transparent)
-                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(value) }),
+                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(value) })
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     textAlign = TextAlign.Center,
                     color = if (isSelected) colors.accent else colors.muted,
                     maxLines = 1,
@@ -591,17 +592,17 @@ fun KagamiKeyValueRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = colors.muted,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
-        Spacer(Modifier.width(KagamiSpace.md))
+        Spacer(Modifier.width(KagamiSpace.sm))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelLarge.copy(
+            style = MaterialTheme.typography.labelMedium.copy(
                 fontFamily = PlexMonoFamily,
                 fontFeatureSettings = "tnum"
             ),

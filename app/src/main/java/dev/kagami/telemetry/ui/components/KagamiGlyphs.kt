@@ -109,36 +109,35 @@ fun KagamiGlyphIcon(
                 drawLine(accentColor.copy(alpha = 0.55f), Offset(s * 0.34f, s * 0.44f), Offset(s * 0.48f, s * 0.28f), thinSw, cap)
             }
 
-            // Today tab: minimalist sun-dial / day arc over horizon
+            // Today tab: crisp minimalist clock face (Apple / ikna aesthetic)
             KagamiGlyph.RHYTHM -> {
-                drawArc(
-                    color = color,
-                    startAngle = 190f,
-                    sweepAngle = 160f,
-                    useCenter = false,
-                    topLeft = Offset(s * 0.14f, s * 0.22f),
-                    size = Size(s * 0.72f, s * 0.72f),
-                    style = stroke
-                )
-                drawLine(color, Offset(s * 0.12f, s * 0.66f), Offset(s * 0.88f, s * 0.66f), sw, cap)
-                drawLine(accentColor, Offset(s * 0.50f, s * 0.36f), Offset(s * 0.50f, s * 0.66f), sw, cap)
-                drawCircle(accentColor, radius = s * 0.065f, center = Offset(s * 0.50f, s * 0.30f))
+                drawCircle(color, radius = s * 0.38f, center = Offset(s * 0.50f, s * 0.50f), style = stroke)
+                drawLine(color, Offset(s * 0.50f, s * 0.27f), Offset(s * 0.50f, s * 0.50f), sw, cap)
+                drawLine(accentColor, Offset(s * 0.50f, s * 0.50f), Offset(s * 0.67f, s * 0.60f), sw, cap)
+                drawCircle(accentColor, radius = s * 0.055f, center = Offset(s * 0.50f, s * 0.50f))
             }
 
-            // Music tab: crisp vinyl record with tonearm dot
+            // Music tab: clean beamed eighth notes (instantly recognizable at 18dp)
             KagamiGlyph.VINYL -> {
-                drawCircle(color, radius = s * 0.39f, center = Offset(s * 0.50f, s * 0.50f), style = stroke)
-                drawArc(
-                    color = color.copy(alpha = 0.55f),
-                    startAngle = 205f,
-                    sweepAngle = 85f,
-                    useCenter = false,
-                    topLeft = Offset(s * 0.26f, s * 0.26f),
-                    size = Size(s * 0.48f, s * 0.48f),
-                    style = thinStroke
+                val beam = Path().apply {
+                    moveTo(s * 0.36f, s * 0.70f)
+                    lineTo(s * 0.36f, s * 0.26f)
+                    lineTo(s * 0.80f, s * 0.18f)
+                    lineTo(s * 0.80f, s * 0.62f)
+                }
+                drawPath(beam, color, style = stroke)
+                drawOval(
+                    color = color,
+                    topLeft = Offset(s * 0.16f, s * 0.62f),
+                    size = Size(s * 0.22f, s * 0.18f),
+                    style = Fill
                 )
-                drawCircle(accentColor, radius = s * 0.11f, center = Offset(s * 0.50f, s * 0.50f), style = stroke)
-                drawCircle(accentColor, radius = s * 0.04f, center = Offset(s * 0.50f, s * 0.50f))
+                drawOval(
+                    color = accentColor,
+                    topLeft = Offset(s * 0.60f, s * 0.54f),
+                    size = Size(s * 0.22f, s * 0.18f),
+                    style = Fill
+                )
             }
 
             // Profile tab: clean geometric portrait bust (matching ikna's minimal taste)

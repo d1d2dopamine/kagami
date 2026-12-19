@@ -98,6 +98,8 @@ fun HealthScreen(
     onSyncVespianNow: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onImportPlaylist: () -> Unit,
+    importedPlaylistCount: Int,
     onRunColdArchive: () -> Unit,
     onOpenOnboarding: () -> Unit,
     onOpenUsageSettings: () -> Unit,
@@ -241,7 +243,7 @@ fun HealthScreen(
                 Spacer(Modifier.height(2.dp))
                 ToggleSettingRow(
                     title = "Режим записи",
-                    subtitle = "Скрывает IP, хэши, Wi-Fi и личные данные; музыка видна",
+                    subtitle = "Скрывает IP, Wi-Fi и личное",
                     checked = settings.recordingModeEnabled,
                     onCheckedChange = onSetRecordingModeEnabled
                 )
@@ -279,12 +281,12 @@ fun HealthScreen(
                         horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                     ) {
                         KagamiSecondaryButton(
-                            label = "Доступ к увед.",
+                            label = "Доступ",
                             onClick = onOpenNotificationSettings,
                             modifier = Modifier.weight(1f)
                         )
                         KagamiSecondaryButton(
-                            label = "Инструкция",
+                            label = "Гид",
                             onClick = { showDetailsPage = true },
                             modifier = Modifier.weight(1f)
                         )
@@ -421,21 +423,21 @@ fun HealthScreen(
                     lastTsMs = stats?.lastEventTsMs
                 )
 
-                KagamiKeyValueRow(label = "период записей", value = periodText)
+                KagamiKeyValueRow(label = "период", value = periodText)
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow(
-                    label = "размер (SQLite + WAL)",
+                    label = "размер базы",
                     value = TelemetryFormatters.formatStorageMb(stats?.footprint?.totalBytes ?: 0L),
                     valueColor = colors.accent
                 )
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow(
-                    label = "события · прил. · дни",
-                    value = "${stats?.totalEvents ?: 0} · ${stats?.totalPackages ?: 0} · ${stats?.totalDays ?: 0}"
+                    label = "записи",
+                    value = "${stats?.totalEvents ?: 0} · ${stats?.totalPackages ?: 0} пр. · ${stats?.totalDays ?: 0} дн."
                 )
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow(
-                    label = "холодный архив (> 90 дн.)",
+                    label = "архив (> 90 дн.)",
                     value = if ((stats?.coldArchiveCount ?: 0) > 0) {
                         "${stats?.coldArchiveCount} мес. · ${TelemetryFormatters.formatStorageMb(stats?.coldArchiveBytes ?: 0L)}"
                     } else {
@@ -449,7 +451,7 @@ fun HealthScreen(
                     horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                 ) {
                     KagamiSecondaryButton(
-                        label = "Экспорт ZIP",
+                        label = "Экспорт",
                         onClick = onExportBackup,
                         enabled = !state.transferBusy,
                         modifier = Modifier.weight(1f)
@@ -461,6 +463,17 @@ fun HealthScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                KagamiSecondaryButton(
+                    label = if (importedPlaylistCount > 0) {
+                        "Импорт песен (в списке $importedPlaylistCount)"
+                    } else {
+                        "Импорт списка песен (CSV / TXT)"
+                    },
+                    onClick = onImportPlaylist,
+                    leadingGlyph = KagamiGlyph.VINYL,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 KagamiSecondaryButton(
                     label = if (state.transferBusy) "Выполняется…" else "Архивировать старше 90 дн.",
@@ -567,7 +580,7 @@ fun HealthScreen(
                         horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                     ) {
                         KagamiSecondaryButton(
-                            label = if (state.lanSyncBusy) "Отправка…" else "Синхронизировать",
+                            label = if (state.lanSyncBusy) "Отправка…" else "Отправить",
                             onClick = onSyncLanNow,
                             enabled = !state.lanSyncBusy,
                             modifier = Modifier.weight(1f)
@@ -686,7 +699,7 @@ fun HealthScreen(
 
                 ToggleSettingRow(
                     title = "Канал main",
-                    subtitle = "Проверять свежие коммиты main-stable",
+                    subtitle = "Свежие коммиты main-stable",
                     checked = settings.updateMainChannel,
                     onCheckedChange = onSetUpdateMainChannel
                 )
@@ -1135,8 +1148,7 @@ private fun ToggleSettingRow(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

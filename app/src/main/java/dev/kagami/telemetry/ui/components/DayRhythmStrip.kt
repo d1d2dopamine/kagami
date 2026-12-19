@@ -52,11 +52,15 @@ fun DayRhythmStrip(
 ) {
     val colors = LocalKagamiColors.current
     val rounded = LocalKagamiRounded.current
-    val safeBuckets = if (buckets.size == 24) buckets else List(24) { HourRhythmBucket(it, 0L, 0, 0, 0) }
+    val safeBuckets = remember(buckets) {
+        if (buckets.size == 24) buckets else List(24) { HourRhythmBucket(it, 0L, 0, 0, 0) }
+    }
     val currentHour = remember(isToday) { if (isToday) LocalTime.now().hour else 23 }
     var selectedHour by rememberSaveable(dateKey) { mutableIntStateOf(-1) }
 
-    val peakBucket = safeBuckets.maxByOrNull { it.activeMs }?.takeIf { it.activeMs > 0L }
+    val peakBucket = remember(safeBuckets) {
+        safeBuckets.maxByOrNull { it.activeMs }?.takeIf { it.activeMs > 0L }
+    }
     val scaleMaxMs = (peakBucket?.activeMs ?: 0L).coerceAtLeast(30L * 60_000L)
     val inspected = safeBuckets.getOrNull(selectedHour) ?: peakBucket
 

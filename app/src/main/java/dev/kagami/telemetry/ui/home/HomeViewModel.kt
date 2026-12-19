@@ -28,6 +28,8 @@ import dev.kagami.telemetry.diagnostics.PermissionAudit
 import dev.kagami.telemetry.diagnostics.PermissionInspector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +73,7 @@ class HomeViewModel(
     private val isPullRefreshingFlow = MutableStateFlow(false)
     private val feedbackFlow = MutableStateFlow<String?>(null)
     private val syncInFlight = AtomicBoolean(false)
+    private var deferredResumeJob: Job? = null
 
     private val dayDataFlow = selectedDateFlow.flatMapLatest { date ->
         repository.observeDaySummary(date)
@@ -126,8 +129,7 @@ class HomeViewModel(
         val isToday = chrome.date == today
         val rawSummary = bundle.day
         val enrichedTracks = rawSummary.smartMediaTracks.map { track ->
-            val key = FavoriteTracksStore.canonicalTrackKey(track.artist, track.title)
-            if (!track.liked && key != null && key in bundle.favoriteKeys) {
+            if (!track.liked && FavoriteTracksStore.matchesFavoriteSet(track.artist, track.title, bundle.favoriteKeys)) {
                 track.copy(liked = true)
             } else {
                 track
@@ -221,17 +223,19 @@ class HomeViewModel(
 
     /**
      * Called on Activity ON_RESUME and when returning to the Today tab:
-     * advances past midnight if needed and silently refreshes UsageStats whenever at least
-     * [AUTO_REFRESH_COOLDOWN_MS] has elapsed since the previous sync.
+     * advances past midnight if needed and defers the background UsageStats catch-up by
+     * [deferMs] so window-open / tab-switch animations render smoothly at full refresh rate.
      */
-    fun onAppResumed() {
-        viewModelScope.launch {
+    fun onAppResumed(deferMs: Long = RESUME_SYNC_DEFER_MS) {
+        deferredResumeJob?.cancel()
+        deferredResumeJob = viewModelScope.launch {
             advanceDateIfMidnightPassed()
             val perms = withContext(Dispatchers.IO) {
                 PermissionInspector.audit(appContext)
             }
             permissionsFlow.value = perms
             if (!perms.usageStatsGranted) return@launch
+            if (deferMs > 0L) delay(deferMs)
             val lastRun = withContext(Dispatchers.IO) {
                 repository.getSyncState(SyncSource.USAGE_EVENTS)?.lastRunTsMs ?: 0L
             }
@@ -312,7 +316,8 @@ class HomeViewModel(
     }
 
     companion object {
-        private const val AUTO_REFRESH_COOLDOWN_MS = 20_000L
+        private const val AUTO_REFRESH_COOLDOWN_MS = 45_000L
+        private const val RESUME_SYNC_DEFER_MS = 700L
     }
 }
 

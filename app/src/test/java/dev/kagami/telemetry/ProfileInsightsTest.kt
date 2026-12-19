@@ -1,5 +1,6 @@
 package dev.kagami.telemetry
 
+import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionMeta
 import dev.kagami.telemetry.data.db.DailySummaryEntity
@@ -11,6 +12,7 @@ import dev.kagami.telemetry.data.db.MediaSessionEventRow
 import dev.kagami.telemetry.data.db.PackageEntity
 import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.MediaArtCache
+import dev.kagami.telemetry.data.music.PlaylistImporter
 import dev.kagami.telemetry.data.music.listeningLibrary
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
@@ -107,7 +109,7 @@ class ProfileInsightsTest {
         val portrait = ProfileInsightsEngine.build(dailies, hourlies, lib, zone)
         assertEquals("сова", portrait.chronotype.label)
         assertEquals(23, portrait.chronotype.peakActivityHour)
-        assertEquals("глубокий фокус", portrait.attention.label)
+        assertEquals("глубокий", portrait.attention.label)
         assertEquals("репитер", portrait.music.label)
         assertEquals(1, portrait.music.likedCount)
         assertEquals(6500, portrait.movement.avgStepsPerDay)
@@ -178,5 +180,83 @@ class ProfileInsightsTest {
         assertNotNull(k1)
         assertEquals(k1, k2)
         assertNull(MediaArtCache.artKey("Artist", "   ", "com.skiy.lane"))
+    }
+
+    @Test
+    fun mediaNoiseFilterExcludesMessengerVoiceNotesAndKeepsMusic() {
+        assertTrue(MediaNoiseFilter.isNonMusicVoiceOrCall("org.telegram.messenger", "Сегодня в 14:20", "Alex", null))
+        assertTrue(MediaNoiseFilter.isNonMusicVoiceOrCall("org.telegram.messenger", "18 дек. в 19:05", "Alex", null))
+        assertTrue(MediaNoiseFilter.isNonMusicVoiceOrCall("com.whatsapp", null, "Голосовое сообщение", null))
+        assertTrue(MediaNoiseFilter.isNonMusicVoiceOrCall("org.telegram.messenger", "", "Видеосообщение", null))
+        assertTrue(MediaNoiseFilter.isNonMusicVoiceOrCall("com.radolyn.ayugram", null, "Contact Name", null))
+
+        // Real music in music player or tagged MP3 in messenger stays allowed
+        assertFalse(MediaNoiseFilter.isNonMusicVoiceOrCall("com.skiy.lane", "Artist", "Track", "Album"))
+        assertFalse(MediaNoiseFilter.isNonMusicVoiceOrCall("org.telegram.messenger", "Boards of Canada", "Roygbiv", "MHTRTC"))
+
+        val apps = mapOf(
+            1L to PackageEntity(id = 1L, pkgName = "org.telegram.messenger", label = "Telegram"),
+            2L to PackageEntity(id = 2L, pkgName = "com.skiy.lane", label = "Lane")
+        )
+        val rows = listOf(
+            EventEntity(
+                tsMs = midnight + 60_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION,
+                pkgId = 1L, valInt = 35_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Сегодня в 12:15", "Friend"))
+            ),
+            EventEntity(
+                tsMs = midnight + 240_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION,
+                pkgId = 2L, valInt = 120_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Artist", "Real Song"))
+            )
+        )
+        val lib = listeningLibrary(rows, emptyList(), apps, 0, midnight, midnight + 86_400_000L, zone)
+        assertEquals(1, lib.tracks.size)
+        assertEquals("Real Song", lib.tracks.single().title)
+        assertEquals(120_000L, lib.totalMs)
+    }
+
+    @Test
+    fun playlistImporterParsesCsvTxtM3uAndMatchesPrimaryArtist() {
+        val csv = """
+            #,Artist,Title,VideoTimeSec
+            1,ArtistOne,Track One - Slowed Down,0.0
+            2,"LeadArtist, GuestOne, GuestTwo",Collab Song,0.5
+            3,ArtistOne,Track One - Slowed Down,1.0
+        """.trimIndent()
+        val csvRes = PlaylistImporter.parse(csv, "playlist.csv")
+        assertEquals("csv", csvRes.format)
+        assertEquals(2, csvRes.tracks.size)
+        assertEquals("LeadArtist, GuestOne, GuestTwo", csvRes.tracks[1].artist)
+        assertEquals("Track One - Slowed Down", csvRes.tracks[0].title)
+
+        val txt = """
+            ArtistA - First Song - Remix
+            1. ArtistB — Second Song
+            - ArtistC – Third Song
+        """.trimIndent()
+        val txtRes = PlaylistImporter.parse(txt, "tracks.txt")
+        assertEquals("txt", txtRes.format)
+        assertEquals(3, txtRes.tracks.size)
+        assertEquals("First Song - Remix", txtRes.tracks[0].title)
+        assertEquals("ArtistB", txtRes.tracks[1].artist)
+
+        val m3u = """
+            #EXTM3U
+            #EXTINF:210,SynthArtist - Night Drive
+            /music/night.mp3
+        """.trimIndent()
+        val m3uRes = PlaylistImporter.parse(m3u, "favs.m3u")
+        assertEquals("m3u", m3uRes.format)
+        assertEquals(1, m3uRes.tracks.size)
+        assertEquals("SynthArtist", m3uRes.tracks.single().artist)
+
+        // Primary artist fallback matching for multi-artist imported tracks
+        val favKeys = setOfNotNull(
+            FavoriteTracksStore.canonicalTrackKey("LeadArtist, GuestOne", "Collab Song"),
+            FavoriteTracksStore.primaryArtistTrackKey("LeadArtist, GuestOne", "Collab Song")
+        )
+        assertTrue(FavoriteTracksStore.matchesFavoriteSet("LeadArtist", "Collab Song", favKeys))
+        assertTrue(FavoriteTracksStore.matchesFavoriteSet("LeadArtist, GuestOne", "Collab Song", favKeys))
     }
 }

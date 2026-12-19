@@ -1,9 +1,12 @@
 package dev.kagami.telemetry.ui.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,8 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
 import dev.kagami.telemetry.ui.components.KagamiBracketDirection
@@ -37,10 +41,12 @@ import dev.kagami.telemetry.ui.components.WeekRhythmMatrix
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
+import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import dev.kagami.telemetry.ui.theme.kagamiControlShape
 import java.time.LocalDate
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     state: ProfileUiState,
@@ -93,7 +99,7 @@ fun ProfileScreen(
             }
         }
 
-        // 2. Behavioral identity grid inside ikna editorial brackets (zero duplication of Today)
+        // 2. Behavioral identity 2x2 grid (zero clipping, honest н/д)
         item(key = "portrait_card") {
             Column(modifier = Modifier.fillMaxWidth()) {
                 KagamiEditorialBracket(direction = KagamiBracketDirection.DOWN)
@@ -162,7 +168,7 @@ fun ProfileScreen(
             }
         }
 
-        // 3. 7-day rhythm matrix (moved here from Today)
+        // 3. 7-day rhythm matrix
         item(key = "week_matrix") {
             WeekRhythmMatrix(
                 days = weekDays,
@@ -172,7 +178,7 @@ fun ProfileScreen(
 
         item(key = "div_music") { KagamiDashedRule() }
 
-        // 4. Music taste & frequency profile (always visible even in Recording Mode per user's choice)
+        // 4. Music taste — editorial artist chips with micro-covers (distinct from Music tab list)
         item(key = "music_taste") {
             val mus = portrait?.music
             Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
@@ -189,7 +195,7 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "библиотека",
+                                text = "открыть",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.accent,
                                 maxLines = 1,
@@ -201,7 +207,7 @@ fun ProfileScreen(
                 )
 
                 val totalText = if (mus != null && mus.totalListeningMs > 0L) {
-                    TelemetryFormatters.formatDuration(mus.totalListeningMs)
+                    TelemetryFormatters.formatDurationCompact(mus.totalListeningMs)
                 } else NA_LABEL
                 val freqText = if (mus != null && mus.activeMusicDays > 0) {
                     val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
@@ -211,145 +217,66 @@ fun ProfileScreen(
                     String.format(Locale.US, "%02d:00", it)
                 } ?: NA_LABEL
                 val catalogText = if (mus != null && mus.uniqueTracks > 0) {
-                    "${mus.uniqueTracks} треков · ${mus.likedCount} любим."
+                    "${mus.uniqueTracks} трек. · ${mus.likedCount} люб."
                 } else NA_LABEL
 
-                KagamiKeyValueRow("всего прослушано", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
+                KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("частота", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("пик прослушиваний", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("каталог", catalogText, valueColor = if (catalogText != NA_LABEL) colors.ink else colors.faint)
 
-                val topArtists = mus?.topArtists.orEmpty().take(3)
+                val topArtists = mus?.topArtists.orEmpty().take(5)
                 if (topArtists.isNotEmpty()) {
                     Spacer(Modifier.height(KagamiSpace.xs))
-                    Text(
-                        text = "топ исполнителей",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    topArtists.forEachIndexed { idx, artist ->
-                        val lead = artist.tracks.maxByOrNull { it.totalMs }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onOpenMusic)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
-                            TrackCoverArt(
-                                artist = lead?.artist ?: artist.name,
-                                title = lead?.title,
-                                packageName = lead?.packageName,
-                                size = 32.dp
-                            )
-                            Text(
-                                text = artist.name.lowercase(Locale.getDefault()),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.ink,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = TelemetryFormatters.formatDurationCompact(artist.totalMs),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = PlexMonoFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = if (idx == 0) colors.accent else colors.muted,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        if (idx < topArtists.lastIndex) {
-                            KagamiListDivider(verticalPadding = 0.dp)
-                        }
-                    }
-                }
-
-                val topTracks = mus?.topTracks.orEmpty().take(3)
-                if (topTracks.isNotEmpty()) {
-                    Spacer(Modifier.height(KagamiSpace.xs))
-                    Text(
-                        text = "на репите",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    topTracks.forEachIndexed { idx, track ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onOpenMusic)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
-                            TrackCoverArt(
-                                artist = track.artist,
-                                title = track.title,
-                                packageName = track.packageName,
-                                size = 32.dp
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        topArtists.forEachIndexed { idx, artist ->
+                            val lead = artist.tracks.maxByOrNull { it.totalMs }
+                            val chipShape = kagamiCompactShape()
+                            Row(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(colors.panel)
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = if (idx == 0) colors.accent.copy(alpha = 0.65f) else colors.line.copy(alpha = 0.5f),
+                                        shape = chipShape
+                                    )
+                                    .clickable(onClick = onOpenMusic)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = track.title.lowercase(Locale.getDefault()),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (track.liked) {
-                                        KagamiGlyphIcon(
-                                            glyph = KagamiGlyph.HEART_FILLED,
-                                            color = colors.accent,
-                                            accentColor = colors.accent,
-                                            size = 11.dp
-                                        )
-                                    }
-                                }
-                                if (track.artist.isNotBlank()) {
-                                    Text(
-                                        text = track.artist.lowercase(Locale.getDefault()),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.muted,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                TrackCoverArt(
+                                    artist = lead?.artist ?: artist.name,
+                                    title = lead?.title,
+                                    packageName = lead?.packageName,
+                                    size = 20.dp
+                                )
+                                Text(
+                                    text = artist.name.lowercase(Locale.getDefault()),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = TelemetryFormatters.formatDurationCompact(artist.totalMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = if (idx == 0) colors.accent else colors.muted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
-                            Spacer(Modifier.width(KagamiSpace.xs))
-                            Text(
-                                text = TelemetryFormatters.formatDurationCompact(track.totalMs),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = PlexMonoFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = if (idx == 0) colors.ink else colors.muted,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        if (idx < topTracks.lastIndex) {
-                            KagamiListDivider(verticalPadding = 0.dp)
                         }
                     }
                 }
@@ -358,7 +285,7 @@ fun ProfileScreen(
 
         item(key = "div_sleep_focus") { KagamiDashedRule() }
 
-        // 5. Sleep & focus profile metrics (honest н/д when insufficient data)
+        // 5. Sleep & focus profile metrics (short labels, zero clipping)
         item(key = "sleep_focus_details") {
             val chrono = portrait?.chronotype
             val att = portrait?.attention
@@ -371,22 +298,22 @@ fun ProfileScreen(
 
                 val bedText = chrono?.medianSleepStartMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
                 val wakeText = chrono?.medianWakeMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
-                val avgSleepText = chrono?.avgSleepMs?.let { TelemetryFormatters.formatDuration(it) } ?: NA_LABEL
+                val avgSleepText = chrono?.avgSleepMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
                 val peakActText = chrono?.peakActivityHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL
-                val avgScreenText = att?.avgScreenTimeMs?.let { TelemetryFormatters.formatDuration(it) } ?: NA_LABEL
+                val avgScreenText = att?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
                 val nightShareText = att?.nightSharePct?.let { "$it%" } ?: NA_LABEL
 
-                KagamiKeyValueRow("засыпание (медиана)", bedText, valueColor = if (bedText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("засыпание", bedText, valueColor = if (bedText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("пробуждение (медиана)", wakeText, valueColor = if (wakeText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("подъём", wakeText, valueColor = if (wakeText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("средний сон", avgSleepText, valueColor = if (avgSleepText != NA_LABEL) colors.accent else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("средний экран / день", avgScreenText, valueColor = if (avgScreenText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("экран / день", avgScreenText, valueColor = if (avgScreenText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("пик активности", peakActText, valueColor = if (peakActText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("пик дня", peakActText, valueColor = if (peakActText != NA_LABEL) colors.ink else colors.faint)
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("ночной экран (00–06)", nightShareText, valueColor = if (nightShareText != NA_LABEL) colors.ink else colors.faint)
+                KagamiKeyValueRow("ночью (00–06)", nightShareText, valueColor = if (nightShareText != NA_LABEL) colors.ink else colors.faint)
             }
         }
 
@@ -410,18 +337,18 @@ private fun PortraitTile(
         modifier = modifier
             .clip(kagamiControlShape())
             .background(colors.panel)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 11.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             KagamiGlyphIcon(
                 glyph = glyph,
                 color = if (active) colors.accent else colors.faint,
                 accentColor = colors.accent,
-                size = 14.dp
+                size = 13.dp
             )
             Text(
                 text = title,
@@ -434,7 +361,11 @@ private fun PortraitTile(
         }
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
             color = if (active) colors.ink else colors.faint,
             maxLines = 1,
             softWrap = false,
@@ -443,6 +374,7 @@ private fun PortraitTile(
         Text(
             text = detail,
             style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
                 fontFamily = PlexMonoFamily,
                 fontFeatureSettings = "tnum"
             ),

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.kagami.telemetry.collector.DailyScrollSummary
 import dev.kagami.telemetry.collector.VideoPlaybackBreakdown
 import dev.kagami.telemetry.data.db.AppDurationRow
@@ -255,8 +258,11 @@ fun HomeScreen(
                                 val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
                                 val nightNote = if (sleep.nightChecksCount > 0) " · ${sleep.nightChecksCount} ночн." else ""
                                 Text(
-                                    text = "сон $sleepRange · ${TelemetryFormatters.formatDuration(sleep.durationMs)}$nightNote",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    text = "$sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = PlexMonoFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     color = colors.muted,
                                     maxLines = 1,
                                     softWrap = false,
@@ -280,7 +286,7 @@ fun HomeScreen(
                         val currentSteps = summary?.steps ?: 0
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             QuietFigure(
                                 value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
@@ -298,12 +304,12 @@ fun HomeScreen(
                                 value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
                                     "${attention?.switchesPerHour}"
                                 } else "0",
-                                label = "перекл./ч",
+                                label = "перекл.",
                                 modifier = Modifier.weight(1f)
                             )
                             QuietFigure(
                                 value = TelemetryFormatters.formatCount(currentSteps),
-                                label = "шагов",
+                                label = "шаги",
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -329,10 +335,10 @@ fun HomeScreen(
                 )
             }
 
-            // 5. Optional day media preview with local album covers & vector glyphs
+            // 5. Optional day soundtrack — horizontal cover shelf (distinct from Music tab list)
             if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_media_opt_in") {
-                    DayMediaSection(
+                    TodaySoundtrackShelf(
                         totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
                         tracks = summary?.smartMediaTracks.orEmpty(),
                         onOpenMusic = onOpenMusic
@@ -408,7 +414,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun DayMediaSection(
+private fun TodaySoundtrackShelf(
     totalPlayedMs: Long,
     tracks: List<SmartMediaTrackSummary>,
     onOpenMusic: () -> Unit
@@ -436,7 +442,7 @@ private fun DayMediaSection(
                         size = 16.dp
                     )
                     Text(
-                        text = "музыка дня",
+                        text = "саундтрек дня",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.ink,
                         maxLines = 1,
@@ -448,7 +454,7 @@ private fun DayMediaSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = TelemetryFormatters.formatDuration(totalPlayedMs),
+                        text = TelemetryFormatters.formatDurationCompact(totalPlayedMs),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontFamily = PlexMonoFamily,
                             fontFeatureSettings = "tnum"
@@ -465,109 +471,86 @@ private fun DayMediaSection(
                 }
             }
 
-            val visible = tracks.take(4)
-            visible.forEachIndexed { idx, item ->
-                val titleText = (item.title?.takeIf { it.isNotBlank() } ?: item.displayTitle())
-                    .lowercase(Locale.getDefault())
-                val artistText = item.artist?.takeIf { it.isNotBlank() }?.lowercase(Locale.getDefault())
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenMusic)
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                itemsIndexed(tracks.take(8), key = { idx, t -> "${t.pkgName}:${t.artist}:${t.title}:$idx" }) { _, item ->
+                    val titleText = (item.title?.takeIf { it.isNotBlank() } ?: item.displayTitle())
+                        .lowercase(Locale.getDefault())
+                    val artistText = item.artist?.takeIf { it.isNotBlank() }?.lowercase(Locale.getDefault())
+                    Column(
+                        modifier = Modifier
+                            .width(78.dp)
+                            .clip(kagamiCompactShape())
+                            .clickable(onClick = onOpenMusic),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        TrackCoverArt(
-                            artist = item.artist,
-                            title = item.title,
-                            packageName = item.pkgName,
-                            size = 32.dp
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = titleText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.ink,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (item.liked) {
+                        Box(modifier = Modifier.size(78.dp)) {
+                            TrackCoverArt(
+                                artist = item.artist,
+                                title = item.title,
+                                packageName = item.pkgName,
+                                size = 78.dp
+                            )
+                            if (item.liked) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(5.dp)
+                                        .size(18.dp)
+                                        .clip(kagamiCompactShape())
+                                        .background(colors.background.copy(alpha = 0.78f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     KagamiGlyphIcon(
                                         glyph = KagamiGlyph.HEART_FILLED,
                                         color = colors.accent,
                                         accentColor = colors.accent,
-                                        size = 12.dp
+                                        size = 10.dp
                                     )
                                 }
                             }
-                            if (!artistText.isNullOrBlank()) {
-                                Text(
-                                    text = artistText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(KagamiSpace.sm))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (item.playCount > 1) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(4.dp)
+                                    .clip(kagamiCompactShape())
+                                    .background(colors.background.copy(alpha = 0.78f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             ) {
-                                KagamiGlyphIcon(
-                                    glyph = KagamiGlyph.REPEAT,
-                                    color = colors.faint,
-                                    size = 11.dp
-                                )
                                 Text(
-                                    text = "${item.playCount}",
+                                    text = TelemetryFormatters.formatDurationCompact(item.totalPlayedMs),
                                     style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
                                         fontFamily = PlexMonoFamily,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = colors.muted,
+                                    color = colors.ink,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
                         Text(
-                            text = TelemetryFormatters.formatDurationCompact(item.totalPlayedMs),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = if (idx == 0) colors.ink else colors.muted,
+                            text = titleText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ink,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (!artistText.isNullOrBlank()) {
+                            Text(
+                                text = artistText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
-                if (idx < visible.lastIndex) {
-                    KagamiListDivider(verticalPadding = 2.dp)
                 }
             }
         }
@@ -673,7 +656,8 @@ private fun QuietFigure(
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge.copy(
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.5.sp,
                 fontFamily = PlexMonoFamily,
                 fontFeatureSettings = "tnum"
             ),

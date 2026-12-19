@@ -9,6 +9,7 @@ import dev.kagami.telemetry.collector.AttentionMetrics
 import dev.kagami.telemetry.collector.BaselineComparison
 import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
+import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.SummaryAggregator
 import dev.kagami.telemetry.collector.UsageEventsCollector
@@ -225,8 +226,12 @@ class TelemetryRepository(
             val parsedSnapshots = snapshotEvents.mapNotNull { ev ->
                 DeviceSnapshotCollector.parseMeta(ev.metaJson)?.let { meta -> ev.tsMs to meta }
             }
-            val parsedMedia = rawMedia.mapNotNull { toMediaSummaryItem(it) }
-            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(rawMedia)
+            val cleanMedia = rawMedia.filter { mRow ->
+                val meta = MediaSessionAccumulator.parseMeta(mRow.metaJson)
+                !MediaNoiseFilter.isNonMusicVoiceOrCall(mRow.pkgName, meta?.artist, meta?.title, meta?.album)
+            }
+            val parsedMedia = cleanMedia.mapNotNull { toMediaSummaryItem(it) }
+            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(cleanMedia)
             val totalMediaMs = parsedMedia.sumOf { it.playedMs }
             val labelByPkg = allPackages.associate { it.pkgName to (it.label ?: fallbackLabel(it.pkgName)) }
             val sleepRange = attention.sleepEstimate?.let { it.startMs to it.endMs }
@@ -234,7 +239,7 @@ class TelemetryRepository(
                 rows = dayRows,
                 dayStartMs = dayStartMs,
                 packageLabels = labelByPkg,
-                mediaSessions = rawMedia,
+                mediaSessions = cleanMedia,
                 sleepWindow = sleepRange
             )
 

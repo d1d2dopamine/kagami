@@ -1,5 +1,6 @@
 package dev.kagami.telemetry.data.music
 
+import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionMeta
 import dev.kagami.telemetry.collector.PlayedInterval
@@ -125,8 +126,11 @@ internal fun listeningLibrary(
         if (row.kind != EventKind.MEDIA_SESSION || ms !in 1L..43_200_000L || row.tsMs <= from) continue
         if (!seen.add(row.tsMs to row.pkgId)) continue
         val meta = MediaSessionAccumulator.parseMeta(row.metaJson)
-        val spans = segments(row.tsMs, ms, meta)
         val pkg = row.pkgId?.let { players[it] }
+        if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkg?.pkgName, meta?.artist, meta?.title, meta?.album)) {
+            continue
+        }
+        val spans = segments(row.tsMs, ms, meta)
         val player = pkg?.label?.takeIf { it.isNotBlank() } ?: pkg?.pkgName ?: "Неизвестный плеер"
         val id = pkg?.pkgName ?: ":unknown"
         val video = ScrollBehaviorAnalyzer.isVideoMediaPackage(pkg?.pkgName)
@@ -169,8 +173,7 @@ internal fun listeningLibrary(
         val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title)
             .joinToString("\u0000").lowercase(Locale.ROOT)
         val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty()) }
-        val canonicalKey = FavoriteTracksStore.canonicalTrackKey(artist, title)
-        if (meta?.liked == true || (canonicalKey != null && canonicalKey in favoriteKeys)) {
+        if (meta?.liked == true || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
             song.liked = true
         }
         song.sessions += ListeningSession(last, played, spans.first().from >= from, row.tsMs > until)

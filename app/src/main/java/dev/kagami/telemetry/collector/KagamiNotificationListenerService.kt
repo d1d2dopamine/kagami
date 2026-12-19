@@ -187,6 +187,10 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val positionMs = pb?.position?.takeIf { it >= 0L }
 
         val trackKey = extractTrackKey(pkg, controller.metadata)
+        if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkg, trackKey.artist, trackKey.title, trackKey.album)) {
+            publishLiveSessions()
+            return
+        }
         val audioOut = currentAudioOutput()
         val detectedLike = detectLikedState(controller.metadata, pb)
         if (detectedLike) {
@@ -303,7 +307,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private fun publishLiveSessions() {
         val nowMs = System.currentTimeMillis()
         val audioOut = currentAudioOutput()
-        val live = trackedControllers.values.map { (controller, _) ->
+        val live = trackedControllers.values.mapNotNull { (controller, _) ->
             val pkg = controller.packageName ?: "unknown"
             val meta = controller.metadata
             val pb = controller.playbackState
@@ -313,6 +317,10 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+            if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkg, artist, title, album)) {
+                return@mapNotNull null
+            }
             val playedSoFar = accumulator.currentPlayedMs(pkg, nowMs)
             val queueSize = runCatching { controller.queue?.size ?: 0 }.getOrDefault(0)
             val app = applicationContext as? KagamiApplication

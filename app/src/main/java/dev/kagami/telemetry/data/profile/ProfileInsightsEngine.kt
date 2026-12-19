@@ -143,10 +143,9 @@ object ProfileInsightsEngine {
         }
 
         if (sleepStarts.size < MIN_NIGHTS_FOR_CHRONOTYPE) {
-            val need = MIN_NIGHTS_FOR_CHRONOTYPE
             return ChronotypeInsight(
                 label = NA_LABEL,
-                detail = "нужно $need ночи (сейчас ${sleepStarts.size})",
+                detail = "${sleepStarts.size} из $MIN_NIGHTS_FOR_CHRONOTYPE ночей",
                 peakActivityHour = peakHour,
                 sampleNights = sleepStarts.size
             )
@@ -159,12 +158,12 @@ object ProfileInsightsEngine {
 
         val label = when {
             medStartCentered >= 60 -> "сова"            // median bedtime >= 01:00
-            medStartCentered >= -30 -> "поздний ритм"   // 23:30 .. 00:59
+            medStartCentered >= -30 -> "поздний"        // 23:30 .. 00:59
             medStartCentered <= -150 && medWakeClock <= 7 * 60 + 30 -> "жаворонок" // <= 21:30 & wake <= 07:30
-            else -> "ровный ритм"
+            else -> "ровный"
         }
 
-        val detail = "сон ~${formatClockMin(medStartClock)}–${formatClockMin(medWakeClock)}"
+        val detail = "${formatClockMin(medStartClock)}–${formatClockMin(medWakeClock)}"
 
         return ChronotypeInsight(
             label = label,
@@ -185,7 +184,7 @@ object ProfileInsightsEngine {
         if (screenDays.size < MIN_DAYS_FOR_ATTENTION) {
             return AttentionProfileInsight(
                 label = NA_LABEL,
-                detail = "нужно ${MIN_DAYS_FOR_ATTENTION} дня (сейчас ${screenDays.size})",
+                detail = "${screenDays.size} из $MIN_DAYS_FOR_ATTENTION дн.",
                 sampleDays = screenDays.size
             )
         }
@@ -203,11 +202,11 @@ object ProfileInsightsEngine {
 
         val avgSessionMs = if (avgUnlocks > 0) avgScreenMs / avgUnlocks else avgScreenMs
         val label = when {
-            avgSessionMs >= 6L * 60_000L && switchesPerHour <= 18.0 -> "глубокий фокус"
-            avgSessionMs < 2L * 60_000L || switchesPerHour >= 36.0 -> "частые проверки"
-            else -> "ровный фокус"
+            avgSessionMs >= 6L * 60_000L && switchesPerHour <= 18.0 -> "глубокий"
+            avgSessionMs < 2L * 60_000L || switchesPerHour >= 36.0 -> "рваный"
+            else -> "ровный"
         }
-        val detail = "${switchesPerHour} перекл./ч · ${avgUnlocks} разбл./д"
+        val detail = "$switchesPerHour/ч · $avgUnlocks/д"
 
         return AttentionProfileInsight(
             label = label,
@@ -262,18 +261,18 @@ object ProfileInsightsEngine {
 
         val label = when {
             repeatRatio >= 2.2 || maxTrackStarts >= 5 -> "репитер"
-            nightRatio >= 0.42 -> "ночной слушатель"
-            uniqueShare >= 0.72 && uniqueTracks >= 10 -> "исследователь"
-            avgPerMusicDay >= 60L * 60_000L -> "марафонец"
+            nightRatio >= 0.42 -> "ночной"
+            uniqueShare >= 0.72 && uniqueTracks >= 10 -> "искатель"
+            avgPerMusicDay >= 60L * 60_000L -> "марафон"
             else -> "меломан"
         }
 
         val freqNote = if (observedDays > 0) {
-            "${library.activeDays} из $observedDays дн."
+            "${library.activeDays}/$observedDays дн."
         } else {
             "${library.activeDays} дн."
         }
-        val peakNote = peakHour?.let { " · пик ${String.format(Locale.US, "%02d:00", it)}" }.orEmpty()
+        val peakNote = peakHour?.let { " · ${String.format(Locale.US, "%02d:00", it)}" }.orEmpty()
 
         return MusicPersonaInsight(
             label = label,

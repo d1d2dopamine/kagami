@@ -1245,7 +1245,7 @@ private fun TechnicalDiagnosticsPanel(
                 }
             }
 
-            KagamiDashedRule(verticalPadding = KagamiSpace.md)
+            KagamiListDivider(verticalPadding = KagamiSpace.md)
 
             Text(
                 text = "JobScheduler (${report.pendingJobs.size})",
@@ -1270,7 +1270,7 @@ private fun TechnicalDiagnosticsPanel(
         }
 
         if (syncStates.isNotEmpty()) {
-            KagamiDashedRule(verticalPadding = KagamiSpace.md)
+            KagamiListDivider(verticalPadding = KagamiSpace.md)
             Text(
                 text = "sync_state",
                 style = MaterialTheme.typography.titleSmall,

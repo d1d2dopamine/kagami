@@ -47,6 +47,7 @@ import dev.kagami.telemetry.ui.components.KagamiEditorialBracket
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiListDivider
+import dev.kagami.telemetry.ui.components.KagamiPeriodNavigator
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
 import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
@@ -60,7 +61,6 @@ import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val QUICK_MOOD_TAGS = listOf(
@@ -78,8 +78,7 @@ fun HomeScreen(
     onSetPeriodMode: (HomePeriodMode) -> Unit,
     onSelectDateFromWeek: (LocalDate) -> Unit,
     onCollectNow: () -> Unit,
-    onPreviousDay: () -> Unit,
-    onNextDay: () -> Unit,
+    onSelectPeriodEnd: (LocalDate) -> Unit,
     onOpenOnboarding: () -> Unit,
     onSaveMoodTag: (Int?, Int?, Int?, List<String>, String?) -> Unit,
     modifier: Modifier = Modifier
@@ -88,22 +87,6 @@ fun HomeScreen(
     val summary = state.daySummary
     val attention = summary?.attention
     val week = state.weekOverview
-    val dateLabel = remember(state.selectedDate, state.periodMode) {
-        val ru = Locale("ru")
-        val shortFmt = DateTimeFormatter.ofPattern("d MMM", ru)
-        if (state.periodMode == HomePeriodMode.WEEK) {
-            val start = state.selectedDate.minusDays(6)
-            "${start.format(shortFmt)} — ${state.selectedDate.format(shortFmt)}"
-        } else {
-            val today = LocalDate.now()
-            when (state.selectedDate) {
-                today -> "сегодня · ${state.selectedDate.format(shortFmt)}"
-                today.minusDays(1) -> "вчера · ${state.selectedDate.format(shortFmt)}"
-                else -> state.selectedDate.format(DateTimeFormatter.ofPattern("d MMMM, EEE", ru))
-            }
-        }
-    }
-
     var moodComposerOpen by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
@@ -119,11 +102,10 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
-            // 1. Calm top header: kagami wordmark + subtle date switcher
             item(key = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -143,56 +125,17 @@ fun HomeScreen(
                         )
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(kagamiCompactShape())
-                                .clickable(onClick = onPreviousDay),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            KagamiGlyphIcon(
-                                glyph = KagamiGlyph.CHEVRON_LEFT,
-                                color = colors.muted,
-                                size = 16.dp,
-                                contentDescription = "Предыдущий день"
-                            )
-                        }
-                        Text(
-                            text = dateLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.muted
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(kagamiCompactShape())
-                                .clickable(enabled = !state.isToday, onClick = onNextDay),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            KagamiGlyphIcon(
-                                glyph = KagamiGlyph.CHEVRON_RIGHT,
-                                color = if (state.isToday) colors.line else colors.muted,
-                                size = 16.dp,
-                                contentDescription = "Следующий день"
-                            )
-                        }
-                    }
+                    KagamiSegmentedControl(
+                        options = listOf(HomePeriodMode.DAY to "день", HomePeriodMode.WEEK to "неделя"),
+                        selected = state.periodMode,
+                        onSelect = onSetPeriodMode,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            }
-
-            // Quiet day / week switcher
-            item(key = "period_switch") {
-                KagamiSegmentedControl(
-                    options = listOf(
-                        HomePeriodMode.DAY to "день",
-                        HomePeriodMode.WEEK to "неделя"
-                    ),
-                    selected = state.periodMode,
-                    onSelect = onSetPeriodMode
+                KagamiPeriodNavigator(
+                    end = state.selectedDate,
+                    days = if (state.periodMode == HomePeriodMode.WEEK) 7 else 1,
+                    onSelect = onSelectPeriodEnd
                 )
             }
 

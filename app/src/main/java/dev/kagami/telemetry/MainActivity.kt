@@ -10,7 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +18,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -33,11 +33,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -120,6 +122,7 @@ private fun KagamiRootApp(
     }
     var activeTab by rememberSaveable { mutableStateOf(KagamiTab.TODAY) }
 
+    val tabState = rememberSaveableStateHolder()
     var musicDays by rememberSaveable { mutableStateOf(0) }
     var musicEnd by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
 
@@ -202,9 +205,6 @@ private fun KagamiRootApp(
             KagamiBottomBar(
                 activeTab = activeTab,
                 onSelect = { tab ->
-                    if (tab == KagamiTab.MUSIC && activeTab != tab) {
-                        musicEnd = LocalDate.now().toEpochDay()
-                    }
                     activeTab = tab
                     if (tab == KagamiTab.SYSTEM) {
                         healthViewModel.refresh()
@@ -220,108 +220,112 @@ private fun KagamiRootApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (activeTab) {
-                KagamiTab.TODAY -> HomeScreen(
-                    state = homeState,
-                    moodTagsEnabled = settings.moodTagsEnabled,
-                    mediaTrackingEnabled = settings.mediaTrackingEnabled,
-                    scrollTrackingEnabled = settings.scrollTrackingEnabled,
-                    onOpenMusic = {
-                        musicDays = if (homeState.periodMode == HomePeriodMode.WEEK) 7 else 1
-                        musicEnd = homeState.selectedDate.toEpochDay()
-                        activeTab = KagamiTab.MUSIC
-                    },
-                    onSetPeriodMode = { homeViewModel.setPeriodMode(it) },
-                    onSelectDateFromWeek = { homeViewModel.selectDateAndShowDay(it) },
-                    onCollectNow = { homeViewModel.collectNow() },
-                    onPreviousDay = { homeViewModel.previousDay() },
-                    onNextDay = { homeViewModel.nextDay() },
-                    onOpenOnboarding = { showOnboarding = true },
-                    onSaveMoodTag = { e, a, f, tags, note ->
-                        homeViewModel.saveMoodTag(e, a, f, tags, note)
-                    }
-                )
-                KagamiTab.MUSIC -> MusicScreen(
-                    store = app.listeningStore,
-                    endDay = LocalDate.ofEpochDay(musicEnd),
-                    days = musicDays,
-                    onDays = {
-                        if (musicDays == 0) musicEnd = LocalDate.now().toEpochDay()
-                        musicDays = it
-                    },
-                    tracking = settings.mediaTrackingEnabled,
-                    access = healthState.permissions?.notificationAccessGranted == true,
-                    live = healthState.mediaLiveState,
-                    onEnable = {
-                        app.prefsStore.setMediaTrackingEnabled(true)
-                        if (healthState.permissions?.notificationAccessGranted == true) {
-                            PermissionInspector.requestMediaListenerRebindIfGranted(context)
-                        } else {
+            tabState.SaveableStateProvider(activeTab.name) {
+                when (activeTab) {
+                    KagamiTab.TODAY -> HomeScreen(
+                        state = homeState,
+                        moodTagsEnabled = settings.moodTagsEnabled,
+                        mediaTrackingEnabled = settings.mediaTrackingEnabled,
+                        scrollTrackingEnabled = settings.scrollTrackingEnabled,
+                        onOpenMusic = {
+                            // This shortcut opens all tracks for the summary, regardless of earlier filters.
+                            tabState.removeState(KagamiTab.MUSIC.name)
+                            musicDays = if (homeState.periodMode == HomePeriodMode.WEEK) 7 else 1
+                            musicEnd = homeState.selectedDate.toEpochDay()
+                            activeTab = KagamiTab.MUSIC
+                        },
+                        onSetPeriodMode = { homeViewModel.setPeriodMode(it) },
+                        onSelectDateFromWeek = { homeViewModel.selectDateAndShowDay(it) },
+                        onCollectNow = { homeViewModel.collectNow() },
+                        onSelectPeriodEnd = homeViewModel::selectPeriodEnd,
+                        onOpenOnboarding = { showOnboarding = true },
+                        onSaveMoodTag = { e, a, f, tags, note ->
+                            homeViewModel.saveMoodTag(e, a, f, tags, note)
+                        }
+                    )
+                    KagamiTab.MUSIC -> MusicScreen(
+                        store = app.listeningStore,
+                        endDay = LocalDate.ofEpochDay(musicEnd),
+                        days = musicDays,
+                        onSelectPeriodEnd = { musicEnd = it.toEpochDay() },
+                        onDays = {
+                            if (musicDays == 0) musicEnd = LocalDate.now().toEpochDay()
+                            musicDays = it
+                        },
+                        tracking = settings.mediaTrackingEnabled,
+                        access = healthState.permissions?.notificationAccessGranted == true,
+                        live = healthState.mediaLiveState,
+                        onEnable = {
+                            app.prefsStore.setMediaTrackingEnabled(true)
+                            if (healthState.permissions?.notificationAccessGranted == true) {
+                                PermissionInspector.requestMediaListenerRebindIfGranted(context)
+                            } else {
+                                PermissionInspector.openNotificationListenerSettings(context)
+                            }
+                        },
+                        onBack = { activeTab = KagamiTab.TODAY }
+                    )
+                    KagamiTab.SYSTEM -> HealthScreen(
+                        state = healthState,
+                        settings = settings,
+                        onSelectPalette = { app.prefsStore.setPalette(it) },
+                        onSetGreyLighting = { app.prefsStore.setUseGreyLighting(it) },
+                        onSetRoundedCorners = { app.prefsStore.setRoundedCorners(it) },
+                        onSetMoodTagsEnabled = { app.prefsStore.setMoodTagsEnabled(it) },
+                        onSetVespianBridgeEnabled = { app.prefsStore.setVespianBridgeEnabled(it) },
+                        onSetMediaTrackingEnabled = { enabled ->
+                            app.prefsStore.setMediaTrackingEnabled(enabled)
+                            if (enabled) {
+                                PermissionInspector.requestMediaListenerRebindIfGranted(context)
+                            }
+                        },
+                        onSetScrollTrackingEnabled = { enabled ->
+                            healthViewModel.setScrollTrackingEnabled(enabled)
+                        },
+                        onToggleScrollWatchlistPackage = { pkgName ->
+                            app.prefsStore.toggleScrollWatchlistPackage(pkgName)
+                        },
+                        onSetScrollThresholdMin = { mins ->
+                            app.prefsStore.setScrollLongSessionThresholdMin(mins)
+                        },
+                        onSetUpdateMainChannel = { enabled ->
+                            app.prefsStore.setUpdateMainChannel(enabled)
+                        },
+                        onCheckUpdates = { healthViewModel.checkForUpdates() },
+                        onDownloadUpdate = { healthViewModel.downloadAndInstallUpdate() },
+                        onInstallPendingUpdate = { healthViewModel.installPendingApkOrOpenPermission() },
+                        onSaveGithubToken = { token -> healthViewModel.saveGithubUpdateToken(token) },
+                        onOpenReleasesPage = { UpdateDownload.openUrlInBrowser(context, UpdateLogic.RELEASES_PAGE) },
+                        onOpenNotificationSettings = {
                             PermissionInspector.openNotificationListenerSettings(context)
-                        }
-                    },
-                    onBack = { activeTab = KagamiTab.TODAY }
-                )
-                KagamiTab.SYSTEM -> HealthScreen(
-                    state = healthState,
-                    settings = settings,
-                    onSelectPalette = { app.prefsStore.setPalette(it) },
-                    onSetGreyLighting = { app.prefsStore.setUseGreyLighting(it) },
-                    onSetRoundedCorners = { app.prefsStore.setRoundedCorners(it) },
-                    onSetMoodTagsEnabled = { app.prefsStore.setMoodTagsEnabled(it) },
-                    onSetVespianBridgeEnabled = { app.prefsStore.setVespianBridgeEnabled(it) },
-                    onSetMediaTrackingEnabled = { enabled ->
-                        app.prefsStore.setMediaTrackingEnabled(enabled)
-                        if (enabled) {
-                            PermissionInspector.requestMediaListenerRebindIfGranted(context)
-                        }
-                    },
-                    onSetScrollTrackingEnabled = { enabled ->
-                        healthViewModel.setScrollTrackingEnabled(enabled)
-                    },
-                    onToggleScrollWatchlistPackage = { pkgName ->
-                        app.prefsStore.toggleScrollWatchlistPackage(pkgName)
-                    },
-                    onSetScrollThresholdMin = { mins ->
-                        app.prefsStore.setScrollLongSessionThresholdMin(mins)
-                    },
-                    onSetUpdateMainChannel = { enabled ->
-                        app.prefsStore.setUpdateMainChannel(enabled)
-                    },
-                    onCheckUpdates = { healthViewModel.checkForUpdates() },
-                    onDownloadUpdate = { healthViewModel.downloadAndInstallUpdate() },
-                    onInstallPendingUpdate = { healthViewModel.installPendingApkOrOpenPermission() },
-                    onSaveGithubToken = { token -> healthViewModel.saveGithubUpdateToken(token) },
-                    onOpenReleasesPage = { UpdateDownload.openUrlInBrowser(context, UpdateLogic.RELEASES_PAGE) },
-                    onOpenNotificationSettings = {
-                        PermissionInspector.openNotificationListenerSettings(context)
-                    },
-                    onRememberHomeWifi = { healthViewModel.rememberCurrentWifiAsHome() },
-                    onClearHomeWifi = { healthViewModel.clearHomeWifi() },
-                    onPairLan = { healthViewModel.pairWithLanInvite(it) },
-                    onSyncLanNow = { healthViewModel.syncLanNow() },
-                    onUnpairLan = { healthViewModel.unpairLan() },
-                    onSyncVespianNow = { healthViewModel.syncVespianBridgeNow() },
-                    onExportBackup = {
-                        val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                        exportLauncher.launch("kagami_export_$stamp.zip")
-                    },
-                    onImportBackup = {
-                        importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
-                    },
-                    onRunColdArchive = { healthViewModel.runColdArchive() },
-                    onOpenOnboarding = { showOnboarding = true },
-                    onOpenUsageSettings = { PermissionInspector.openUsageAccessSettings(context) },
-                    onRequestBatteryUnrestricted = {
-                        PermissionInspector.requestIgnoreBatteryOptimizations(context)
-                    },
-                    onRequestActivityRecognition = {
-                        activityPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                    },
-                    onOpenAppDetails = { PermissionInspector.openAppDetailsSettings(context) },
-                    onRefreshDiagnostics = { healthViewModel.refresh() },
-                    onRescheduleWorkers = { healthViewModel.rescheduleWorkers() }
-                )
+                        },
+                        onRememberHomeWifi = { healthViewModel.rememberCurrentWifiAsHome() },
+                        onClearHomeWifi = { healthViewModel.clearHomeWifi() },
+                        onPairLan = { healthViewModel.pairWithLanInvite(it) },
+                        onSyncLanNow = { healthViewModel.syncLanNow() },
+                        onUnpairLan = { healthViewModel.unpairLan() },
+                        onSyncVespianNow = { healthViewModel.syncVespianBridgeNow() },
+                        onExportBackup = {
+                            val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                            exportLauncher.launch("kagami_export_$stamp.zip")
+                        },
+                        onImportBackup = {
+                            importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                        },
+                        onRunColdArchive = { healthViewModel.runColdArchive() },
+                        onOpenOnboarding = { showOnboarding = true },
+                        onOpenUsageSettings = { PermissionInspector.openUsageAccessSettings(context) },
+                        onRequestBatteryUnrestricted = {
+                            PermissionInspector.requestIgnoreBatteryOptimizations(context)
+                        },
+                        onRequestActivityRecognition = {
+                            activityPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                        },
+                        onOpenAppDetails = { PermissionInspector.openAppDetailsSettings(context) },
+                        onRefreshDiagnostics = { healthViewModel.refresh() },
+                        onRescheduleWorkers = { healthViewModel.rescheduleWorkers() }
+                    )
+                }
             }
         }
     }
@@ -344,6 +348,7 @@ private fun KagamiBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .heightIn(min = 56.dp)
                 .padding(horizontal = KagamiSpace.sm),
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs),
@@ -357,7 +362,7 @@ private fun KagamiBottomBar(
                         .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(if (selected) colors.panel else colors.background)
-                        .clickable { onSelect(tab) },
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) }),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

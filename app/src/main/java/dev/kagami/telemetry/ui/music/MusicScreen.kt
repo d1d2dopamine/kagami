@@ -61,6 +61,7 @@ fun MusicScreen(
     endDay: LocalDate,
     days: Int,
     onDays: (Int) -> Unit,
+    onSelectPeriodEnd: (LocalDate) -> Unit,
     tracking: Boolean,
     access: Boolean,
     live: MediaSessionLiveState,
@@ -112,6 +113,12 @@ fun MusicScreen(
         return
     }
 
+    // A short loading list would clamp the saved scroll position before the rows arrive.
+    if ((library == null || (!library.failed && result == null)) && list.firstVisibleItemIndex > 0) {
+        Text("Читаем историю…", Modifier.padding(KagamiSpace.edge), color = colors.muted)
+        return
+    }
+
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize(),
@@ -123,19 +130,16 @@ fun MusicScreen(
                 Spacer(Modifier.width(KagamiSpace.sm))
                 PlayerPicker(library?.players.orEmpty(), source, { source = it }, Modifier.weight(1f))
             }
-            if (days > 0) {
-                val range = when (days) {
-                    1 -> endDay.format(shortDate)
-                    else -> endDay.minusDays(days - 1L).format(shortDate) + " — " + endDay.format(shortDate)
-                }
-                Text(range, color = colors.muted, style = type.bodySmall)
-            }
             Spacer(Modifier.height(KagamiSpace.md))
             KagamiSegmentedControl(
                 options = listOf(1 to "день", 7 to "7 дн.", 30 to "30 дн.", 0 to "всё"),
                 selected = days, onSelect = onDays
             )
-            Spacer(Modifier.height(KagamiSpace.lg))
+            if (days > 0) {
+                KagamiPeriodNavigator(endDay, days, onSelectPeriodEnd)
+            } else {
+                Spacer(Modifier.height(KagamiSpace.lg))
+            }
             if (!tracking || !access) {
                 Text(
                     if (!tracking) "Сбор выключен. Сохранённая история доступна."

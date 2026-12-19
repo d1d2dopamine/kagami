@@ -216,20 +216,12 @@ class HomeViewModel(
     }
 
     fun selectDateAndShowDay(date: LocalDate) {
-        val capped = if (date.isAfter(LocalDate.now())) LocalDate.now() else date
-        selectedDateFlow.value = capped
+        selectPeriodEnd(date)
         periodModeFlow.value = HomePeriodMode.DAY
     }
 
-    fun previousDay() {
-        selectedDateFlow.value = selectedDateFlow.value.minusDays(1)
-    }
-
-    fun nextDay() {
-        val next = selectedDateFlow.value.plusDays(1)
-        if (!next.isAfter(LocalDate.now())) {
-            selectedDateFlow.value = next
-        }
+    fun selectPeriodEnd(date: LocalDate) {
+        selectedDateFlow.value = minOf(date, LocalDate.now())
     }
 
     fun refreshLocalState() {

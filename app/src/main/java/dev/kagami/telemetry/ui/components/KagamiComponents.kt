@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +36,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
@@ -240,6 +245,7 @@ fun <T> KagamiSegmentedControl(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .selectableGroup()
             .clip(outerShape)
             .background(colors.panel)
             .border(1.dp, colors.line.copy(alpha = 0.45f), outerShape)
@@ -251,16 +257,17 @@ fun <T> KagamiSegmentedControl(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .heightIn(min = 44.dp)
                     .clip(innerShape)
                     .background(if (isSelected) colors.panelRaised else Color.Transparent)
-                    .clickable { onSelect(value) },
+                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(value) }),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isSelected) colors.ink else colors.muted
+                    textAlign = TextAlign.Center,
+                    color = if (isSelected) colors.accent else colors.muted
                 )
             }
         }

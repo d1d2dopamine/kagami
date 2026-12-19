@@ -241,12 +241,12 @@ private fun KagamiRootApp(
                         val live by MediaSessionLiveRegistry.state.collectAsStateWithLifecycle()
                         val importedTracks by app.favoriteTracksStore.importedTracks.collectAsStateWithLifecycle()
                         var notifAccess by remember {
-                            mutableStateOf(PermissionInspector.hasNotificationListenerAccess(context))
+                            mutableStateOf(PermissionInspector.hasNotificationListenerPermission(context))
                         }
                         DisposableEffect(lifecycleOwner) {
                             val obs = LifecycleEventObserver { _, ev ->
                                 if (ev == Lifecycle.Event.ON_RESUME) {
-                                    notifAccess = PermissionInspector.hasNotificationListenerAccess(context)
+                                    notifAccess = PermissionInspector.hasNotificationListenerPermission(context)
                                 }
                             }
                             lifecycleOwner.lifecycle.addObserver(obs)

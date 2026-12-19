@@ -3,6 +3,7 @@ package dev.kagami.telemetry.data.music
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionMeta
 import dev.kagami.telemetry.collector.PlayedInterval
+import dev.kagami.telemetry.collector.ScrollBehaviorAnalyzer
 import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.MediaSessionEventRow
@@ -13,7 +14,13 @@ import java.util.Locale
 
 enum class TrackOrder { TIME, COUNT, RECENT }
 
-data class ListeningSession(val endMs: Long, val durationMs: Long, val startedHere: Boolean)
+internal const val SOURCE_ALL = "*"
+internal const val SOURCE_VIDEO = ":video"
+internal const val SOURCE_NO_VIDEO = ":other"
+
+data class ListeningSession(
+    val endMs: Long, val durationMs: Long, val startedHere: Boolean, val continues: Boolean = false
+)
 
 data class LibraryTrack(
     val key: String,
@@ -29,13 +36,33 @@ data class LibraryTrack(
     val search = listOf(artist, title, player).joinToString(" ").lowercase(Locale.ROOT)
 }
 
+internal data class LibraryArtist(val key: String, val name: String, val tracks: List<LibraryTrack>) {
+    val totalMs = tracks.sumOf { it.totalMs }
+    val starts = tracks.sumOf { it.starts }
+    val lastMs = tracks.maxOf { it.lastMs }
+}
+
+internal fun rankArtists(tracks: List<LibraryTrack>, order: TrackOrder): List<LibraryArtist> {
+    val artists = tracks.asSequence().filter { it.artist.isNotBlank() }
+        .groupBy { it.artist.trim().lowercase(Locale.ROOT) }
+        .map { (key, rows) -> LibraryArtist(key, rows.first().artist.trim(), rows) }
+    val by = when (order) {
+        TrackOrder.TIME -> compareByDescending<LibraryArtist> { it.totalMs }.thenByDescending { it.starts }
+        TrackOrder.COUNT -> compareByDescending<LibraryArtist> { it.starts }.thenByDescending { it.totalMs }
+        TrackOrder.RECENT -> compareByDescending<LibraryArtist> { it.lastMs }
+    }
+    return artists.sortedWith(by.thenByDescending { it.lastMs }.thenBy { it.key })
+}
+
 data class ListeningLibrary(
     val tracks: List<LibraryTrack>,
     val totalMs: Long,
     val unidentified: Int,
     val archiveErrors: Int,
     val activeDays: Int,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    val hourlyMs: List<Long> = List(24) { 0L },
+    val players: Map<String, String> = emptyMap()
 ) {
     fun select(order: TrackOrder, query: String, likedOnly: Boolean = false): List<LibraryTrack> {
         val words = query.lowercase(Locale.ROOT).split(' ').filter(String::isNotBlank)
@@ -82,19 +109,34 @@ private class Song(val title: String, val artist: String, val player: String) {
 
 internal fun listeningLibrary(
     hot: List<EventEntity>, cold: List<EventEntity>, players: Map<Long, PackageEntity>,
-    archiveErrors: Int, from: Long, until: Long, zone: ZoneId
+    archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL
 ): ListeningLibrary {
     val bySong = mutableMapOf<String, Song>()
     val seen = hashSetOf<Pair<Long, Long?>>()
     val days = mutableSetOf<java.time.LocalDate>()
+    val hourly = LongArray(24)
+    val available = mutableMapOf<String, String>()
     var total = 0L
     var unidentified = 0
     for (row in hot.asSequence() + cold.asSequence()) {
         val ms = row.valInt ?: continue
-        if (row.kind != EventKind.MEDIA_SESSION || ms <= 0 || row.tsMs <= from) continue
+        if (row.kind != EventKind.MEDIA_SESSION || ms !in 1L..43_200_000L || row.tsMs <= from) continue
         if (!seen.add(row.tsMs to row.pkgId)) continue
         val meta = MediaSessionAccumulator.parseMeta(row.metaJson)
         val spans = segments(row.tsMs, ms, meta)
+        val pkg = row.pkgId?.let { players[it] }
+        val player = pkg?.label?.takeIf { it.isNotBlank() } ?: pkg?.pkgName ?: "Неизвестный плеер"
+        val id = pkg?.pkgName ?: ":unknown"
+        val video = ScrollBehaviorAnalyzer.isVideoMediaPackage(pkg?.pkgName)
+        if (spans.none { it.overlap(from, until) > 0L }) continue
+        available[id] = player
+        val included = when (source) {
+            SOURCE_ALL -> true
+            SOURCE_VIDEO -> video
+            SOURCE_NO_VIDEO -> !video
+            else -> source == id
+        }
+        if (!included) continue
         var played = 0L
         var last = 0L
         for (span in spans) {
@@ -102,9 +144,17 @@ internal fun listeningLibrary(
             if (overlap == 0L) continue
             played += overlap
             last = minOf(span.until, until)
-            val date = Instant.ofEpochMilli(maxOf(span.from, from)).atZone(zone).toLocalDate()
-            days += date
-            days += Instant.ofEpochMilli(last - 1).atZone(zone).toLocalDate()
+            var cursor = maxOf(span.from, from)
+            while (cursor < last) {
+                val local = Instant.ofEpochMilli(cursor).atZone(zone)
+                days += local.toLocalDate()
+                // Walking the instant timeline keeps both occurrences of a repeated hour.
+                val boundary = local.withMinute(0).withSecond(0).withNano(0).plusHours(1)
+                    .toInstant().toEpochMilli()
+                val next = if (boundary > cursor) minOf(boundary, last) else last
+                hourly[local.hour] += next - cursor
+                cursor = next
+            }
         }
         if (played == 0L) continue
         total += played
@@ -114,16 +164,15 @@ internal fun listeningLibrary(
             continue
         }
         val artist = meta?.artist?.trim().orEmpty()
-        val pkg = row.pkgId?.let { players[it] }
-        val player = pkg?.label ?: pkg?.pkgName ?: "Неизвестный плеер"
         val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title)
             .joinToString("\u0000").lowercase(Locale.ROOT)
         val song = bySong.getOrPut(key) { Song(title, artist, player) }
         if (meta?.liked == true) song.liked = true
-        song.sessions += ListeningSession(last, played, spans.first().from >= from)
+        song.sessions += ListeningSession(last, played, spans.first().from >= from, row.tsMs > until)
     }
     val tracks = bySong.map { (key, s) ->
         LibraryTrack(key, s.title, s.artist, s.player, s.liked, s.sessions.sortedByDescending { it.endMs })
     }
-    return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size)
+    return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size,
+        hourlyMs = hourly.toList(), players = available.toList().sortedBy { it.second }.toMap())
 }

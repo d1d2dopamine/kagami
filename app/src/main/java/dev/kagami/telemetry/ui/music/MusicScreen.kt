@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +27,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 private val ru = Locale.forLanguageTag("ru")
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", ru)
@@ -41,7 +45,7 @@ private fun number(n: Int, one: String, few: String, many: String): String {
     return "$n $word"
 }
 
-private fun duration(ms: Long): String {
+internal fun duration(ms: Long): String {
     val minutes = ms / 60_000
     val seconds = ms / 1000 % 60
     return when {
@@ -68,17 +72,43 @@ fun MusicScreen(
     var order by rememberSaveable { mutableStateOf(TrackOrder.TIME) }
     var query by rememberSaveable { mutableStateOf("") }
     var liked by rememberSaveable { mutableStateOf(false) }
+    var source by rememberSaveable { mutableStateOf(SOURCE_ALL) }
+    var showArtists by rememberSaveable { mutableStateOf(false) }
+    var artistKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val list = rememberLazyListState()
-    val flow = remember(store, endDay, days, retry) { store.observe(endDay, days) }
+    val artistList = key(artistKey) { rememberLazyListState() }
+    val flow = remember(store, endDay, days, retry) {
+        store.observe(endDay, days, snapshotFlow { source })
+    }
     val library: ListeningLibrary? = key(flow) { flow.collectAsStateWithLifecycle(initialValue = null).value }
-    val tracks = remember(library, order, query, liked) { library?.select(order, query, liked).orEmpty() }
+    val resultsFlow = remember(library) {
+        snapshotFlow { Triple(order, query, liked) }.map { (sort, search, favorites) ->
+            val rows = library?.select(sort, search, favorites).orEmpty()
+            rows to rankArtists(rows, sort)
+        }.flowOn(Dispatchers.Default)
+    }
+    val result = key(resultsFlow) {
+        resultsFlow.collectAsStateWithLifecycle(initialValue = null).value
+    }
+    val tracks = result?.first.orEmpty()
+    val artists = result?.second.orEmpty()
     val detail = selected?.let { id -> library?.tracks?.find { it.key == id } }
-    BackHandler { if (selected != null) selected = null else onBack() }
-    LaunchedEffect(query, order, days, liked) { list.scrollToItem(0) }
+    val artist = artistKey?.let { id -> artists.find { it.key == id } }
+    BackHandler {
+        when {
+            selected != null -> selected = null
+            artistKey != null -> artistKey = null
+            else -> onBack()
+        }
+    }
     if (detail != null) {
         TrackHistory(detail, onBack = { selected = null })
+        return
+    }
+    if (artist != null) {
+        ArtistSongs(artist, order, artistList, onBack = { artistKey = null }, onTrack = { selected = it })
         return
     }
 
@@ -89,9 +119,12 @@ fun MusicScreen(
     ) {
         item(key = "header") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("музыка", Modifier.weight(1f), color = colors.ink, style = type.headlineMedium)
+                Text("музыка", color = colors.ink, style = type.headlineMedium)
+                Spacer(Modifier.width(KagamiSpace.sm))
+                PlayerPicker(library?.players.orEmpty(), source, { source = it }, Modifier.weight(1f))
+            }
+            if (days > 0) {
                 val range = when (days) {
-                    0 -> "за всё время"
                     1 -> endDay.format(shortDate)
                     else -> endDay.minusDays(days - 1L).format(shortDate) + " — " + endDay.format(shortDate)
                 }
@@ -133,9 +166,10 @@ fun MusicScreen(
                     Text(duration(library.totalMs), style = type.displaySmall, color = colors.ink)
                     val summary = listOf(
                         number(library.tracks.size, "трек", "трека", "треков"),
-                        number(library.activeDays, "день", "дня", "дней") + " с музыкой"
+                        number(library.activeDays, "день", "дня", "дней") + " с записями"
                     )
                     Text(summary.joinToString(" · "), style = type.bodyMedium, color = colors.muted)
+                    if (library.totalMs > 0L) MusicHours(library.hourlyMs)
                     if (library.unidentified > 0) {
                         Text("Без названия · " + library.unidentified + ". Учтены только во времени.",
                             color = colors.muted, style = type.bodySmall)
@@ -146,12 +180,22 @@ fun MusicScreen(
                     }
                     Spacer(Modifier.height(KagamiSpace.lg))
                     if (library.tracks.isEmpty()) {
-                        Text("Пока нет треков за этот период. История пополняется после завершения сеанса.",
-                            style = type.bodyMedium, color = colors.muted)
+                        if (source != SOURCE_ALL) {
+                            Text("У выбранного источника нет треков за этот период.", color = colors.muted)
+                            KagamiTextAction("Все плееры", { source = SOURCE_ALL }, color = colors.accent)
+                        } else {
+                            Text("Пока нет треков за этот период. История пополняется после завершения сеанса.",
+                                style = type.bodyMedium, color = colors.muted)
+                        }
                     }
                 }
                 if (library.tracks.isNotEmpty()) {
                     item(key = "filters") {
+                        KagamiSegmentedControl(
+                            listOf(false to "треки", true to "исполнители"),
+                            selected = showArtists, onSelect = { showArtists = it }
+                        )
+                        Spacer(Modifier.height(KagamiSpace.md))
                         OutlinedTextField(
                             value = query, onValueChange = { query = it }, singleLine = true,
                             placeholder = { Text("Трек, исполнитель или плеер", style = type.bodyMedium) },
@@ -174,7 +218,11 @@ fun MusicScreen(
                             selected = order, onSelect = { order = it }
                         )
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(number(tracks.size, "трек", "трека", "треков"), Modifier.weight(1f),
+                            val countLabel = if (showArtists) {
+                                number(artists.size, "исполнитель", "исполнителя", "исполнителей")
+                            } else number(tracks.size, "трек", "трека", "треков")
+                            Text(if (result == null) "Поиск…" else countLabel,
+                                Modifier.weight(1f).padding(vertical = KagamiSpace.sm),
                                 style = type.bodySmall, color = colors.muted)
                             if (liked || library.tracks.any { it.liked }) {
                                 KagamiTextAction(if (liked) "♥ любимые" else "♡ любимые", { liked = !liked },
@@ -182,44 +230,27 @@ fun MusicScreen(
                             }
                         }
                         KagamiDashedRule()
-                        if (tracks.isEmpty()) {
+                        if (result != null && showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
+                            Text("Плеер не указал исполнителя.", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted)
+                        } else if (result != null && tracks.isEmpty()) {
                             Text("Совпадений нет", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted)
                             KagamiTextAction("Сбросить фильтры", { query = ""; liked = false })
                         }
                     }
-                    itemsIndexed(tracks, key = { _, track -> track.key }) { index, track ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { selected = track.key }
-                                .padding(vertical = KagamiSpace.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-                        ) {
-                            Text((index + 1).toString(), style = type.labelLarge,
-                                color = if (index == 0) colors.accent else colors.muted)
-                            Column(Modifier.weight(1f)) {
-                                Text(track.title, style = type.titleMedium, color = colors.ink,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(track.artist.ifBlank { track.player }, style = type.bodySmall,
-                                    color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                val time = duration(track.totalMs)
-                                val count = "× " + track.starts
-                                val main = when (order) {
-                                    TrackOrder.TIME -> time
-                                    TrackOrder.COUNT -> count
-                                    TrackOrder.RECENT -> Instant.ofEpochMilli(track.lastMs - 1)
-                                        .atZone(ZoneId.systemDefault()).format(shortDate)
-                                }
-                                Text(main, style = type.labelLarge, color = colors.ink)
-                                Text(if (order == TrackOrder.TIME) count else time,
-                                    style = type.labelLarge, color = colors.muted)
+                    if (showArtists) {
+                        itemsIndexed(artists, key = { _, a -> "artist:" + a.key }) { index, a ->
+                            RankedRow(index, a.name, number(a.tracks.size, "трек", "трека", "треков"),
+                                a.totalMs, a.starts, a.lastMs, order) {
+                                artistKey = a.key
                             }
                         }
-                        KagamiListDivider(verticalPadding = 0.dp)
+                    } else {
+                        itemsIndexed(tracks, key = { _, track -> track.key }) { index, track ->
+                            TrackRow(index, track, order) { selected = track.key }
+                        }
                     }
                     item {
-                        Text("Запуск учитывается в день начала. Паузы короче 30 с объединяются. Плееры показаны отдельно.",
+                        Text("Запуск учитывается в день начала. Паузы короче 30 с объединяются. Фильтр видео работает по списку приложений. У одного трека в разных плеерах отдельные строки.",
                             Modifier.padding(vertical = KagamiSpace.lg), color = colors.muted, style = type.bodySmall)
                     }
                 }
@@ -234,7 +265,7 @@ private fun TrackHistory(track: LibraryTrack, onBack: () -> Unit) {
     val type = MaterialTheme.typography
     val zone = ZoneId.systemDefault()
     Column(Modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
-        KagamiTextAction("‹ Все треки", onBack, color = colors.accent)
+        KagamiTextAction("‹ Назад", onBack, color = colors.accent)
         LazyColumn {
             item {
                 Text(track.title, style = type.headlineMedium, color = colors.ink)
@@ -243,7 +274,7 @@ private fun TrackHistory(track: LibraryTrack, onBack: () -> Unit) {
                 Text(duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков"),
                     modifier = Modifier.padding(vertical = KagamiSpace.lg),
                     style = type.headlineSmall, color = colors.ink)
-                Text("Окончание сеанса · время в периоде", style = type.bodySmall, color = colors.muted)
+                Text("Конец в выбранном периоде · длительность", style = type.bodySmall, color = colors.muted)
                 KagamiDashedRule()
             }
             itemsIndexed(track.sessions) { _, session ->
@@ -253,10 +284,78 @@ private fun TrackHistory(track: LibraryTrack, onBack: () -> Unit) {
                         Text(Instant.ofEpochMilli(session.endMs).atZone(zone).format(eventDate),
                             color = colors.ink, style = type.bodyMedium)
                         if (!session.startedHere) Text("Начался раньше", color = colors.muted, style = type.bodySmall)
+                        if (session.continues) Text("Продолжился за пределами периода", color = colors.muted, style = type.bodySmall)
                     }
                     Text(duration(session.durationMs), color = colors.ink, style = type.labelLarge)
                 }
                 KagamiListDivider(verticalPadding = 0.dp)
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun RankedRow(
+    index: Int, title: String, subtitle: String, totalMs: Long, starts: Int, lastMs: Long,
+    order: TrackOrder, onClick: () -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    val type = MaterialTheme.typography
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = KagamiSpace.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
+        Text((index + 1).toString(), style = type.labelLarge,
+            color = if (index == 0) colors.accent else colors.muted)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = type.titleMedium, color = colors.ink,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = type.bodySmall, color = colors.muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            val time = duration(totalMs)
+            val count = "× " + starts
+            val main = when (order) {
+                TrackOrder.TIME -> time
+                TrackOrder.COUNT -> count
+                TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
+                    .atZone(ZoneId.systemDefault()).format(shortDate)
+            }
+            Text(main, style = type.labelLarge, color = colors.ink)
+            Text(if (order == TrackOrder.TIME) count else time,
+                style = type.labelLarge, color = colors.muted)
+        }
+    }
+    KagamiListDivider(verticalPadding = 0.dp)
+}
+
+@Composable
+private fun TrackRow(index: Int, track: LibraryTrack, order: TrackOrder, onClick: () -> Unit) {
+    val subtitle = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · ")
+    RankedRow(index, track.title, subtitle, track.totalMs, track.starts, track.lastMs, order, onClick)
+}
+
+@Composable
+private fun ArtistSongs(
+    artist: LibraryArtist, order: TrackOrder, state: LazyListState,
+    onBack: () -> Unit, onTrack: (String) -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    val type = MaterialTheme.typography
+    Column(Modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
+        KagamiTextAction("‹ Исполнители", onBack, color = colors.accent)
+        LazyColumn(state = state) {
+            item {
+                Text(artist.name, style = type.headlineMedium, color = colors.ink)
+                Text(duration(artist.totalMs) + " · " + number(artist.starts, "запуск", "запуска", "запусков"),
+                    Modifier.padding(vertical = KagamiSpace.md), style = type.headlineSmall, color = colors.ink)
+                KagamiDashedRule()
+            }
+            itemsIndexed(artist.tracks, key = { _, track -> track.key }) { index, track ->
+                RankedRow(index, track.title, track.player, track.totalMs, track.starts, track.lastMs, order) {
+                    onTrack(track.key)
+                }
             }
         }
     }

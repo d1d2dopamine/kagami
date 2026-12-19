@@ -7,7 +7,6 @@ import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.KagamiDatabase
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -18,6 +17,7 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.YearMonth
 import java.util.zip.GZIPInputStream
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -47,40 +47,53 @@ internal suspend fun readArchivedSessions(file: File, entry: ArchiveIndexEntity)
 
 private data class Archived(val rows: List<EventEntity>, val errors: Int)
 
-class ListeningStore(
-    database: KagamiDatabase,
-    archiver: ColdArchiver,
-    scope: CoroutineScope
-) {
-    // Changing the search, sort or date must not decompress history again.
-    private val archives = database.archiveIndexDao().observeAll().distinctUntilChanged().map { entries ->
-        val files = archiver.listArchiveFiles().associateBy { it.name }
-        val rows = mutableListOf<EventEntity>()
-        var errors = files.keys.minus(entries.map { it.fileName }.toSet()).size
-        for (entry in entries) {
-            try {
-                rows += readArchivedSessions(files.getValue(entry.fileName), entry)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                errors++
-            }
-        }
-        Archived(rows, errors)
-    }.catch { emit(Archived(emptyList(), 1)) }.flowOn(Dispatchers.IO).shareIn(scope, SharingStarted.WhileSubscribed(5_000L, 0L), replay = 1)
+// Archive names use the device timezone at creation. Use a margin for timezone
+// changes and for sessions whose final timestamp falls in the following month.
+internal fun relevantArchive(month: String, start: LocalDate, end: LocalDate): Boolean {
+    val key = runCatching { YearMonth.parse(month) }.getOrNull() ?: return true
+    return key >= YearMonth.from(start.minusDays(2)) && key <= YearMonth.from(end.plusDays(3))
+}
 
-    private val sessions = database.eventDao()
-        .observeEventsByKindInRange(EventKind.MEDIA_SESSION, 0L, Long.MAX_VALUE)
-        .distinctUntilChanged()
+class ListeningStore(
+    private val database: KagamiDatabase,
+    private val archiver: ColdArchiver
+) {
+    private fun archives(start: LocalDate?, end: LocalDate) = database.archiveIndexDao().observeAll()
+        .distinctUntilChanged().map { entries ->
+            val files = archiver.listArchiveFiles().associateBy { it.name }
+            val rows = mutableListOf<EventEntity>()
+            val missing = files.keys - entries.map { it.fileName }.toSet()
+            var errors = missing.count { name ->
+                start == null || relevantArchive(name.removePrefix("events_").removeSuffix(".jsonl.gz"), start, end)
+            }
+            for (entry in entries) {
+                if (start != null && !relevantArchive(entry.monthKey, start, end)) continue
+                try {
+                    rows += readArchivedSessions(files.getValue(entry.fileName), entry)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    errors++
+                }
+            }
+            Archived(rows, errors)
+        }.catch { emit(Archived(emptyList(), 1)) }.flowOn(Dispatchers.IO)
+
     private val players = database.packageDao().observeAll().distinctUntilChanged()
         .map { rows -> rows.associateBy { it.id } }
 
-    fun observe(endDay: LocalDate, days: Int): Flow<ListeningLibrary> {
+    fun observe(endDay: LocalDate, days: Int, source: Flow<String>): Flow<ListeningLibrary> {
         val zone = ZoneId.systemDefault()
-        val from = if (days == 0) 0L else endDay.minusDays(days - 1L).atStartOfDay(zone).toInstant().toEpochMilli()
+        val start = if (days == 0) null else endDay.minusDays(days - 1L)
+        val from = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: 0L
         val until = if (days == 0) Long.MAX_VALUE else endDay.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        return combine(sessions, archives, players) { hot, cold, packages ->
-            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone)
+        val readUntil = if (days == 0) Long.MAX_VALUE else until + 86_400_000L
+        val sessions = database.eventDao()
+            .observeEventsByKindInRange(EventKind.MEDIA_SESSION, from, readUntil)
+            .distinctUntilChanged()
+        // Source changes reuse the existing database result and decompressed months.
+        return combine(sessions, archives(start, endDay), players, source) { hot, cold, packages, filter ->
+            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter)
         }.flowOn(Dispatchers.Default).catch {
             emit(ListeningLibrary(emptyList(), 0, 0, 0, 0, failed = true))
         }

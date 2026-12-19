@@ -34,7 +34,7 @@ class KagamiApplication : Application() {
     val database: KagamiDatabase by lazy { KagamiDatabase.getInstance(this) }
     val repository: TelemetryRepository by lazy { TelemetryRepository(this, database) }
     val coldArchiver: ColdArchiver by lazy { ColdArchiver(this, database) }
-    val listeningStore by lazy { dev.kagami.telemetry.data.music.ListeningStore(database, coldArchiver, appScope) }
+    val listeningStore by lazy { dev.kagami.telemetry.data.music.ListeningStore(database, coldArchiver) }
     val vespianBridge: VespianBridgeClient by lazy { VespianBridgeClient(this, database) }
     val lanSyncStore: LanSyncStore by lazy { LanSyncStore(this) }
     val lanSyncClient: LanSyncClient by lazy {

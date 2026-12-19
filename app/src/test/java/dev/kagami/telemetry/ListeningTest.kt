@@ -113,6 +113,65 @@ class ListeningTest {
         assertEquals(10_000L, yesterday.totalMs)
         assertEquals(20_000L, today.totalMs)
         assertEquals(30_000L, session.playedMs)
+        assertEquals(10_000L, yesterday.hourlyMs[23])
+        assertEquals(20_000L, today.hourlyMs[0])
         assertEquals(0, today.select(TrackOrder.TIME, "", likedOnly = true).size)
+    }
+
+    @Test fun artistRankingCombinesPlayersAndKeepsRealTrackRows() {
+        val apps = players + (2L to PackageEntity(id = 2L, pkgName = "second", label = "Two"))
+        fun named(name: String?, title: String, end: Long, ms: Long, pkg: Long = 1L) =
+            event(title, end, ms).copy(pkgId = pkg,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta(name, title)))
+        val rows = listOf(
+            named("Anna", "Song", 100_000, 30_000),
+            named(" ANNA ", "Song", 200_000, 10_000, 2),
+            named("Anna", "Live version", 300_000, 30_000),
+            named("Ann", "Other", 400_000, 90_000),
+            named(null, "No artist", 500_000, 60_000)
+        )
+        val library = listeningLibrary(rows, emptyList(), apps, 0, midnight, Long.MAX_VALUE, ZoneOffset.UTC)
+        val ranked = rankArtists(library.tracks, TrackOrder.COUNT)
+        assertEquals(2, ranked.size)
+        assertEquals(3, ranked.first().starts)
+        assertEquals(3, ranked.first().tracks.size)
+        assertEquals(70_000L, ranked.first().totalMs)
+        assertEquals("Ann", rankArtists(library.tracks, TrackOrder.TIME).first().name)
+        assertEquals("Ann", rankArtists(library.tracks, TrackOrder.RECENT).first().name)
+    }
+
+    @Test fun playerFilterAlsoChangesTimeUnknownCountAndRhythm() {
+        val apps = players + (2L to PackageEntity(id = 2L, pkgName = "com.google.android.youtube", label = "YT"))
+        val rows = listOf(event("Audio", 3_630_000, 90_000),
+            event("Video", 4_000_000, 60_000).copy(pkgId = 2),
+            event(null, 5_000_000, 30_000).copy(pkgId = 2))
+        fun window(filter: String) = listeningLibrary(rows, emptyList(), apps, 0, midnight, Long.MAX_VALUE,
+            ZoneOffset.UTC, filter)
+        val audio = window(SOURCE_NO_VIDEO)
+        assertEquals(listOf(60_000L, 30_000L), audio.hourlyMs.take(2))
+        assertEquals(0, audio.unidentified)
+        assertEquals(1, window(SOURCE_VIDEO).unidentified)
+        assertEquals(90_000L, window("com.google.android.youtube").totalMs)
+        val all = window(SOURCE_ALL)
+        assertEquals(180_000L, all.hourlyMs.sum())
+        assertEquals(all.totalMs, audio.totalMs + window(SOURCE_VIDEO).totalMs)
+        assertEquals(2, audio.players.size)
+    }
+
+    @Test fun rhythmCoversBothRepeatedHoursAtDaylightSavingBoundary() {
+        val zone = java.time.ZoneId.of("Europe/Berlin")
+        val end = java.time.Instant.parse("2026-10-25T02:00:00Z").toEpochMilli()
+        val row = event("DST", end - midnight, 7_200_000)
+        val all = listeningLibrary(listOf(row), emptyList(), players, 0, 0, Long.MAX_VALUE, zone)
+        assertEquals(7_200_000L, all.hourlyMs[2])
+        assertEquals(all.totalMs, all.hourlyMs.sum())
+    }
+
+    @Test fun archiveWindowKeepsAdjacentMonthAtMidnight() {
+        val first = LocalDate.of(2026, 12, 31)
+        assertTrue(relevantArchive("2027-01", first, first))
+        assertTrue(relevantArchive("2026-12", first, first))
+        assertFalse(relevantArchive("2026-10", first, first))
+        assertTrue(relevantArchive("unexpected", first, first))
     }
 }

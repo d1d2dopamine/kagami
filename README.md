@@ -11,7 +11,10 @@ Kagami is a local-first Android app for reviewing screen time, activity and medi
 
 ## Listening library
 
-Open **Музыка** to browse the history already on this device. Enable recording there to capture new sessions. Search by track, artist or player. Tap a track for its history. The library includes supported video players as well as music apps, keeps players separate and never counts queued items as plays.
+Open **Музыка** to browse the history already on this device. Enable recording there to capture new sessions. Search by track, artist or player. Tap a track for its history. Choose a player in the header or exclude known video apps. This filter uses the player package, so songs in a video app follow that app. Queue entries never count as plays.
+
+- Switch between track and artist rankings. Matching artist names are combined across players. Track rows keep their original player. Tap an artist for the matching tracks, then a track for its sessions.
+- Tap an hour on the listening chart to inspect the time played during that hour across the selected period. The chart and total follow the date and source. Search and favorites narrow the rankings.
 
 - Rank by time, starts or most recent playback. Unknown titles contribute only to total time.
 - Pauses shorter than 30 seconds keep the same session. Only playing time counts. Legacy sessions without interval data use an estimated start time.
@@ -23,6 +26,10 @@ Open **Музыка** to browse the history already on this device. Enable recor
 Kagami requests Internet permission for paired LAN sync and manual GitHub update checks and downloads. No GitHub account or token is needed. The optional main channel follows the rolling prerelease. Signed debug builds are intended for testing.
 
 Backups can contain sensitive activity and listening history. Keep exports private.
+
+## Storage compatibility
+
+Kagami keeps Room schema v1. The [project rules](AGENTS.md) cover storage compatibility. Both workflows compare the generated schema to the [0.7.0 reference](contracts/room-v1.json) before signing the APK.
 
 ## Build and test
 

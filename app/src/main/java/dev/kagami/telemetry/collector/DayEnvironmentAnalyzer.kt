@@ -86,10 +86,10 @@ object DayEnvironmentAnalyzer {
             }
             snap.batteryWattsDeci?.let { deci ->
                 val watts = deci / 10.0
-                if (snap.chargeState != "none" && watts > 0.1) {
-                    chargeWatts += abs(watts)
-                } else if (snap.chargeState == "none" && abs(watts) > 0.1) {
-                    dischargeWatts += abs(watts)
+                when {
+                    snap.chargeState != "none" && watts > 0.1 -> chargeWatts += watts
+                    watts < -0.1 -> dischargeWatts += abs(watts)
+                    snap.chargeState == "none" && watts > 0.1 -> dischargeWatts += watts
                 }
             }
             snap.batteryCycleCount?.takeIf { it > 0 }?.let { c ->

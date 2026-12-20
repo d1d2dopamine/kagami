@@ -95,18 +95,27 @@ class StepCounterReader(
             return StepCollectionResult(0L, null, "timeout")
         }
 
-        val currentBootMs = nowMs - SystemClock.elapsedRealtime()
-        val savedBootMs = metaPrefs.getLong(KEY_BOOT_MS, 0L)
-        val bootChanged = savedBootMs > 0L && abs(currentBootMs - savedBootMs) > BOOT_DRIFT_TOLERANCE_MS
+        val currentElapsedMs = SystemClock.elapsedRealtime()
+        val savedElapsedMs = metaPrefs.getLong(KEY_ELAPSED_MS, 0L)
+        val rebootByElapsed = detectRealReboot(
+            savedElapsedRealtimeMs = savedElapsedMs,
+            currentElapsedRealtimeMs = currentElapsedMs,
+            previousCounter = prev?.lastVal ?: 0L,
+            currentCounter = reading
+        )
 
         val calc = computeStepDelta(
             previousCounter = prev?.lastVal ?: 0L,
             hasBaseline = (prev?.lastTsMs ?: 0L) > 0L,
             currentCounter = reading,
-            bootTimeChanged = bootChanged
+            bootTimeChanged = rebootByElapsed
         )
 
-        metaPrefs.edit().putLong(KEY_BOOT_MS, currentBootMs).apply()
+        val currentBootMs = nowMs - currentElapsedMs
+        metaPrefs.edit()
+            .putLong(KEY_BOOT_MS, currentBootMs)
+            .putLong(KEY_ELAPSED_MS, currentElapsedMs)
+            .apply()
 
         if (calc.delta > 0L) {
             val attributionTs = resolveStepAttributionTimestamp(
@@ -200,8 +209,23 @@ class StepCounterReader(
     companion object {
         private const val PREFS_STEP_META = "kagami_step_meta"
         private const val KEY_BOOT_MS = "last_boot_ts_ms"
+        private const val KEY_ELAPSED_MS = "last_elapsed_realtime_ms"
         private const val READ_TIMEOUT_MS = 4_000L
-        private const val BOOT_DRIFT_TOLERANCE_MS = 60_000L
+
+        /**
+         * Monotonic reboot detector immune to NTP / wall-clock adjustments:
+         * `SystemClock.elapsedRealtime()` only decreases when the kernel actually rebooted.
+         */
+        fun detectRealReboot(
+            savedElapsedRealtimeMs: Long,
+            currentElapsedRealtimeMs: Long,
+            previousCounter: Long,
+            currentCounter: Long
+        ): Boolean {
+            if (currentCounter < previousCounter) return true
+            if (savedElapsedRealtimeMs > 0L && currentElapsedRealtimeMs < savedElapsedRealtimeMs) return true
+            return false
+        }
 
         fun computeStepDelta(
             previousCounter: Long,

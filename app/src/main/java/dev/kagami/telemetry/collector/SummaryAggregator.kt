@@ -153,7 +153,8 @@ class SummaryAggregator(private val database: KagamiDatabase) {
     ): DailyScrollSummary {
         val dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val dayEndMs = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val dayRows = eventDao.getTimelineEventsInRange(dayStartMs, dayEndMs)
+        val extendedRows = eventDao.getTimelineEventsInRange(dayStartMs, dayEndMs + CROSS_MIDNIGHT_TAIL_MS)
+        val dayRows = selectDayRowsWithCrossMidnightTail(extendedRows, dayStartMs, dayEndMs)
         return ScrollBehaviorAnalyzer.analyzeDay(
             dayRows = dayRows,
             dayStartMs = dayStartMs,
@@ -174,14 +175,16 @@ class SummaryAggregator(private val database: KagamiDatabase) {
         val dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
         val dayEndMs = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
         // Include 4 hours from previous evening (20:00..24:00) for accurate sleep-onset estimation
-        val sleepLookbackStartMs = dayStartMs - 4L * 60L * 60L * 1000L
+        // AND up to 12 hours after midnight so sessions spanning 23:xx..00:xx are never lost for `date`.
+        val sleepLookbackStartMs = dayStartMs - 4L * HOUR_MS
 
-        val lookbackRows = eventDao.getTimelineEventsInRange(sleepLookbackStartMs, dayEndMs)
-        val dayRows = lookbackRows.filter { it.tsMs >= dayStartMs }
+        val extendedRows = eventDao.getTimelineEventsInRange(sleepLookbackStartMs, dayEndMs + CROSS_MIDNIGHT_TAIL_MS)
+        val lookbackRows = extendedRows.filter { it.tsMs < dayEndMs }
+        val dayRows = selectDayRowsWithCrossMidnightTail(extendedRows, dayStartMs, dayEndMs)
         if (dayRows.isEmpty()) return
 
         val tzOffsetMin = TelemetryRepository.currentTzOffsetMin(dayStartMs)
-        val hourlies = buildHourlyEntities(dayRows, dayStartMs, tzOffsetMin, nowMs)
+        val hourlies = buildHourlyEntities(date, dayRows, dayStartMs, dayEndMs, zoneId, tzOffsetMin, nowMs)
         val sleep = estimateSleepWindow(lookbackRows, dayStartMs, dayEndMs)
         val daily = buildDailyEntity(date, dayRows, dayStartMs, dayEndMs, tzOffsetMin, sleep, nowMs)
 
@@ -193,9 +196,33 @@ class SummaryAggregator(private val database: KagamiDatabase) {
 
     companion object {
         private const val HOUR_MS = 60L * 60L * 1000L
+        const val CROSS_MIDNIGHT_TAIL_MS = 12L * HOUR_MS
         private const val MIN_SLEEP_GAP_MS = 150L * 60L * 1000L // 2.5 hours
         private const val BRIEF_CHECK_TOLERANCE_MS = 4L * 60L * 1000L
         private const val MAX_SLEEP_WINDOWS_PER_DAY = 3
+
+        /**
+         * Returns all events occurring within `[dayStartMs, dayEndMs)` PLUS any `ACTIVITY_PAUSED`
+         * or `MEDIA_SESSION` event ending after `dayEndMs` whose session interval started before `dayEndMs`,
+         * so cross-midnight sessions (e.g. 23:40..00:20) contribute their exact pre-midnight slice.
+         */
+        fun selectDayRowsWithCrossMidnightTail(
+            rows: List<DayTimelineEventRow>,
+            dayStartMs: Long,
+            dayEndMs: Long
+        ): List<DayTimelineEventRow> {
+            return rows.filter { row ->
+                when {
+                    row.tsMs in dayStartMs until dayEndMs -> true
+                    row.tsMs >= dayEndMs &&
+                        (row.kind == EventKind.ACTIVITY_PAUSED || row.kind == EventKind.MEDIA_SESSION) -> {
+                        val dur = row.valInt ?: 0L
+                        dur > 0L && (row.tsMs - dur) < dayEndMs
+                    }
+                    else -> false
+                }
+            }
+        }
 
         /**
          * Estimates all sleep/rest windows (>= 2.5h without screen/app activity) for [dayStartMs]..[dayEndMs],
@@ -334,6 +361,7 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             val resumedPkgs = ArrayList<Long>()
 
             for (row in dayRows) {
+                val inDay = row.tsMs in dayStartMs until dayEndMs
                 when (row.kind) {
                     EventKind.ACTIVITY_PAUSED -> {
                         val dur = row.valInt ?: 0L
@@ -348,12 +376,12 @@ class SummaryAggregator(private val database: KagamiDatabase) {
                         }
                     }
                     EventKind.ACTIVITY_RESUMED -> {
-                        if (row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
+                        if (inDay && row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
                             resumedPkgs += row.pkgId
                         }
                     }
-                    EventKind.KEYGUARD_HIDDEN -> unlocks++
-                    EventKind.SCREEN_INTERACTIVE -> screenOns++
+                    EventKind.KEYGUARD_HIDDEN -> if (inDay) unlocks++
+                    EventKind.SCREEN_INTERACTIVE -> if (inDay) screenOns++
                 }
             }
 
@@ -386,9 +414,12 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             )
         }
 
-        private fun buildHourlyEntities(
+        internal fun buildHourlyEntities(
+            date: LocalDate,
             dayRows: List<DayTimelineEventRow>,
             dayStartMs: Long,
+            dayEndMs: Long,
+            zoneId: ZoneId,
             tzOffsetMin: Int,
             nowMs: Long
         ): List<HourlySummaryEntity> {
@@ -401,11 +432,12 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             val appSecByHour = Array(24) { HashMap<Long, Long>() }
             val batterySum = IntArray(24)
             val batteryCount = IntArray(24)
-            val dayEndMs = dayStartMs + 24L * HOUR_MS
 
             for (row in dayRows) {
-                val h = ((row.tsMs.coerceIn(dayStartMs, dayEndMs - 1L) - dayStartMs) / HOUR_MS)
-                    .toInt().coerceIn(0, 23)
+                val inDay = row.tsMs in dayStartMs until dayEndMs
+                val h = if (inDay) {
+                    Instant.ofEpochMilli(row.tsMs).atZone(zoneId).hour.coerceIn(0, 23)
+                } else 0
                 when (row.kind) {
                     EventKind.ACTIVITY_PAUSED -> {
                         val dur = row.valInt ?: 0L
@@ -413,9 +445,11 @@ class SummaryAggregator(private val database: KagamiDatabase) {
                             var cursor = (row.tsMs - dur).coerceAtLeast(dayStartMs)
                             val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
                             while (cursor < clampedEnd) {
-                                val bh = ((cursor - dayStartMs) / HOUR_MS).toInt().coerceIn(0, 23)
-                                val bucketEnd = dayStartMs + (bh + 1L) * HOUR_MS
-                                val sliceEnd = minOf(clampedEnd, bucketEnd)
+                                val local = Instant.ofEpochMilli(cursor).atZone(zoneId)
+                                val bh = local.hour.coerceIn(0, 23)
+                                val nextBoundary = local.withMinute(0).withSecond(0).withNano(0)
+                                    .plusHours(1).toInstant().toEpochMilli()
+                                val sliceEnd = if (nextBoundary > cursor) minOf(clampedEnd, nextBoundary) else clampedEnd
                                 val slice = (sliceEnd - cursor).coerceAtLeast(0L)
                                 screenMs[bh] = (screenMs[bh] + slice).coerceAtMost(HOUR_MS)
                                 if (row.pkgId != null && slice > 0L) {
@@ -426,14 +460,17 @@ class SummaryAggregator(private val database: KagamiDatabase) {
                         }
                     }
                     EventKind.ACTIVITY_RESUMED -> {
-                        if (row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
+                        if (inDay && row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
                             resumedByHour[h] += row.pkgId
                         }
                     }
-                    EventKind.KEYGUARD_HIDDEN -> unlocks[h]++
-                    EventKind.SCREEN_INTERACTIVE -> screenOns[h]++
-                    EventKind.STEP_DELTA -> steps[h] += (row.valInt ?: 0L).coerceAtLeast(0L).toInt()
-                    EventKind.DEVICE_SNAPSHOT -> {
+                    EventKind.KEYGUARD_HIDDEN -> if (inDay) unlocks[h]++
+                    EventKind.SCREEN_INTERACTIVE -> if (inDay) screenOns[h]++
+                    EventKind.STEP_DELTA -> if (inDay) steps[h] += (row.valInt ?: 0L).coerceAtLeast(0L).toInt()
+                    EventKind.NOTIFICATION_PULSE -> if (inDay) {
+                        notifications[h] += (row.valInt ?: 1L).coerceAtLeast(1L).toInt()
+                    }
+                    EventKind.DEVICE_SNAPSHOT -> if (inDay) {
                         val pct = (row.valInt ?: -1L).toInt()
                         if (pct in 0..100) {
                             batterySum[h] += pct
@@ -448,8 +485,9 @@ class SummaryAggregator(private val database: KagamiDatabase) {
                 val hasData = screenMs[h] > 0L || unlocks[h] > 0 || screenOns[h] > 0 ||
                     steps[h] > 0 || notifications[h] > 0 || batteryCount[h] > 0
                 if (!hasData) continue
+                val hourStartMs = date.atTime(h, 0).atZone(zoneId).toInstant().toEpochMilli()
                 result += HourlySummaryEntity(
-                    hourStartMs = dayStartMs + h * HOUR_MS,
+                    hourStartMs = hourStartMs,
                     tzOffsetMin = tzOffsetMin,
                     screenTimeMs = screenMs[h],
                     unlockCount = unlocks[h],
@@ -465,7 +503,7 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             return result
         }
 
-        private fun buildDailyEntity(
+        internal fun buildDailyEntity(
             date: LocalDate,
             dayRows: List<DayTimelineEventRow>,
             dayStartMs: Long,
@@ -482,6 +520,7 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             var batCount = 0
 
             for (row in dayRows) {
+                val inDay = row.tsMs in dayStartMs until dayEndMs
                 when (row.kind) {
                     EventKind.ACTIVITY_PAUSED -> {
                         val dur = row.valInt ?: 0L
@@ -494,8 +533,11 @@ class SummaryAggregator(private val database: KagamiDatabase) {
                             }
                         }
                     }
-                    EventKind.STEP_DELTA -> steps += (row.valInt ?: 0L).coerceAtLeast(0L).toInt()
-                    EventKind.DEVICE_SNAPSHOT -> {
+                    EventKind.STEP_DELTA -> if (inDay) steps += (row.valInt ?: 0L).coerceAtLeast(0L).toInt()
+                    EventKind.NOTIFICATION_PULSE -> if (inDay) {
+                        notifications += (row.valInt ?: 1L).coerceAtLeast(1L).toInt()
+                    }
+                    EventKind.DEVICE_SNAPSHOT -> if (inDay) {
                         val pct = (row.valInt ?: -1L).toInt()
                         if (pct in 0..100) {
                             batSum += pct

@@ -102,7 +102,7 @@ interface EventDao {
         SELECT e.ts_ms, e.kind, p.pkg_name
         FROM events e
         LEFT JOIN packages p ON e.pkg_id = p.id
-        WHERE e.ts_ms < :beforeTsMs AND e.kind IN (1, 2, 11, 20)
+        WHERE e.ts_ms < :beforeTsMs AND e.kind IN (1, 2, 11, 12, 20, 21)
         ORDER BY e.ts_ms DESC, e.id DESC
         LIMIT 1
         """

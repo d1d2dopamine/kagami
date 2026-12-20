@@ -121,7 +121,8 @@ fun AnimatedFavoriteHeart(
     liked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 16.dp
+    size: Dp = 16.dp,
+    locked: Boolean = false
 ) {
     val colors = LocalKagamiColors.current
     val scale by animateFloatAsState(
@@ -132,11 +133,15 @@ fun AnimatedFavoriteHeart(
         ),
         label = "fav-heart-pop"
     )
+    val interactive = !(liked && locked)
     Box(
         modifier = modifier
             .size((size + 12.dp).coerceAtLeast(28.dp))
             .clip(kagamiCompactShape())
-            .kagamiTactileClick(pressedScale = 0.84f, onClick = onClick),
+            .then(
+                if (interactive) Modifier.kagamiTactileClick(pressedScale = 0.84f, onClick = onClick)
+                else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
         KagamiGlyphIcon(
@@ -147,7 +152,11 @@ fun AnimatedFavoriteHeart(
                 scaleX = scale
                 scaleY = scale
             },
-            contentDescription = if (liked) "Убрать из любимых" else "Добавить в любимые"
+            contentDescription = when {
+                liked && locked -> "Зафиксировано в любимых"
+                liked -> "Убрать из любимых"
+                else -> "Добавить в любимые"
+            }
         )
     }
 }

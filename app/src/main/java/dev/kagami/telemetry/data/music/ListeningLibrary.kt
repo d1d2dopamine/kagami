@@ -50,7 +50,8 @@ data class LibraryTrack(
     val sessions: List<ListeningSession>,
     val packageName: String = "",
     val playlistAddedAtMs: Long? = null,
-    val playlistAddedApproximate: Boolean = false
+    val playlistAddedApproximate: Boolean = false,
+    val favoriteLocked: Boolean = false
 ) {
     val totalMs = sessions.sumOf { it.durationMs }
     val starts = sessions.count { it.startedHere }
@@ -195,13 +196,15 @@ private class Song(val title: String, val artist: String, val player: String, va
     val sessions = mutableListOf<ListeningSession>()
     val likedTimeline = mutableListOf<Pair<Long, Boolean>>()
     var liked = false
+    var observedMetaLiked = false
 }
 
 internal fun listeningLibrary(
     hot: List<EventEntity>, cold: List<EventEntity>, players: Map<Long, PackageEntity>,
     archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL,
     favoriteKeys: Set<String> = emptySet(),
-    favoriteAddedMap: Map<String, PlaylistAddedInfo> = emptyMap()
+    favoriteAddedMap: Map<String, PlaylistAddedInfo> = emptyMap(),
+    protectedFavoriteKeys: Set<String> = emptySet()
 ): ListeningLibrary {
     val bySong = mutableMapOf<String, Song>()
     val seen = hashSetOf<Pair<Long, Long?>>()
@@ -264,6 +267,7 @@ internal fun listeningLibrary(
         val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty()) }
         val metaLiked = meta?.liked == true
         song.likedTimeline += (last to metaLiked)
+        if (metaLiked) song.observedMetaLiked = true
         if (metaLiked || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
             song.liked = true
         }
@@ -289,6 +293,10 @@ internal fun listeningLibrary(
             storedAdded?.addedAtMs != null -> storedAdded.addedAtMs to storedAdded.approximate
             else -> null to false
         }
+        val locked = s.liked && (
+            s.observedMetaLiked ||
+                FavoriteTracksStore.matchesFavoriteSet(s.artist, s.title, protectedFavoriteKeys)
+            )
         LibraryTrack(
             key = key,
             title = s.title,
@@ -298,7 +306,8 @@ internal fun listeningLibrary(
             sessions = s.sessions.sortedByDescending { it.endMs },
             packageName = s.packageName,
             playlistAddedAtMs = addedMs,
-            playlistAddedApproximate = addedApprox
+            playlistAddedApproximate = addedApprox,
+            favoriteLocked = locked
         )
     }
     return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size,

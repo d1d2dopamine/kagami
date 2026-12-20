@@ -194,7 +194,7 @@ class TelemetryRepository(
         val lookbackStartMs = dayStartMs - 4L * 60L * 60L * 1000L
 
         val baseFlow = combine(
-            eventDao.observeTimelineEventsInRange(lookbackStartMs, dayEndMs),
+            eventDao.observeTimelineEventsInRange(lookbackStartMs, dayEndMs + SummaryAggregator.CROSS_MIDNIGHT_TAIL_MS),
             eventDao.observeAppDurationsInRange(EventKind.ACTIVITY_PAUSED, dayStartMs, dayEndMs),
             moodTagDao.observeInRange(dayStartMs, dayEndMs),
             eventDao.observeLatestByKind(EventKind.DEVICE_SNAPSHOT)
@@ -209,19 +209,43 @@ class TelemetryRepository(
                 .map { clipSessions(it, dayStartMs, dayEndMs) },
             packageDao.observeAll()
         ) { base, snapshotEvents, rawMedia, allPackages ->
-            val dayRows = base.lookbackRows.filter { it.tsMs >= dayStartMs }
+            val sleepLookback = base.lookbackRows.filter { it.tsMs < dayEndMs }
+            val dayRows = SummaryAggregator.selectDayRowsWithCrossMidnightTail(base.lookbackRows, dayStartMs, dayEndMs)
             val attention = SummaryAggregator.computeAttentionMetrics(
                 dayRows = dayRows,
-                lookbackRows = base.lookbackRows,
+                lookbackRows = sleepLookback,
                 dayStartMs = dayStartMs,
                 dayEndMs = dayEndMs
             )
             val steps = dayRows
                 .asSequence()
-                .filter { it.kind == EventKind.STEP_DELTA }
+                .filter { it.kind == EventKind.STEP_DELTA && it.tsMs in dayStartMs until dayEndMs }
                 .sumOf { (it.valInt ?: 0L).coerceAtLeast(0L).toInt() }
-            val filteredApps = base.rawApps
-                .filter { !UsageEventsCollector.isSystemNoisePackage(it.pkgName) }
+            val pkgById = allPackages.associateBy { it.id }
+            val clippedMsByPkg = HashMap<Long, Long>()
+            for (row in dayRows) {
+                if (row.kind != EventKind.ACTIVITY_PAUSED) continue
+                val dur = row.valInt ?: continue
+                val pkgId = row.pkgId ?: continue
+                if (dur <= 0L || UsageEventsCollector.isSystemNoisePackage(row.pkgName)) continue
+                val start = (row.tsMs - dur).coerceAtLeast(dayStartMs)
+                val end = row.tsMs.coerceAtMost(dayEndMs)
+                val slice = (end - start).coerceAtLeast(0L)
+                if (slice > 0L) {
+                    clippedMsByPkg[pkgId] = (clippedMsByPkg[pkgId] ?: 0L) + slice
+                }
+            }
+            val filteredApps = clippedMsByPkg.entries
+                .mapNotNull { (pkgId, totalMs) ->
+                    val pkg = pkgById[pkgId] ?: return@mapNotNull null
+                    AppDurationRow(
+                        pkgId = pkgId,
+                        pkgName = pkg.pkgName,
+                        label = pkg.label ?: fallbackLabel(pkg.pkgName),
+                        totalMs = totalMs
+                    )
+                }
+                .sortedByDescending { it.totalMs }
                 .take(8)
             val parsedSnapshots = snapshotEvents.mapNotNull { ev ->
                 DeviceSnapshotCollector.parseMeta(ev.metaJson)?.let { meta -> ev.tsMs to meta }

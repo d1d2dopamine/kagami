@@ -12,6 +12,7 @@ import dev.kagami.telemetry.data.archive.ColdArchiver
 import dev.kagami.telemetry.data.archive.CompactEventLine
 import dev.kagami.telemetry.data.db.ArchiveIndexEntity
 import dev.kagami.telemetry.data.db.DailySummaryEntity
+import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.HourlySummaryEntity
 import dev.kagami.telemetry.data.db.KagamiDatabase
@@ -188,7 +189,6 @@ class BackupTransferManager(
         val dailySummaries = summaryDao.getAllDaily()
         val hourlySummaries = summaryDao.getAllHourly()
         val moodTags = moodTagDao.getAllOrdered()
-        val hotEvents = eventDao.getAllOrdered()
         val archiveFiles = archiver.listArchiveFiles()
         val archiveIndexByName = archiveIndexDao.getAll().associateBy { it.fileName }
 
@@ -335,30 +335,50 @@ class BackupTransferManager(
             )
         }
 
-        val mediaTracks = MediaTrackExporter.aggregateTracks(hotEvents, packagesById)
-        val mediaTracksBytes = MediaTrackExporter.encodeJsonlBytes(mediaTracks)
-
+        // Stream hot events in bounded pages to avoid OOM on large 90-day databases,
+        // while collecting only MEDIA_SESSION rows for media_tracks.jsonl and exact timestamp bounds.
         val hotEventsTmp = File.createTempFile("kagami_hot_events_", ".jsonl.gz", context.cacheDir)
         try {
+            var hotEventCount = 0
+            var minHotTs: Long? = null
+            var maxHotTs: Long? = null
+            val mediaEvents = ArrayList<EventEntity>()
+
             BufferedWriter(
                 OutputStreamWriter(
                     GZIPOutputStream(BufferedOutputStream(FileOutputStream(hotEventsTmp))),
                     Charsets.UTF_8
                 )
             ).use { writer ->
-                for (ev in hotEvents) {
-                    val compact = CompactEventLine(
-                        t = ev.tsMs,
-                        z = ev.tzOffsetMin,
-                        k = ev.kind,
-                        p = ev.pkgId,
-                        v = ev.valInt,
-                        m = ev.metaJson
-                    )
-                    writer.write(json.encodeToString(CompactEventLine.serializer(), compact))
-                    writer.newLine()
+                var cursorId = 0L
+                while (true) {
+                    val page = eventDao.getEventsAfterId(cursorId, EXPORT_PAGE_SIZE)
+                    if (page.isEmpty()) break
+                    for (ev in page) {
+                        hotEventCount++
+                        if (minHotTs == null || ev.tsMs < minHotTs) minHotTs = ev.tsMs
+                        if (maxHotTs == null || ev.tsMs > maxHotTs) maxHotTs = ev.tsMs
+                        if (ev.kind == EventKind.MEDIA_SESSION) {
+                            mediaEvents += ev
+                        }
+                        val compact = CompactEventLine(
+                            t = ev.tsMs,
+                            z = ev.tzOffsetMin,
+                            k = ev.kind,
+                            p = ev.pkgId,
+                            v = ev.valInt,
+                            m = ev.metaJson
+                        )
+                        writer.write(json.encodeToString(CompactEventLine.serializer(), compact))
+                        writer.newLine()
+                    }
+                    cursorId = page.last().id
+                    if (page.size < EXPORT_PAGE_SIZE) break
                 }
             }
+
+            val mediaTracks = MediaTrackExporter.aggregateTracks(mediaEvents, packagesById)
+            val mediaTracksBytes = MediaTrackExporter.encodeJsonlBytes(mediaTracks)
 
             val vespianBytes = vespianBridge?.readCachedPayloadJson()?.toByteArray(Charsets.UTF_8)
 
@@ -377,10 +397,10 @@ class BackupTransferManager(
                 fileSha256["$ENTRY_ARCHIVE_PREFIX${archiveFile.name}"] = sha256Hex(archiveFile)
             }
 
-            val dateRange = if (hotEvents.isNotEmpty()) {
+            val dateRange = if (minHotTs != null && maxHotTs != null) {
                 ExportDateRangeDto(
-                    fromMs = hotEvents.first().tsMs,
-                    toMs = hotEvents.last().tsMs
+                    fromMs = minHotTs,
+                    toMs = maxHotTs
                 )
             } else {
                 null
@@ -399,8 +419,7 @@ class BackupTransferManager(
                 kindMap = EventKind.kindMap(),
                 fileSha256 = fileSha256
             )
-            val manifestBytes = json.encodeToString(BackupManifestDto.serializer(), manifest)
-                .toByteArray(Charsets.UTF_8)
+            val manifestBytes = encodeManifestJson(manifest).toByteArray(Charsets.UTF_8)
 
             val countingOut = CountingOutputStream(outputStream)
             val zos = ZipOutputStream(BufferedOutputStream(countingOut))
@@ -428,7 +447,7 @@ class BackupTransferManager(
             }
 
             ExportResult(
-                totalEvents = hotEvents.size + archivedEventCount,
+                totalEvents = hotEventCount + archivedEventCount,
                 dailySummaries = dailySummaries.size,
                 archiveFiles = archiveFiles.size,
                 bytesWritten = countingOut.bytesWritten
@@ -563,19 +582,18 @@ class BackupTransferManager(
                 zis.closeEntry()
             }
 
-            manifest?.fileSha256?.forEach { (entryName, expectedSha) ->
-                val actualSha = actualChecksums[entryName]
-                if (actualSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
-                    throw IllegalStateException("Checksum mismatch for $entryName")
-                }
+            manifest?.fileSha256?.let { expectedMap ->
+                verifyManifestChecksums(expectedMap, actualChecksums)
             }
 
             val pkgIdToName = HashMap<Long, String>(packages.size)
+            val oldToNewPkgId = HashMap<Long, Long>(packages.size)
             if (packages.isNotEmpty()) {
                 database.withTransaction {
                     for (pkg in packages) {
                         pkgIdToName[pkg.id] = pkg.pkgName
-                        if (packageDao.findByName(pkg.pkgName) == null) {
+                        var local = packageDao.findByName(pkg.pkgName)
+                        if (local == null) {
                             packageDao.insertIgnore(
                                 PackageEntity(
                                     pkgName = pkg.pkgName,
@@ -583,6 +601,10 @@ class BackupTransferManager(
                                     category = pkg.category
                                 )
                             )
+                            local = packageDao.findByName(pkg.pkgName)
+                        }
+                        if (local != null) {
+                            oldToNewPkgId[pkg.id] = local.id
                         }
                     }
                 }
@@ -636,7 +658,7 @@ class BackupTransferManager(
                             steps = d.steps,
                             sleepStartMs = d.sleepStartMs,
                             sleepEndMs = d.sleepEndMs,
-                            topAppsJson = d.topAppsJson,
+                            topAppsJson = remapTopAppsJson(d.topAppsJson, oldToNewPkgId),
                             avgBatteryPct = d.avgBatteryPct,
                             notificationCount = d.notificationCount,
                             updatedTsMs = d.updatedTsMs
@@ -656,7 +678,7 @@ class BackupTransferManager(
                             screenOnCount = h.screenOnCount,
                             appSwitchCount = h.appSwitchCount,
                             steps = h.steps,
-                            topAppsJson = h.topAppsJson,
+                            topAppsJson = remapTopAppsJson(h.topAppsJson, oldToNewPkgId),
                             avgBatteryPct = h.avgBatteryPct,
                             notificationCount = h.notificationCount,
                             updatedTsMs = h.updatedTsMs
@@ -704,9 +726,18 @@ class BackupTransferManager(
                     }
 
                     val existingIndex = archiveIndexDao.find(monthKey)
+                    val needsPkgRemap = oldToNewPkgId.any { (oldId, newId) -> oldId != newId }
                     if (!destFile.exists()) {
-                        val lineCount = countGzipLines(staged.tempFile)
-                        moveAtomically(staged.tempFile, destFile)
+                        val (lineCount, finalSha) = if (needsPkgRemap) {
+                            val remappedTmp = File(stagingDir, "${staged.fileName}.remap")
+                            val count = remapGzipArchivePkgIds(staged.tempFile, remappedTmp, oldToNewPkgId)
+                            moveAtomically(remappedTmp, destFile)
+                            count to sha256Hex(destFile)
+                        } else {
+                            val count = countGzipLines(staged.tempFile)
+                            moveAtomically(staged.tempFile, destFile)
+                            count to staged.sha256
+                        }
                         if (existingIndex == null) {
                             archiveIndexDao.upsert(
                                 ArchiveIndexEntity(
@@ -714,7 +745,7 @@ class BackupTransferManager(
                                     fileName = staged.fileName,
                                     eventCount = lineCount,
                                     sizeBytes = destFile.length(),
-                                    sha256 = staged.sha256,
+                                    sha256 = finalSha,
                                     createdTsMs = nowMs
                                 )
                             )
@@ -893,6 +924,35 @@ class BackupTransferManager(
         return entryRead
     }
 
+    private fun remapGzipArchivePkgIds(
+        source: File,
+        dest: File,
+        oldToNewPkgId: Map<Long, Long>
+    ): Int {
+        var count = 0
+        BufferedReader(
+            InputStreamReader(GZIPInputStream(BufferedInputStream(FileInputStream(source))), Charsets.UTF_8)
+        ).use { reader ->
+            BufferedWriter(
+                OutputStreamWriter(GZIPOutputStream(BufferedOutputStream(FileOutputStream(dest))), Charsets.UTF_8)
+            ).use { writer ->
+                while (true) {
+                    val raw = reader.readLine() ?: break
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty()) continue
+                    val parsed = json.decodeFromString(CompactEventLine.serializer(), trimmed)
+                    val remapped = if (parsed.p != null) {
+                        parsed.copy(p = oldToNewPkgId[parsed.p] ?: parsed.p)
+                    } else parsed
+                    writer.write(json.encodeToString(CompactEventLine.serializer(), remapped))
+                    writer.newLine()
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
     private fun countGzipLines(file: File): Int {
         var count = 0
         BufferedReader(
@@ -970,6 +1030,52 @@ class BackupTransferManager(
         private const val SCHEMA_VERSION = 1
         private const val APP_NAME = "kagami"
         private const val BUFFER_SIZE = 16 * 1024
+        private const val EXPORT_PAGE_SIZE = 2_000
+
+        @OptIn(ExperimentalSerializationApi::class)
+        private val manifestJson = Json {
+            encodeDefaults = true
+            explicitNulls = false
+            ignoreUnknownKeys = true
+        }
+
+        private val TOP_APPS_PAIR_REGEX = Regex(""""(\d+)"\s*:\s*(\d+)""")
+
+        internal fun encodeManifestJson(manifest: BackupManifestDto): String {
+            return manifestJson.encodeToString(BackupManifestDto.serializer(), manifest)
+        }
+
+        internal fun verifyManifestChecksums(
+            expectedSha256: Map<String, String>,
+            actualSha256: Map<String, String>
+        ) {
+            for ((entryName, expectedSha) in expectedSha256) {
+                val actualSha = actualSha256[entryName]
+                    ?: throw IllegalStateException("Missing required archive entry: $entryName")
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    throw IllegalStateException("Checksum mismatch for $entryName")
+                }
+            }
+        }
+
+        internal fun remapTopAppsJson(
+            rawJson: String,
+            oldToNewPkgId: Map<Long, Long>
+        ): String {
+            if (oldToNewPkgId.isEmpty() || rawJson.isBlank() || rawJson == "{}") return rawJson
+            val matches = TOP_APPS_PAIR_REGEX.findAll(rawJson).toList()
+            if (matches.isEmpty()) return rawJson
+            val merged = LinkedHashMap<Long, Long>()
+            for (m in matches) {
+                val oldId = m.groupValues[1].toLongOrNull() ?: continue
+                val sec = m.groupValues[2].toLongOrNull() ?: continue
+                val newId = oldToNewPkgId[oldId] ?: oldId
+                merged[newId] = (merged[newId] ?: 0L) + sec
+            }
+            return merged.entries
+                .sortedByDescending { it.value }
+                .joinToString(prefix = "{", postfix = "}") { (id, sec) -> "\"$id\":$sec" }
+        }
 
         private const val ENTRY_MANIFEST = "manifest.json"
         private const val ENTRY_PACKAGES = "packages.json"

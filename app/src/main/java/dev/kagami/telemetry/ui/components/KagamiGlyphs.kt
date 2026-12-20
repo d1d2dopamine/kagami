@@ -2,54 +2,34 @@ package dev.kagami.telemetry.ui.components
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
-import androidx.compose.material.icons.outlined.BatteryStd
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Speaker
-import androidx.compose.material.icons.outlined.SportsEsports
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material.icons.outlined.Vibration
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -61,22 +41,31 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Unified 24x24 optical vector icon set backed by official Material Outlined & Rounded icons.
- * Every icon renders strictly monochrome (zero theme-colored blobs) and supports hollow-outline
- * to solid-white active transitions matching Lane's visual language.
+ * Unified 100%-rounded 24x24 optical vector icon set.
+ * Uses Material Rounded vectors (zero sharp Outlined 90° corners) plus optically rounded
+ * hollow outline vectors for inactive bottom-bar icons so hollow -> solid white transitions
+ * stay completely smooth and consistent with Kagami's rounded UI language.
  */
 enum class KagamiGlyph {
     MIRROR,
@@ -127,53 +116,171 @@ enum class KagamiGlyph {
     CHAT_BUBBLE
 }
 
+private val RoundedHomeOutline: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedHomeOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4.2f, 10.6f)
+            lineTo(10.7f, 5.2f)
+            quadTo(12.0f, 4.1f, 13.3f, 5.2f)
+            lineTo(19.8f, 10.6f)
+            moveTo(6.2f, 9.6f)
+            lineTo(6.2f, 17.8f)
+            quadTo(6.2f, 19.6f, 8.0f, 19.6f)
+            lineTo(16.0f, 19.6f)
+            quadTo(17.8f, 19.6f, 17.8f, 17.8f)
+            lineTo(17.8f, 9.6f)
+        }
+    }.build()
+}
+
+private val RoundedMusicOutline: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedMusicOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Smooth rounded square frame (rx=4)
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(7.5f, 3.8f)
+            lineTo(16.5f, 3.8f)
+            quadTo(20.2f, 3.8f, 20.2f, 7.5f)
+            lineTo(20.2f, 16.5f)
+            quadTo(20.2f, 20.2f, 16.5f, 20.2f)
+            lineTo(7.5f, 20.2f)
+            quadTo(3.8f, 20.2f, 3.8f, 16.5f)
+            lineTo(3.8f, 7.5f)
+            quadTo(3.8f, 3.8f, 7.5f, 3.8f)
+            close()
+        }
+        // Rounded musical note stem & flag inside
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.85f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12.2f, 14.6f)
+            lineTo(12.2f, 8.4f)
+            lineTo(15.6f, 8.4f)
+        }
+        // Soft round note head
+        path(
+            fill = SolidColor(Color.White)
+        ) {
+            moveTo(10.5f, 13.0f)
+            arcToRelative(2.1f, 2.1f, 0f, true, false, 0.01f, 0f)
+            close()
+        }
+    }.build()
+}
+
+private val RoundedPersonOutline: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedPersonOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Head circle
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12.0f, 4.4f)
+            arcToRelative(3.6f, 3.6f, 0f, true, true, -0.01f, 0f)
+            close()
+        }
+        // Smooth rounded shoulders capsule
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(5.2f, 19.2f)
+            curveTo(5.2f, 15.8f, 8.2f, 14.1f, 12.0f, 14.1f)
+            curveTo(15.8f, 14.1f, 18.8f, 15.8f, 18.8f, 19.2f)
+            quadTo(18.8f, 19.8f, 17.8f, 19.8f)
+            lineTo(6.2f, 19.8f)
+            quadTo(5.2f, 19.8f, 5.2f, 19.2f)
+            close()
+        }
+    }.build()
+}
+
 @Suppress("DEPRECATION")
 private fun KagamiGlyph.resolveVector(filled: Boolean): ImageVector = when (this) {
-    KagamiGlyph.MIRROR -> if (filled) Icons.Rounded.AutoAwesomeMosaic else Icons.Outlined.AutoAwesomeMosaic
-    KagamiGlyph.RHYTHM, KagamiGlyph.HOME -> if (filled) Icons.Rounded.Home else Icons.Outlined.Home
+    KagamiGlyph.MIRROR -> Icons.Rounded.AutoAwesomeMosaic
+    KagamiGlyph.RHYTHM, KagamiGlyph.HOME -> if (filled) Icons.Rounded.Home else RoundedHomeOutline
     KagamiGlyph.SLIDERS -> Icons.Rounded.Menu
     KagamiGlyph.CHECK -> Icons.Rounded.Check
     KagamiGlyph.CHEVRON_LEFT -> Icons.Rounded.ChevronLeft
     KagamiGlyph.CHEVRON_RIGHT -> Icons.Rounded.ChevronRight
     KagamiGlyph.CHEVRON_DOWN -> Icons.Rounded.KeyboardArrowDown
     KagamiGlyph.MORE_VERT -> Icons.Rounded.MoreVert
-    KagamiGlyph.COPY -> Icons.Outlined.ContentCopy
+    KagamiGlyph.COPY -> Icons.Rounded.ContentCopy
     KagamiGlyph.PLUS -> Icons.Rounded.Add
-    KagamiGlyph.MOON -> if (filled) Icons.Rounded.DarkMode else Icons.Outlined.DarkMode
-    KagamiGlyph.BATTERY -> Icons.Outlined.BatteryStd
+    KagamiGlyph.MOON -> Icons.Rounded.DarkMode
+    KagamiGlyph.BATTERY -> Icons.Rounded.BatteryStd
     KagamiGlyph.CHARGING -> Icons.Rounded.BatteryChargingFull
     KagamiGlyph.WIFI -> Icons.Rounded.Wifi
     KagamiGlyph.CELLULAR -> Icons.Rounded.SignalCellularAlt
     KagamiGlyph.OFFLINE -> Icons.Rounded.WifiOff
-    KagamiGlyph.HEADPHONES -> if (filled) Icons.Rounded.Headphones else Icons.Outlined.Headphones
-    KagamiGlyph.SPEAKER -> if (filled) Icons.Rounded.Speaker else Icons.Outlined.Speaker
-    KagamiGlyph.VOLUME -> Icons.Outlined.VolumeUp
-    KagamiGlyph.VIBRATE -> Icons.Outlined.Vibration
-    KagamiGlyph.SILENT -> Icons.Outlined.VolumeOff
-    KagamiGlyph.OUTSIDE -> if (filled) Icons.Rounded.Explore else Icons.Outlined.Explore
-    KagamiGlyph.BELL -> if (filled) Icons.Rounded.Notifications else Icons.Outlined.Notifications
-    KagamiGlyph.VINYL -> if (filled) Icons.Rounded.LibraryMusic else Icons.Outlined.LibraryMusic
-    KagamiGlyph.PERSON -> if (filled) Icons.Rounded.Person else Icons.Outlined.Person
+    KagamiGlyph.HEADPHONES -> Icons.Rounded.Headphones
+    KagamiGlyph.SPEAKER -> Icons.Rounded.Speaker
+    KagamiGlyph.VOLUME -> Icons.Rounded.VolumeUp
+    KagamiGlyph.VIBRATE -> Icons.Rounded.Vibration
+    KagamiGlyph.SILENT -> Icons.Rounded.VolumeOff
+    KagamiGlyph.OUTSIDE -> Icons.Rounded.Explore
+    KagamiGlyph.BELL -> if (filled) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone
+    KagamiGlyph.VINYL -> if (filled) Icons.Rounded.LibraryMusic else RoundedMusicOutline
+    KagamiGlyph.PERSON -> if (filled) Icons.Rounded.Person else RoundedPersonOutline
     KagamiGlyph.HEART_FILLED -> Icons.Rounded.Favorite
-    KagamiGlyph.HEART_OUTLINE -> Icons.Outlined.FavoriteBorder
+    KagamiGlyph.HEART_OUTLINE -> Icons.Rounded.FavoriteBorder
     KagamiGlyph.REPEAT -> Icons.Rounded.Repeat
     KagamiGlyph.ARROW_RIGHT -> Icons.Rounded.ArrowForward
     KagamiGlyph.CLOSE -> Icons.Rounded.Close
     KagamiGlyph.SEARCH -> Icons.Rounded.Search
-    KagamiGlyph.PALETTE -> if (filled) Icons.Rounded.Palette else Icons.Outlined.Palette
-    KagamiGlyph.EYE_OFF -> if (filled) Icons.Rounded.VisibilityOff else Icons.Outlined.VisibilityOff
-    KagamiGlyph.DATABASE -> if (filled) Icons.Rounded.Storage else Icons.Outlined.Storage
+    KagamiGlyph.PALETTE -> Icons.Rounded.Palette
+    KagamiGlyph.EYE_OFF -> Icons.Rounded.VisibilityOff
+    KagamiGlyph.DATABASE -> Icons.Rounded.Storage
     KagamiGlyph.SYNC_LAN -> Icons.Rounded.Sync
-    KagamiGlyph.MODULES -> Icons.Outlined.Tune
-    KagamiGlyph.SHIELD_KEY -> if (filled) Icons.Rounded.VerifiedUser else Icons.Outlined.VerifiedUser
-    KagamiGlyph.DOWNLOAD -> if (filled) Icons.Rounded.SystemUpdate else Icons.Outlined.SystemUpdate
-    KagamiGlyph.INFO -> if (filled) Icons.Rounded.Info else Icons.Outlined.Info
+    KagamiGlyph.MODULES -> Icons.Rounded.Tune
+    KagamiGlyph.SHIELD_KEY -> Icons.Rounded.VerifiedUser
+    KagamiGlyph.DOWNLOAD -> Icons.Rounded.SystemUpdate
+    KagamiGlyph.INFO -> Icons.Rounded.Info
     KagamiGlyph.FOOTSTEPS -> Icons.Rounded.DirectionsWalk
-    KagamiGlyph.SPARK -> if (filled) Icons.Rounded.Bolt else Icons.Outlined.Bolt
+    KagamiGlyph.SPARK -> Icons.Rounded.Bolt
     KagamiGlyph.PLAY -> Icons.Rounded.PlayArrow
-    KagamiGlyph.GAMEPAD -> if (filled) Icons.Rounded.SportsEsports else Icons.Outlined.SportsEsports
-    KagamiGlyph.GLOBE -> Icons.Outlined.Language
-    KagamiGlyph.CHAT_BUBBLE -> if (filled) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline
+    KagamiGlyph.GAMEPAD -> Icons.Rounded.SportsEsports
+    KagamiGlyph.GLOBE -> Icons.Rounded.Language
+    KagamiGlyph.CHAT_BUBBLE -> if (filled) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline
 }
 
 @Composable

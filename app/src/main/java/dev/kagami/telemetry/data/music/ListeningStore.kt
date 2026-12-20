@@ -94,10 +94,13 @@ class ListeningStore(
             .distinctUntilChanged()
         val favoritesFlow = favoriteTracksStore?.keys ?: flowOf(emptySet())
         val addedDatesFlow = favoriteTracksStore?.addedDates ?: flowOf(emptyMap())
-        val favBundleFlow = combine(favoritesFlow, addedDatesFlow) { keys, dates -> keys to dates }
+        val protectedFlow = favoriteTracksStore?.protectedKeys ?: flowOf(emptySet())
+        val favBundleFlow = combine(favoritesFlow, addedDatesFlow, protectedFlow) { keys, dates, protected ->
+            Triple(keys, dates, protected)
+        }
         // Source changes reuse the existing database result and decompressed months.
-        return combine(sessions, archives(start, endDay), players, source, favBundleFlow) { hot, cold, packages, filter, (favKeys, addedMap) ->
-            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys, addedMap)
+        return combine(sessions, archives(start, endDay), players, source, favBundleFlow) { hot, cold, packages, filter, (favKeys, addedMap, protectedKeys) ->
+            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys, addedMap, protectedKeys)
         }.flowOn(Dispatchers.Default).catch {
             emit(ListeningLibrary(emptyList(), 0, 0, 0, 0, failed = true))
         }

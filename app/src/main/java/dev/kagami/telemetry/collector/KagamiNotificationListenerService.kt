@@ -39,7 +39,13 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private val accumulator = MediaSessionAccumulator()
     private val trackedControllers = ConcurrentHashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private val pauseFlushJobs = ConcurrentHashMap<String, Job>()
-    private val discoveredQueueKeys = ConcurrentHashMap.newKeySet<String>()
+    private val pauseFlushLock = Any()
+    private val discoveredQueueLru = object : LinkedHashMap<String, Unit>(MAX_QUEUE_CACHE_KEYS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean {
+            return size > MAX_QUEUE_CACHE_KEYS
+        }
+    }
+    private val discoveredQueueLock = Any()
     private val lastNotifTsByPkg = ConcurrentHashMap<String, Long>()
 
     private var mediaSessionManager: MediaSessionManager? = null
@@ -150,7 +156,9 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             val removed = trackedControllers.remove(token) ?: continue
             val (controller, callback) = removed
             runCatching { controller.unregisterCallback(callback) }
-            pauseFlushJobs.remove(controller.packageName)?.cancel()
+            synchronized(pauseFlushLock) {
+                pauseFlushJobs.remove(controller.packageName)?.cancel()
+            }
             val completed = accumulator.onSessionRemoved(controller.packageName, nowMs)
             if (completed != null) {
                 persistIfEnabled(completed)
@@ -185,7 +193,9 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 override fun onSessionDestroyed() {
                     val detached = trackedControllers.remove(token)
                     detached?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
-                    pauseFlushJobs.remove(controller.packageName)?.cancel()
+                    synchronized(pauseFlushLock) {
+                        pauseFlushJobs.remove(controller.packageName)?.cancel()
+                    }
                     val completed = accumulator.onSessionRemoved(controller.packageName, System.currentTimeMillis())
                     if (completed != null) {
                         persistIfEnabled(completed)
@@ -252,20 +262,20 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             volumeMax = vol.third
         )
 
-        if (isPlaying || isTerminalStop) {
+        synchronized(pauseFlushLock) {
             pauseFlushJobs.remove(pkg)?.cancel()
-        } else {
-            // Event-driven delayed flush for pauses >= 30s (longer tolerance for transient buffering)
-            pauseFlushJobs.remove(pkg)?.cancel()
-            val delayMs = if (isBuffering) {
-                MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 10_000L
-            } else {
-                MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 400L
-            }
-            pauseFlushJobs[pkg] = scope.launch {
-                delay(delayMs)
-                val expired = accumulator.flushExpiredPaused(System.currentTimeMillis())
-                expired.forEach { persistIfEnabled(it) }
+            if (!isPlaying && !isTerminalStop) {
+                // Event-driven delayed flush for pauses >= 30s (longer tolerance for transient buffering)
+                val delayMs = if (isBuffering) {
+                    MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 10_000L
+                } else {
+                    MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 400L
+                }
+                pauseFlushJobs[pkg] = scope.launch {
+                    delay(delayMs)
+                    val expired = accumulator.flushExpiredPaused(System.currentTimeMillis())
+                    expired.forEach { persistIfEnabled(it) }
+                }
             }
         }
 
@@ -316,10 +326,15 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 scope.launch { app.mediaArtCache.storeIfAbsent(artist, title, pkg, queueBmp) }
             }
             val dedupKey = "$pkg|${artist.orEmpty().lowercase()}|${title.lowercase()}"
-            if (discoveredQueueKeys.size > 4_000) {
-                discoveredQueueKeys.clear()
+            val isNew = synchronized(discoveredQueueLock) {
+                if (discoveredQueueLru.containsKey(dedupKey)) {
+                    false
+                } else {
+                    discoveredQueueLru[dedupKey] = Unit
+                    true
+                }
             }
-            if (discoveredQueueKeys.add(dedupKey)) {
+            if (isNew) {
                 newKeys += dedupKey
                 newItems += MediaSessionMeta(
                     artist = artist,
@@ -341,7 +356,9 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 }
                 app.repository.ingestEventsIdempotent(rows, nowMs)
             }.onFailure {
-                discoveredQueueKeys.removeAll(newKeys.toSet())
+                synchronized(discoveredQueueLock) {
+                    newKeys.forEach { discoveredQueueLru.remove(it) }
+                }
             }
         }
     }
@@ -482,8 +499,10 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private fun teardownMediaSessions() {
         settingsWatchJob?.cancel()
         settingsWatchJob = null
-        pauseFlushJobs.values.forEach { it.cancel() }
-        pauseFlushJobs.clear()
+        synchronized(pauseFlushLock) {
+            pauseFlushJobs.values.forEach { it.cancel() }
+            pauseFlushJobs.clear()
+        }
 
         sessionsChangedListener?.let { listener ->
             runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(listener) }
@@ -505,6 +524,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val QUEUE_RADIUS: Int = 15
         private const val MAX_QUEUE_HARVEST_ITEMS: Int = 30
+        private const val MAX_QUEUE_CACHE_KEYS: Int = 4_000
         private const val NOTIF_PULSE_DEBOUNCE_MS: Long = 5_000L
         private val LIKED_ACTION_KEYWORDS = listOf(
             "unlike",

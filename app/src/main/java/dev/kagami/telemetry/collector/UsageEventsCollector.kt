@@ -101,9 +101,10 @@ class UsageEventsCollector(
                         )
                     }
                     EventKind.SCREEN_NON_INTERACTIVE,
+                    EventKind.KEYGUARD_SHOWN,
                     EventKind.DEVICE_SHUTDOWN -> {
-                        // Close any still-open app session at the exact moment the screen turned off
-                        // instead of discarding its foreground duration.
+                        // Close any still-open app session at the exact moment the screen locked,
+                        // turned off, or shut down instead of discarding its foreground duration.
                         if (activeSessions.isNotEmpty()) {
                             for ((openPkg, startedAt) in activeSessions) {
                                 val duration = computeClampedDurationMs(startedAt, ts)
@@ -120,6 +121,17 @@ class UsageEventsCollector(
                             }
                             activeSessions.clear()
                         }
+                        parsed += RawTelemetryEvent(
+                            tsMs = ts,
+                            tzOffsetMin = TelemetryRepository.currentTzOffsetMin(ts),
+                            kind = mappedKind,
+                            packageName = pkg
+                        )
+                    }
+                    EventKind.DEVICE_STARTUP -> {
+                        // After an unexpected reboot/crash without DEVICE_SHUTDOWN, discard any stale
+                        // pre-reboot open session pointers so powered-off hours are never billed to an app.
+                        activeSessions.clear()
                         parsed += RawTelemetryEvent(
                             tsMs = ts,
                             tzOffsetMin = TelemetryRepository.currentTzOffsetMin(ts),

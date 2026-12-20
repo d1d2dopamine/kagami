@@ -675,10 +675,11 @@ private fun TrackHistory(
                 KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.ink, size = 18.dp)
                 Text("назад", style = type.titleSmall, color = colors.ink, maxLines = 1, softWrap = false)
             }
+            val favInteractive = !(track.liked && track.favoriteLocked)
             Row(
                 modifier = Modifier
                     .clip(kagamiCompactShape())
-                    .clickable(onClick = onToggleFavorite)
+                    .then(if (favInteractive) Modifier.clickable(onClick = onToggleFavorite) else Modifier)
                     .padding(vertical = 8.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -913,7 +914,8 @@ private fun TrackRow(
                 AnimatedFavoriteHeart(
                     liked = track.liked,
                     onClick = onToggleFavorite,
-                    size = 15.dp
+                    size = 15.dp,
+                    locked = track.favoriteLocked
                 )
             }
             if (subtitle.isNotBlank()) {

@@ -7,14 +7,22 @@ import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
 import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
 import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
+import dev.kagami.telemetry.collector.StepCounterReader
+import dev.kagami.telemetry.collector.SummaryAggregator
 import dev.kagami.telemetry.data.db.DayTimelineEventRow
+import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
+import dev.kagami.telemetry.data.db.PackageEntity
+import dev.kagami.telemetry.data.export.BackupManifestDto
+import dev.kagami.telemetry.data.export.BackupTransferManager
+import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.LibraryTrack
 import dev.kagami.telemetry.data.music.ListeningLibrary
 import dev.kagami.telemetry.data.music.ListeningSession
 import dev.kagami.telemetry.data.music.PlaylistImporter
 import dev.kagami.telemetry.data.music.TrackOrder
 import dev.kagami.telemetry.data.music.detectUnlikedToLikedTransitionMs
+import dev.kagami.telemetry.data.music.listeningLibrary
 import dev.kagami.telemetry.data.music.rankArtists
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.home.DayExtraTelemetry
@@ -333,5 +341,155 @@ class V010AnalyticsTest {
         assertEquals(6, KagamiPalettes.size)
         assertTrue(kagamiPaletteSpec("lane").dark.monochrome)
         assertEquals("lane", kagamiPaletteSpec("neutral").id)
+    }
+
+    @Test
+    fun crossMidnightSessionSplitsAccuratelyAndNotificationsAreCounted() {
+        val zone = ZoneOffset.UTC
+        val day1 = LocalDate.of(2026, 12, 19)
+        val day1Start = day1.atStartOfDay(zone).toInstant().toEpochMilli()
+        val day1End = day1.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val day2 = day1.plusDays(1)
+        val day2End = day2.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val min = 60_000L
+
+        // Session 23:40..00:20 (40 min total) -> ended at 00:20 on day2
+        val crossSession = DayTimelineEventRow(
+            tsMs = day1End + 20 * min,
+            kind = EventKind.ACTIVITY_PAUSED,
+            pkgId = 7L,
+            pkgName = "com.example.app",
+            valInt = 40 * min,
+            metaJson = null
+        )
+        val notif1 = DayTimelineEventRow(day1Start + 10 * 3_600_000L, EventKind.NOTIFICATION_PULSE, 7L, "com.example.app", 1L, null)
+        val notif2 = DayTimelineEventRow(day1Start + 10 * 3_600_000L + 5_000L, EventKind.NOTIFICATION_PULSE, 7L, "com.example.app", 1L, null)
+
+        val allRows = listOf(notif1, notif2, crossSession)
+        val day1Rows = SummaryAggregator.selectDayRowsWithCrossMidnightTail(allRows, day1Start, day1End)
+        val day2Rows = SummaryAggregator.selectDayRowsWithCrossMidnightTail(allRows, day1End, day2End)
+
+        val d1Daily = SummaryAggregator.buildDailyEntity(day1, day1Rows, day1Start, day1End, 0, null, day2End)
+        val d2Daily = SummaryAggregator.buildDailyEntity(day2, day2Rows, day1End, day2End, 0, null, day2End)
+        val d1Hourlies = SummaryAggregator.buildHourlyEntities(day1, day1Rows, day1Start, day1End, zone, 0, day2End)
+
+        assertEquals(20 * min, d1Daily.screenTimeMs)
+        assertEquals(20 * min, d2Daily.screenTimeMs)
+        assertEquals(2, d1Daily.notificationCount)
+        assertEquals(0, d2Daily.notificationCount)
+        assertEquals(2, d1Hourlies.first { it.notificationCount > 0 }.notificationCount)
+        assertEquals(20 * min, d1Hourlies.last().screenTimeMs)
+    }
+
+    @Test
+    fun batteryPowerPhysicsAndColorOsFloatBrightnessRescueWorkCorrectly() {
+        // 12 mA idle in uA (12_000 uA at 4000 mV) -> -0.5 W (-5 deci-watts), NOT 48 W!
+        assertEquals(-5, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(12_000, 4_000, isChargingStatus = false))
+        // Legacy OEM mA kernel: 800 mA at 4000 mV -> -3.2 W (-32 deci-watts)
+        assertEquals(-32, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(800, 4_000, isChargingStatus = false))
+        // High-power SuperVOOC charging in uA: 12_000_000 uA at 9000 mV -> +108.0 W (+1080 deci-watts)
+        assertEquals(1080, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(12_000_000, 9_000, isChargingStatus = true))
+
+        // Weak USB plugged in while net discharging (negative watts) -> classified as discharge, not charge!
+        val snap = DeviceSnapshotMeta(
+            batteryPct = 50, chargeState = "usb", tempDeciC = 340, ringerMode = "normal",
+            powerSave = false, brightness = 2000, networkType = "wifi", vpnActive = false,
+            audioOutput = "speaker", batteryWattsDeci = -24
+        )
+        val env = DayEnvironmentAnalyzer.analyze(listOf(1_700_000_000_000L to snap), zoneId = ZoneOffset.UTC)
+        assertNull(env.avgChargeWatts)
+        assertEquals(2.4, env.avgDischargeWatts!!, 0.05)
+
+        // ColorOS stuck rawInt=8191 at maxScale=8191 rescued by floatBrightness=0.25f
+        val rescued = DeviceSnapshotCollector.normalizeBrightness(
+            rawInt = 8191,
+            floatBrightness = 0.25f,
+            systemMax = 8191,
+            mode = "manual"
+        )
+        assertEquals(25, rescued.percent)
+        assertEquals(2048, rescued.raw)
+    }
+
+    @Test
+    fun stepCounterRebootDetectorIgnoresWallClockDrift() {
+        // Normal progression -> no reboot
+        assertTrue(!StepCounterReader.detectRealReboot(100_000L, 500_000L, 1200L, 1350L))
+        // Monotonic elapsedRealtime decreased -> real reboot
+        assertTrue(StepCounterReader.detectRealReboot(500_000L, 12_000L, 1200L, 1500L))
+        // Hardware counter reset -> real reboot
+        assertTrue(StepCounterReader.detectRealReboot(100_000L, 200_000L, 1200L, 40L))
+    }
+
+    @Test
+    fun backupManifestIncludesDefaultsStrictShaChecksAndPkgIdRemapping() {
+        val manifestJson = BackupTransferManager.encodeManifestJson(
+            BackupManifestDto(
+                versionName = "0.14.0",
+                model = "RMX3706",
+                exportedAtMs = 1_700_000_000_000L,
+                fileSha256 = mapOf("packages.json" to "abc")
+            )
+        )
+        assertTrue(manifestJson.contains("\"schemaVersion\":1"))
+        assertTrue(manifestJson.contains("\"app\":\"kagami\""))
+        assertTrue(manifestJson.contains("\"kindMap\""))
+        assertTrue(manifestJson.contains("\"media_session\""))
+
+        // Strict SHA-256 must throw when a manifest-listed file is missing from ZIP
+        var threwMissing = false
+        try {
+            BackupTransferManager.verifyManifestChecksums(
+                expectedSha256 = mapOf("packages.json" to "aaa", "hot_events.jsonl.gz" to "bbb"),
+                actualSha256 = mapOf("packages.json" to "aaa")
+            )
+        } catch (_: IllegalStateException) {
+            threwMissing = true
+        }
+        assertTrue(threwMissing)
+
+        // top_apps_json pkg_id remapping
+        val remapped = BackupTransferManager.remapTopAppsJson("""{"10":300,"20":120}""", mapOf(10L to 42L, 20L to 99L))
+        assertEquals("""{"42":300,"99":120}""", remapped)
+    }
+
+    @Test
+    fun detectedAndImportedFavoritesAreMarkedLockedInListeningLibrary() {
+        val zone = ZoneOffset.UTC
+        val pkg = PackageEntity(id = 1L, pkgName = "com.skiy.lane", label = "Lane")
+        val autoRow = EventEntity(
+            tsMs = 1_700_000_100_000L,
+            tzOffsetMin = 0,
+            kind = EventKind.MEDIA_SESSION,
+            pkgId = 1L,
+            valInt = 180_000L,
+            metaJson = """{"artist":"A","title":"Auto Liked","liked":true}"""
+        )
+        val manualRow = EventEntity(
+            tsMs = 1_700_000_400_000L,
+            tzOffsetMin = 0,
+            kind = EventKind.MEDIA_SESSION,
+            pkgId = 1L,
+            valInt = 180_000L,
+            metaJson = """{"artist":"B","title":"Manual Liked","liked":false}"""
+        )
+        val manualKey = FavoriteTracksStore.canonicalTrackKey("B", "Manual Liked")!!
+        val lib = listeningLibrary(
+            hot = listOf(autoRow, manualRow),
+            cold = emptyList(),
+            players = mapOf(1L to pkg),
+            archiveErrors = 0,
+            from = 0L,
+            until = Long.MAX_VALUE,
+            zone = zone,
+            favoriteKeys = setOf(manualKey),
+            protectedFavoriteKeys = emptySet()
+        )
+        val autoTrack = lib.tracks.first { it.title == "Auto Liked" }
+        val manualTrack = lib.tracks.first { it.title == "Manual Liked" }
+        assertTrue(autoTrack.liked)
+        assertTrue(autoTrack.favoriteLocked)
+        assertTrue(manualTrack.liked)
+        assertTrue(!manualTrack.favoriteLocked)
     }
 }

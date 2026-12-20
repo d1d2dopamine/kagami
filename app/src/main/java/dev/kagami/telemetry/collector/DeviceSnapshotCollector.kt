@@ -61,6 +61,8 @@ data class DeviceSnapshotMeta(
     @SerialName("dnd") val dndActive: Boolean? = null,
     @SerialName("lux") val ambientLux: Int? = null,
     @SerialName("watts") val batteryWattsDeci: Int? = null,
+    @SerialName("cur_ua") val batteryCurrentRaw: Int? = null,
+    @SerialName("volt_mv") val batteryVoltageMv: Int? = null,
     @SerialName("cyc") val batteryCycleCount: Int? = null,
     @SerialName("hz") val displayRefreshHz: Int? = null,
     @SerialName("wifi_mb") val dayWifiMb: Int? = null,
@@ -181,7 +183,8 @@ class DeviceSnapshotCollector(
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val powerSave = powerManager?.isPowerSaveMode == true
 
-        val wattsDeci = readBatteryWattsDeci(batteryIntent)
+        val powerReading = readBatteryPower(batteryIntent)
+        val wattsDeci = powerReading.wattsDeci
         val cycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             batteryIntent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it >= 0 }
         } else null
@@ -213,6 +216,8 @@ class DeviceSnapshotCollector(
             ringVolumePct = ringVolPct,
             dndActive = dndActive,
             batteryWattsDeci = wattsDeci,
+            batteryCurrentRaw = powerReading.currentRaw,
+            batteryVoltageMv = powerReading.voltageMv,
             batteryCycleCount = cycleCount,
             displayRefreshHz = refreshHz,
             dayWifiMb = wifiMb,
@@ -229,17 +234,32 @@ class DeviceSnapshotCollector(
         }.getOrNull()
     }
 
-    private fun readBatteryWattsDeci(batteryIntent: Intent?): Int? {
+    private data class BatteryPowerReading(
+        val wattsDeci: Int?,
+        val currentRaw: Int?,
+        val voltageMv: Int?
+    )
+
+    private fun readBatteryPower(batteryIntent: Intent?): BatteryPowerReading {
         return runCatching {
-            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
-            val currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                ?: return BatteryPowerReading(null, null, null)
+            val currentRaw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
             val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
-            if (voltageMv <= 0 || currentUa == Int.MIN_VALUE || currentUa == 0) return null
-            // Some OEM kernels report mA instead of uA; normalize values with |cur| < 20_000 mA.
-            val currentMa = if (abs(currentUa) > 20_000) currentUa / 1000.0 else currentUa.toDouble()
-            val watts = (abs(currentMa) * voltageMv.toDouble()) / 1_000_000.0
-            if (watts in 0.1..260.0) (watts * 10.0).roundToInt() else null
-        }.getOrNull()
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+                ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+            val isChargingStatus = status == BatteryManager.BATTERY_STATUS_CHARGING
+            val validCurrent = currentRaw.takeIf { it != Int.MIN_VALUE && it != 0 }
+            val validVolt = voltageMv.takeIf { it in 2_000..15_000 }
+            val wattsDeci = if (validCurrent != null && validVolt != null) {
+                computeBatteryPowerDeciWatts(
+                    rawCurrent = validCurrent,
+                    voltageMv = validVolt,
+                    isChargingStatus = isChargingStatus
+                )
+            } else null
+            BatteryPowerReading(wattsDeci, validCurrent, validVolt)
+        }.getOrElse { BatteryPowerReading(null, null, null) }
     }
 
     private fun readTodayTrafficMb(): Pair<Int?, Int?> {
@@ -318,11 +338,22 @@ class DeviceSnapshotCollector(
                 ?: Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
         }.getOrDefault(-1)
 
-        val floatBrt = runCatching {
+        val settingsFloatBrt = runCatching {
             val rawFloatStr = Settings.System.getString(context.contentResolver, "screen_brightness_float")?.trim()
             rawFloatStr?.toFloatOrNull()
                 ?: Settings.System.getFloat(context.contentResolver, "screen_brightness_float", -1f)
         }.getOrDefault(-1f)
+
+        val displayFloatBrt = if (settingsFloatBrt in 0f..1f) {
+            settingsFloatBrt
+        } else {
+            runCatching {
+                val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val method = dm?.javaClass?.getMethod("getBrightness", Int::class.javaPrimitiveType)
+                (method?.invoke(dm, Display.DEFAULT_DISPLAY) as? Number)?.toFloat() ?: -1f
+            }.getOrDefault(-1f)
+        }
+        val floatBrt = if (settingsFloatBrt in 0f..1f) settingsFloatBrt else displayFloatBrt
 
         val mode = runCatching {
             when (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1)) {
@@ -490,6 +521,36 @@ class DeviceSnapshotCollector(
             return false
         }
 
+        /**
+         * Converts kernel `BATTERY_PROPERTY_CURRENT_NOW` + `EXTRA_VOLTAGE` into signed deci-watts:
+         * positive = net charging, negative = net discharging.
+         *
+         * Physics-based unit disambiguation (fixes the old `|cur| <= 20_000` bug where 12 mA idle
+         * current in uA was mistaken for 12 A = 50 W, and SuperVOOC >20 A was divided by 1000):
+         * - Standard Android kernels report microamperes (uA): a real phone draws >= 0.05 W.
+         * - Only if assuming uA implies an unphysically tiny power (< 0.05 W) AND |raw| <= 15_000
+         *   do we interpret raw as milliamperes (mA) from legacy OEM kernels.
+         */
+        fun computeBatteryPowerDeciWatts(
+            rawCurrent: Int,
+            voltageMv: Int,
+            isChargingStatus: Boolean
+        ): Int? {
+            if (rawCurrent == Int.MIN_VALUE || rawCurrent == 0 || voltageMv !in 2_000..15_000) return null
+            val absRaw = abs(rawCurrent.toDouble())
+            val wattsAssumingUa = (absRaw / 1_000_000.0) * (voltageMv.toDouble() / 1_000.0)
+            val watts = if (wattsAssumingUa >= 0.05) {
+                wattsAssumingUa
+            } else if (absRaw <= 15_000.0) {
+                (absRaw / 1_000.0) * (voltageMv.toDouble() / 1_000.0)
+            } else {
+                wattsAssumingUa
+            }
+            if (watts !in 0.05..260.0) return null
+            val deci = (watts * 10.0).roundToInt().coerceAtLeast(1)
+            return if (isChargingStatus) deci else -deci
+        }
+
         fun normalizeBrightness(
             rawInt: Int,
             floatBrightness: Float,
@@ -508,9 +569,12 @@ class DeviceSnapshotCollector(
             val inferredMax = inferBrightnessMax(effectiveInputRaw, systemMax)
 
             val effectiveRaw = when {
-                // If AOSP screen_brightness_float is present and rawInt is missing or stuck at legacy 255,
-                // rescue the true reading from floatBrightness * inferredMax.
-                normalizedFloat && (effectiveInputRaw < 0 || (effectiveInputRaw == 255 && floatBrightness < 0.99f)) && inferredMax != null ->
+                // Whenever AOSP/DisplayManager float brightness in [0.0, 1.0] is available, prefer it
+                // over stale OEM integers (e.g. stuck at 255 or 8191 on ColorOS/realme UI).
+                normalizedFloat && inferredMax != null && (
+                    effectiveInputRaw < 0 ||
+                        ((effectiveInputRaw == 255 || effectiveInputRaw == inferredMax) && floatBrightness < 0.99f)
+                    ) ->
                     (floatBrightness * inferredMax).roundToInt()
                 else -> effectiveInputRaw
             }

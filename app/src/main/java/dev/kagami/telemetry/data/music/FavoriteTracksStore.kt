@@ -44,7 +44,10 @@ class FavoriteTracksStore(context: Context) {
 
     private val manualAddedMeta: MutableMap<String, PlaylistAddedInfo> = loadAddedMeta().toMutableMap()
 
-    private val _keys = MutableStateFlow(computeEffectiveKeys(loadManualKeys(), _importedTracks.value))
+    private val _protectedKeys = MutableStateFlow(computeEffectiveKeys(loadAutoKeys(), _importedTracks.value))
+    val protectedKeys: StateFlow<Set<String>> = _protectedKeys.asStateFlow()
+
+    private val _keys = MutableStateFlow(computeEffectiveKeys(loadManualKeys() + loadAutoKeys(), _importedTracks.value))
     val keys: StateFlow<Set<String>> = _keys.asStateFlow()
 
     private val _addedDates = MutableStateFlow(computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value))
@@ -52,6 +55,9 @@ class FavoriteTracksStore(context: Context) {
 
     private fun loadManualKeys(): Set<String> =
         prefs.getStringSet(KEY_FAVORITES, emptySet()).orEmpty().toSet()
+
+    private fun loadAutoKeys(): Set<String> =
+        prefs.getStringSet(KEY_AUTO_FAVORITES, emptySet()).orEmpty().toSet()
 
     private fun loadImported(): List<ImportedTrack> {
         if (!importedFile.exists() || importedFile.length() <= 0L) return emptyList()
@@ -73,6 +79,15 @@ class FavoriteTracksStore(context: Context) {
     fun isFavorite(artist: String?, title: String?): Boolean {
         val current = _keys.value
         return matchesFavoriteSet(artist, title, current)
+    }
+
+    /**
+     * Returns true when a track was automatically detected as liked by a player (MediaSession)
+     * or imported from the user's playlist. Protected favorites cannot be accidentally unliked
+     * by a stray tap in the list.
+     */
+    fun isProtectedFavorite(artist: String?, title: String?): Boolean {
+        return matchesFavoriteSet(artist, title, _protectedKeys.value)
     }
 
     fun recordObservedUnliked(artist: String?, title: String?) {
@@ -99,12 +114,12 @@ class FavoriteTracksStore(context: Context) {
         val key = canonicalTrackKey(artist, title) ?: return
         observedUnlikedKeys.remove(key)
         primaryArtistTrackKey(artist, title)?.let { observedUnlikedKeys.remove(it) }
-        val manual = loadManualKeys()
+        val auto = loadAutoKeys()
         var changed = false
-        val nextManual = if (key in manual) manual else {
+        val nextAuto = if (key in auto) auto else {
             changed = true
-            val updated = manual + key
-            prefs.edit().putStringSet(KEY_FAVORITES, updated.toSet()).apply()
+            val updated = auto + key
+            prefs.edit().putStringSet(KEY_AUTO_FAVORITES, updated.toSet()).apply()
             updated
         }
         if (addedAtMs != null && addedAtMs > 0L) {
@@ -117,7 +132,8 @@ class FavoriteTracksStore(context: Context) {
             }
         }
         if (changed) {
-            _keys.value = computeEffectiveKeys(nextManual, _importedTracks.value)
+            _protectedKeys.value = computeEffectiveKeys(nextAuto, _importedTracks.value)
+            _keys.value = computeEffectiveKeys(loadManualKeys() + nextAuto, _importedTracks.value)
             _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value)
         }
     }
@@ -126,20 +142,29 @@ class FavoriteTracksStore(context: Context) {
     fun toggleFavorite(
         artist: String?,
         title: String?,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        allowRemoveProtected: Boolean = false
     ): Boolean {
         val key = canonicalTrackKey(artist, title) ?: return false
         val primary = primaryArtistTrackKey(artist, title)
         val manual = loadManualKeys()
+        val auto = loadAutoKeys()
         val effective = _keys.value
         val currentlyLiked = matchesFavoriteSet(artist, title, effective)
         if (currentlyLiked) {
+            if (!allowRemoveProtected && isProtectedFavorite(artist, title)) {
+                // Keep player-detected / imported favorites locked against accidental single taps.
+                return true
+            }
             val nextManual = manual - key - listOfNotNull(primary).toSet()
-            prefs.edit().putStringSet(KEY_FAVORITES, nextManual.toSet()).apply()
+            val nextAuto = auto - key - listOfNotNull(primary).toSet()
+            prefs.edit()
+                .putStringSet(KEY_FAVORITES, nextManual.toSet())
+                .putStringSet(KEY_AUTO_FAVORITES, nextAuto.toSet())
+                .apply()
             val metaRemoved = (manualAddedMeta.remove(key) != null) ||
                 (primary != null && manualAddedMeta.remove(primary) != null)
             if (metaRemoved) persistAddedMeta()
-            // Also remove from imported list if it came from an import
             val remainingImported = _importedTracks.value.filterNot {
                 val k = canonicalTrackKey(it.artist, it.title)
                 val p = primaryArtistTrackKey(it.artist, it.title)
@@ -148,7 +173,8 @@ class FavoriteTracksStore(context: Context) {
             if (remainingImported.size != _importedTracks.value.size) {
                 persistImported(remainingImported)
             }
-            _keys.value = computeEffectiveKeys(nextManual, remainingImported)
+            _protectedKeys.value = computeEffectiveKeys(nextAuto, remainingImported)
+            _keys.value = computeEffectiveKeys(nextManual + nextAuto, remainingImported)
             _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, remainingImported)
             return false
         } else {
@@ -158,7 +184,7 @@ class FavoriteTracksStore(context: Context) {
             prefs.edit().putStringSet(KEY_FAVORITES, nextManual.toSet()).apply()
             manualAddedMeta[key] = PlaylistAddedInfo(addedAtMs = nowMs, approximate = false)
             persistAddedMeta()
-            _keys.value = computeEffectiveKeys(nextManual, _importedTracks.value)
+            _keys.value = computeEffectiveKeys(nextManual + auto, _importedTracks.value)
             _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value)
             return true
         }
@@ -207,7 +233,9 @@ class FavoriteTracksStore(context: Context) {
         }
         if (added > 0 || upgradedDates) {
             persistImported(merged)
-            _keys.value = computeEffectiveKeys(loadManualKeys(), merged)
+            val auto = loadAutoKeys()
+            _protectedKeys.value = computeEffectiveKeys(auto, merged)
+            _keys.value = computeEffectiveKeys(loadManualKeys() + auto, merged)
             _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, merged)
         }
         return added
@@ -216,7 +244,9 @@ class FavoriteTracksStore(context: Context) {
     @Synchronized
     fun clearImported() {
         persistImported(emptyList())
-        _keys.value = computeEffectiveKeys(loadManualKeys(), emptyList())
+        val auto = loadAutoKeys()
+        _protectedKeys.value = computeEffectiveKeys(auto, emptyList())
+        _keys.value = computeEffectiveKeys(loadManualKeys() + auto, emptyList())
         _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, emptyList())
     }
 
@@ -259,6 +289,7 @@ class FavoriteTracksStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "kagami_favorite_tracks"
         private const val KEY_FAVORITES = "favorite_keys"
+        private const val KEY_AUTO_FAVORITES = "auto_favorite_keys"
         private const val IMPORTED_FILE_NAME = "imported_favorites.json"
         private const val ADDED_META_FILE_NAME = "favorite_added_meta.json"
         private val MULTI_SPACE = Regex("""\s+""")

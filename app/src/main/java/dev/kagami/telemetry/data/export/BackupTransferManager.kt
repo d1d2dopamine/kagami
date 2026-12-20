@@ -1074,7 +1074,7 @@ class BackupTransferManager(
             }
             return merged.entries
                 .sortedByDescending { it.value }
-                .joinToString(prefix = "{", postfix = "}") { (id, sec) -> "\"$id\":$sec" }
+                .joinToString(separator = ",", prefix = "{", postfix = "}") { (id, sec) -> "\"$id\":$sec" }
         }
 
         private const val ENTRY_MANIFEST = "manifest.json"

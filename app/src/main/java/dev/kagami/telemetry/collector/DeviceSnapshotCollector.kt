@@ -539,14 +539,14 @@ class DeviceSnapshotCollector(
             if (rawCurrent == Int.MIN_VALUE || rawCurrent == 0 || voltageMv !in 2_000..15_000) return null
             val absRaw = abs(rawCurrent.toDouble())
             val wattsAssumingUa = (absRaw / 1_000_000.0) * (voltageMv.toDouble() / 1_000.0)
-            val watts = if (wattsAssumingUa >= 0.05) {
+            val watts = if (wattsAssumingUa >= 0.02) {
                 wattsAssumingUa
-            } else if (absRaw <= 15_000.0) {
+            } else if (absRaw <= 4_500.0) {
                 (absRaw / 1_000.0) * (voltageMv.toDouble() / 1_000.0)
             } else {
                 wattsAssumingUa
             }
-            if (watts !in 0.05..260.0) return null
+            if (watts !in 0.02..260.0) return null
             val deci = (watts * 10.0).roundToInt().coerceAtLeast(1)
             return if (isChargingStatus) deci else -deci
         }

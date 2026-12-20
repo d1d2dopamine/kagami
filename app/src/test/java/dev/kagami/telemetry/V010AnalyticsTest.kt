@@ -383,8 +383,10 @@ class V010AnalyticsTest {
 
     @Test
     fun batteryPowerPhysicsAndColorOsFloatBrightnessRescueWorkCorrectly() {
-        // 12 mA idle in uA (12_000 uA at 4000 mV) -> -0.5 W (-5 deci-watts), NOT 48 W!
-        assertEquals(-5, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(12_000, 4_000, isChargingStatus = false))
+        // 12 mA idle in uA (12_000 uA at 4000 mV = 0.048 W) -> -0.1 W (-1 deci-watt), NOT 48 W!
+        assertEquals(-1, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(12_000, 4_000, isChargingStatus = false))
+        // 125 mA light use in uA (125_000 uA at 4000 mV = 0.50 W) -> -5 deci-watts
+        assertEquals(-5, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(125_000, 4_000, isChargingStatus = false))
         // Legacy OEM mA kernel: 800 mA at 4000 mV -> -3.2 W (-32 deci-watts)
         assertEquals(-32, DeviceSnapshotCollector.computeBatteryPowerDeciWatts(800, 4_000, isChargingStatus = false))
         // High-power SuperVOOC charging in uA: 12_000_000 uA at 9000 mV -> +108.0 W (+1080 deci-watts)

@@ -48,7 +48,9 @@ data class LibraryTrack(
     val player: String,
     val liked: Boolean,
     val sessions: List<ListeningSession>,
-    val packageName: String = ""
+    val packageName: String = "",
+    val playlistAddedAtMs: Long? = null,
+    val playlistAddedApproximate: Boolean = false
 ) {
     val totalMs = sessions.sumOf { it.durationMs }
     val starts = sessions.count { it.startedHere }
@@ -191,13 +193,15 @@ internal fun clipSessions(rows: List<MediaSessionEventRow>, from: Long, until: L
 
 private class Song(val title: String, val artist: String, val player: String, val packageName: String) {
     val sessions = mutableListOf<ListeningSession>()
+    val likedTimeline = mutableListOf<Pair<Long, Boolean>>()
     var liked = false
 }
 
 internal fun listeningLibrary(
     hot: List<EventEntity>, cold: List<EventEntity>, players: Map<Long, PackageEntity>,
     archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL,
-    favoriteKeys: Set<String> = emptySet()
+    favoriteKeys: Set<String> = emptySet(),
+    favoriteAddedMap: Map<String, PlaylistAddedInfo> = emptyMap()
 ): ListeningLibrary {
     val bySong = mutableMapOf<String, Song>()
     val seen = hashSetOf<Pair<Long, Long?>>()
@@ -258,7 +262,9 @@ internal fun listeningLibrary(
         val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title)
             .joinToString("\u0000").lowercase(Locale.ROOT)
         val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty()) }
-        if (meta?.liked == true || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
+        val metaLiked = meta?.liked == true
+        song.likedTimeline += (last to metaLiked)
+        if (metaLiked || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
             song.liked = true
         }
         song.sessions += ListeningSession(
@@ -272,6 +278,17 @@ internal fun listeningLibrary(
         )
     }
     val tracks = bySong.map { (key, s) ->
+        val storedAdded = FavoriteTracksStore.lookupAddedInfo(s.artist, s.title, favoriteAddedMap)
+        val transitionAddedMs = if (s.liked) {
+            detectUnlikedToLikedTransitionMs(s.likedTimeline)
+        } else null
+        val (addedMs, addedApprox) = when {
+            !s.liked -> null to false
+            storedAdded?.addedAtMs != null && !storedAdded.approximate -> storedAdded.addedAtMs to false
+            transitionAddedMs != null -> transitionAddedMs to false
+            storedAdded?.addedAtMs != null -> storedAdded.addedAtMs to storedAdded.approximate
+            else -> null to false
+        }
         LibraryTrack(
             key = key,
             title = s.title,
@@ -279,9 +296,30 @@ internal fun listeningLibrary(
             player = s.player,
             liked = s.liked,
             sessions = s.sessions.sortedByDescending { it.endMs },
-            packageName = s.packageName
+            packageName = s.packageName,
+            playlistAddedAtMs = addedMs,
+            playlistAddedApproximate = addedApprox
         )
     }
     return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size,
         hourlyMs = hourly.toList(), players = available.toList().sortedBy { it.second }.toMap())
+}
+
+/**
+ * Finds the exact timestamp when a track transitioned from unliked -> liked in recorded
+ * MediaSession history. If a track was already liked on its very first recorded session,
+ * returns null so Kagami stays honest and reports "unknown date".
+ */
+internal fun detectUnlikedToLikedTransitionMs(timeline: List<Pair<Long, Boolean>>): Long? {
+    if (timeline.size < 2) return null
+    val sorted = timeline.sortedBy { it.first }
+    var sawUnliked = false
+    for ((ts, liked) in sorted) {
+        if (!liked) {
+            sawUnliked = true
+        } else if (sawUnliked) {
+            return ts
+        }
+    }
+    return null
 }

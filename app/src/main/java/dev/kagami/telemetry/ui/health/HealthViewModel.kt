@@ -168,9 +168,18 @@ class HealthViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = HealthUiState(profile = profile)
+        started = SharingStarted.WhileSubscribed(120_000L),
+        initialValue = HealthUiState(profile = profile, permissions = permissionsFlow.value)
     )
+
+    private var warmUpJob: kotlinx.coroutines.Job? = null
+
+    fun warmUp() {
+        if (warmUpJob != null) return
+        warmUpJob = viewModelScope.launch {
+            uiState.collect { /* keeps System state warm across tab switches */ }
+        }
+    }
 
     init {
         refresh()

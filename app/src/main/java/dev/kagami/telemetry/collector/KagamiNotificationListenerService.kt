@@ -224,10 +224,18 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val audioOut = currentAudioOutput()
         val vol = readMediaVolume(controller.playbackInfo)
         val detectedLike = detectLikedState(controller.metadata, pb)
-        if (detectedLike) {
-            app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title)
+        val alreadyFav = app.favoriteTracksStore.isFavorite(trackKey.artist, trackKey.title)
+        if (!detectedLike && !alreadyFav) {
+            app.favoriteTracksStore.recordObservedUnliked(trackKey.artist, trackKey.title)
+        } else if (detectedLike) {
+            val transitionTs = if (app.favoriteTracksStore.wasObservedUnliked(trackKey.artist, trackKey.title)) {
+                nowMs
+            } else {
+                null
+            }
+            app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title, addedAtMs = transitionTs)
         }
-        val isLiked = detectedLike || app.favoriteTracksStore.isFavorite(trackKey.artist, trackKey.title)
+        val isLiked = detectedLike || alreadyFav
         cacheArtAsync(app, trackKey.artist, trackKey.title, pkg, controller.metadata)
 
         val completed = accumulator.onPlaybackUpdate(

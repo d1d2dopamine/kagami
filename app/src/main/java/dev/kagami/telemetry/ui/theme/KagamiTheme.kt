@@ -48,15 +48,17 @@ object KagamiSpace {
 }
 
 private fun mixColor(a: Color, b: Color, t: Float): Color = Color(
-    red = a.red + (b.red - a.red) * t,
-    green = a.green + (b.green - a.green) * t,
-    blue = a.blue + (b.blue - a.blue) * t,
+    red = (a.red + (b.red - a.red) * t).coerceIn(0f, 1f),
+    green = (a.green + (b.green - a.green) * t).coerceIn(0f, 1f),
+    blue = (a.blue + (b.blue - a.blue) * t).coerceIn(0f, 1f),
     alpha = 1f
 )
 
 /**
- * Four-colour theme architecture ported directly from ikna.
- * Panel, hairline, and faint ink are mixed from background + ink so every palette stays legible.
+ * Four-colour theme architecture with two tonal modes:
+ * - Vivid OLED palettes (inspired by Lane): pitch-black obsidian canvas, zero grey haze,
+ *   razor-crisp white ink, and saturated luminous accents.
+ * - Classic ikna palettes: calm editorial dark & grey surfaces.
  */
 @Immutable
 data class KagamiColors(
@@ -65,27 +67,192 @@ data class KagamiColors(
     val muted: Color,
     val accent: Color,
     val ok: Color = Color(0xFF7CB88E),
-    val danger: Color = Color(0xFFE17665)
+    val danger: Color = Color(0xFFE17665),
+    val vivid: Boolean = false
 ) {
-    val panel: Color get() = mixColor(background, ink, 0.065f)
-    val panelRaised: Color get() = mixColor(background, ink, 0.11f)
-    val line: Color get() = mixColor(background, ink, 0.24f)
-    val faint: Color get() = mixColor(background, ink, 0.36f)
+    val panel: Color
+        get() = if (vivid) {
+            mixColor(mixColor(background, ink, 0.055f), accent, 0.025f)
+        } else {
+            mixColor(background, ink, 0.065f)
+        }
+    val panelRaised: Color
+        get() = if (vivid) {
+            mixColor(mixColor(background, ink, 0.10f), accent, 0.045f)
+        } else {
+            mixColor(background, ink, 0.11f)
+        }
+    val line: Color
+        get() = if (vivid) {
+            mixColor(background, ink, 0.20f)
+        } else {
+            mixColor(background, ink, 0.24f)
+        }
+    val faint: Color
+        get() = if (vivid) {
+            mixColor(background, ink, 0.34f)
+        } else {
+            mixColor(background, ink, 0.36f)
+        }
 }
 
 data class KagamiPaletteSpec(
     val id: String,
     val nameRu: String,
     val dark: KagamiColors,
-    val grey: KagamiColors
+    val grey: KagamiColors,
+    val vivid: Boolean = false
 ) {
     fun colors(useGrey: Boolean): KagamiColors = if (useGrey) grey else dark
 }
 
 /**
- * All 12 hand-authored palettes from ikna, each with Dark and Grey lightings.
+ * Curated palettes:
+ * - First 6: juicy, zero-grey OLED palettes inspired by Lane's high-contrast pitch-black aesthetic.
+ * - Next 12: classic calm editorial palettes ported from ikna.
  */
 val KagamiPalettes: List<KagamiPaletteSpec> = listOf(
+    // --- Vivid OLED palettes (zero greyness) ---
+    KagamiPaletteSpec(
+        id = "lane",
+        nameRu = "Лейн",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF050507),
+            ink = Color(0xFFFAFAFC),
+            muted = Color(0xFF8F92A1),
+            accent = Color(0xFFFF5E7E),
+            ok = Color(0xFF30E58B),
+            danger = Color(0xFFFF4B68),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF101015),
+            ink = Color(0xFFFAFAFC),
+            muted = Color(0xFF9A9DAE),
+            accent = Color(0xFFFF6E8B),
+            ok = Color(0xFF38EA93),
+            danger = Color(0xFFFF5B76),
+            vivid = true
+        )
+    ),
+    KagamiPaletteSpec(
+        id = "electric",
+        nameRu = "Неон",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF04070D),
+            ink = Color(0xFFF4F9FF),
+            muted = Color(0xFF7E95B8),
+            accent = Color(0xFF2ED0FF),
+            ok = Color(0xFF2FE59B),
+            danger = Color(0xFFFF5470),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF0E1420),
+            ink = Color(0xFFF5FAFF),
+            muted = Color(0xFF8FA6C7),
+            accent = Color(0xFF4BD8FF),
+            ok = Color(0xFF3BEA9F),
+            danger = Color(0xFFFF647D),
+            vivid = true
+        )
+    ),
+    KagamiPaletteSpec(
+        id = "emerald",
+        nameRu = "Изумруд",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF040907),
+            ink = Color(0xFFF3FFF8),
+            muted = Color(0xFF78A690),
+            accent = Color(0xFF22E584),
+            ok = Color(0xFF22E584),
+            danger = Color(0xFFFF576B),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF0D1813),
+            ink = Color(0xFFF4FFF9),
+            muted = Color(0xFF89B5A0),
+            accent = Color(0xFF3AEE93),
+            ok = Color(0xFF3AEE93),
+            danger = Color(0xFFFF6778),
+            vivid = true
+        )
+    ),
+    KagamiPaletteSpec(
+        id = "plasma",
+        nameRu = "Плазма",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF07050C),
+            ink = Color(0xFFF9F5FF),
+            muted = Color(0xFF9688B8),
+            accent = Color(0xFFB46EFF),
+            ok = Color(0xFF30E58B),
+            danger = Color(0xFFFF4E78),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF130F1D),
+            ink = Color(0xFFFAF6FF),
+            muted = Color(0xFFA598C7),
+            accent = Color(0xFFC285FF),
+            ok = Color(0xFF38EA93),
+            danger = Color(0xFFFF5F85),
+            vivid = true
+        )
+    ),
+    KagamiPaletteSpec(
+        id = "solar",
+        nameRu = "Янтарь",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF090604),
+            ink = Color(0xFFFFF9F2),
+            muted = Color(0xFFAC927A),
+            accent = Color(0xFFFF8A2B),
+            ok = Color(0xFF30E58B),
+            danger = Color(0xFFFF4E5B),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF17110C),
+            ink = Color(0xFFFFFBF5),
+            muted = Color(0xFFBA9F88),
+            accent = Color(0xFFFF9A45),
+            ok = Color(0xFF38EA93),
+            danger = Color(0xFFFF5E6A),
+            vivid = true
+        )
+    ),
+    KagamiPaletteSpec(
+        id = "crimson",
+        nameRu = "Рубин",
+        vivid = true,
+        dark = KagamiColors(
+            background = Color(0xFF0A0406),
+            ink = Color(0xFFFFF5F7),
+            muted = Color(0xFFAC828B),
+            accent = Color(0xFFFF3B5C),
+            ok = Color(0xFF30E58B),
+            danger = Color(0xFFFF4D5A),
+            vivid = true
+        ),
+        grey = KagamiColors(
+            background = Color(0xFF190E11),
+            ink = Color(0xFFFFF7F8),
+            muted = Color(0xFFBA929B),
+            accent = Color(0xFFFF526F),
+            ok = Color(0xFF38EA93),
+            danger = Color(0xFFFF5D69),
+            vivid = true
+        )
+    ),
+
+    // --- Classic calm palettes from ikna ---
     KagamiPaletteSpec(
         id = "neutral",
         nameRu = "Кофе",
@@ -296,12 +463,17 @@ fun KagamiTheme(
     val ink by animateColorAsState(target.ink, animSpec, label = "kagami-ink")
     val muted by animateColorAsState(target.muted, animSpec, label = "kagami-muted")
     val accent by animateColorAsState(target.accent, animSpec, label = "kagami-accent")
+    val ok by animateColorAsState(target.ok, animSpec, label = "kagami-ok")
+    val danger by animateColorAsState(target.danger, animSpec, label = "kagami-danger")
 
     val palette = KagamiColors(
         background = bg,
         ink = ink,
         muted = muted,
-        accent = accent
+        accent = accent,
+        ok = ok,
+        danger = danger,
+        vivid = target.vivid
     )
 
     val scheme = remember(palette) {

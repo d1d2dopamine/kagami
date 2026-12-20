@@ -6,12 +6,20 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Serializable
 data class ImportedTrack(
     val artist: String,
-    val title: String
+    val title: String,
+    val addedAtMs: Long? = null,
+    val addedApproximate: Boolean = false
 )
 
 data class PlaylistImportResult(
@@ -74,10 +82,12 @@ object PlaylistImporter {
         val headerCols = splitCsvLine(lines.first()).map { it.trim().lowercase(Locale.ROOT) }
         val artistIdx = headerCols.indexOfFirst { it in ARTIST_HEADERS }
         val titleIdx = headerCols.indexOfFirst { it in TITLE_HEADERS }
+        val dateIdx = headerCols.indexOfFirst { it in DATE_HEADERS }
 
         val hasHeader = artistIdx >= 0 && titleIdx >= 0
         val aCol = if (hasHeader) artistIdx else 0
         val tCol = if (hasHeader) titleIdx else 1
+        val dCol = if (hasHeader && dateIdx >= 0) dateIdx else -1
         val dataLines = if (hasHeader) lines.drop(1) else lines
 
         val out = ArrayList<ImportedTrack>(dataLines.size)
@@ -86,8 +96,9 @@ object PlaylistImporter {
             val cols = splitCsvLine(line)
             val title = cols.getOrNull(tCol)?.trim().orEmpty()
             val artist = cols.getOrNull(aCol)?.trim().orEmpty()
+            val addedAtMs = if (dCol >= 0) parseAddedTimestampMs(cols.getOrNull(dCol)) else null
             if (title.isNotEmpty()) {
-                out += ImportedTrack(artist = artist, title = title)
+                out += ImportedTrack(artist = artist, title = title, addedAtMs = addedAtMs)
             }
         }
         return out
@@ -123,7 +134,35 @@ object PlaylistImporter {
         val title = (obj["title"] ?: obj["track"] ?: obj["name"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         if (title.isEmpty()) return null
         val artist = (obj["artist"] ?: obj["artists"] ?: obj["author"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-        return ImportedTrack(artist = artist, title = title)
+        val rawDate = JSON_DATE_KEYS.firstNotNullOfOrNull { k ->
+            obj[k]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val addedAtMs = parseAddedTimestampMs(rawDate)
+        return ImportedTrack(artist = artist, title = title, addedAtMs = addedAtMs)
+    }
+
+    internal fun parseAddedTimestampMs(raw: String?, zone: ZoneId = ZoneId.systemDefault()): Long? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        text.toLongOrNull()?.let { num ->
+            return when {
+                num in 1_000_000_000_000L..4_999_999_999_999L -> num
+                num in 1_000_000_000L..4_999_999_999L -> num * 1000L
+                else -> null
+            }
+        }
+        runCatching { return Instant.parse(text).toEpochMilli() }
+        runCatching { return OffsetDateTime.parse(text).toInstant().toEpochMilli() }
+        for (fmt in LOCAL_DATETIME_FORMATS) {
+            runCatching {
+                return LocalDateTime.parse(text, fmt).atZone(zone).toInstant().toEpochMilli()
+            }
+        }
+        for (fmt in LOCAL_DATE_FORMATS) {
+            runCatching {
+                return LocalDate.parse(text, fmt).atStartOfDay(zone).toInstant().toEpochMilli()
+            }
+        }
+        return null
     }
 
     private fun parseTextLines(lines: List<String>): List<ImportedTrack> {
@@ -182,18 +221,47 @@ object PlaylistImporter {
     }
 
     private fun dedup(tracks: List<ImportedTrack>): List<ImportedTrack> {
-        val seen = HashSet<String>()
+        val indexByKey = HashMap<String, Int>()
         val out = ArrayList<ImportedTrack>(tracks.size)
         for (t in tracks) {
             val key = FavoriteTracksStore.canonicalTrackKey(t.artist, t.title) ?: continue
-            if (seen.add(key)) {
+            val existingIdx = indexByKey[key]
+            if (existingIdx == null) {
+                indexByKey[key] = out.size
                 out += t
+            } else if (out[existingIdx].addedAtMs == null && t.addedAtMs != null) {
+                out[existingIdx] = out[existingIdx].copy(
+                    addedAtMs = t.addedAtMs,
+                    addedApproximate = t.addedApproximate
+                )
             }
         }
         return out
     }
 
     private val SEPARATORS = listOf(" — ", " – ", " - ", "\t")
-    private val ARTIST_HEADERS = setOf("artist", "artists", "author", "исполнитель", "артист")
-    private val TITLE_HEADERS = setOf("title", "track", "song", "name", "название", "трек")
+    private val ARTIST_HEADERS = setOf("artist", "artists", "artist name(s)", "author", "исполнитель", "артист")
+    private val TITLE_HEADERS = setOf("title", "track", "track name", "song", "name", "название", "трек", "песня")
+    private val DATE_HEADERS = setOf(
+        "added_at", "added at", "addedat", "date_added", "date added", "dateadded",
+        "added", "created_at", "createdat", "date", "timestamp",
+        "дата добавления", "добавлен", "добавлено", "дата"
+    )
+    private val JSON_DATE_KEYS = listOf(
+        "added_at", "addedAt", "date_added", "dateAdded", "added_at_ms", "addedAtMs",
+        "added", "created_at", "createdAt"
+    )
+    private val LOCAL_DATETIME_FORMATS = listOf(
+        DateTimeFormatter.ISO_LOCAL_DATE_TIME,
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
+        DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"),
+        DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+    )
+    private val LOCAL_DATE_FORMATS = listOf(
+        DateTimeFormatter.ISO_LOCAL_DATE,
+        DateTimeFormatter.ofPattern("dd.MM.yyyy"),
+        DateTimeFormatter.ofPattern("dd.MM.yy"),
+        DateTimeFormatter.ofPattern("yyyy/MM/dd")
+    )
 }

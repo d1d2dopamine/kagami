@@ -12,17 +12,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,12 +42,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,9 +57,11 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -73,25 +73,24 @@ import dev.kagami.telemetry.data.prefs.KagamiSettings
 import dev.kagami.telemetry.diagnostics.PermissionInspector
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
-import dev.kagami.telemetry.ui.components.KagamiHairline
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.health.HealthScreen
 import dev.kagami.telemetry.ui.health.HealthViewModel
 import dev.kagami.telemetry.ui.home.HomeScreen
 import dev.kagami.telemetry.ui.home.HomeViewModel
 import dev.kagami.telemetry.ui.music.MusicScreen
+import dev.kagami.telemetry.ui.music.MusicViewModel
 import dev.kagami.telemetry.ui.onboarding.OnboardingScreen
 import dev.kagami.telemetry.ui.profile.ProfileScreen
 import dev.kagami.telemetry.ui.profile.ProfileViewModel
-import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.KagamiTheme
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
-import dev.kagami.telemetry.ui.theme.kagamiControlShape
 import dev.kagami.telemetry.update.UpdateDownload
 import dev.kagami.telemetry.update.UpdateLogic
 import dev.kagami.telemetry.widget.KagamiTodayWidgetUpdater
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -143,15 +142,54 @@ private fun KagamiRootApp(
             app.pcActivityStore
         )
     )
+    val musicViewModel: MusicViewModel = viewModel(
+        factory = MusicViewModel.Factory(app.listeningStore)
+    )
+    val profileViewModel: ProfileViewModel = viewModel(
+        factory = ProfileViewModel.Factory(
+            app.database,
+            app.repository,
+            app.listeningStore,
+            app.favoriteTracksStore,
+            app.pcActivityStore
+        )
+    )
+    val healthViewModel: HealthViewModel = viewModel(
+        factory = HealthViewModel.Factory(
+            context,
+            app.repository,
+            app.coldArchiver,
+            app.backupManager,
+            app.prefsStore,
+            app.lanSyncStore,
+            app.lanSyncClient,
+            app.vespianBridge
+        )
+    )
 
     var showOnboarding by rememberSaveable {
         mutableStateOf(!PermissionInspector.hasUsageStatsPermission(context))
     }
     var activeTab by rememberSaveable { mutableStateOf(KagamiTab.TODAY) }
-    val tabState = rememberSaveableStateHolder()
-    var musicDays by rememberSaveable { mutableStateOf(0) }
-    var musicEnd by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
+    var visitedTabs by remember { mutableStateOf(setOf(activeTab)) }
     var playlistImportFeedback by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab !in visitedTabs) {
+            visitedTabs = visitedTabs + activeTab
+        }
+    }
+
+    // Pre-warm Music, Profile, and System ViewModels right after the first Today frame renders
+    // so switching tabs is instantaneous with zero empty/loading flash.
+    LaunchedEffect(showOnboarding) {
+        if (!showOnboarding) {
+            delay(180L)
+            musicViewModel.warmUp()
+            profileViewModel.warmUp()
+            healthViewModel.warmUp()
+        }
+    }
 
     val playlistImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -231,128 +269,146 @@ private fun KagamiRootApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = {
-                    (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 48 })
-                        .togetherWith(fadeOut(tween(110)))
-                },
-                label = "kagami-tab-switch"
-            ) { currentTab ->
-                tabState.SaveableStateProvider(currentTab.name) {
-                    when (currentTab) {
-                    KagamiTab.TODAY -> {
-                        val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-                        HomeScreen(
-                            state = homeState,
-                            moodTagsEnabled = settings.moodTagsEnabled,
-                            mediaTrackingEnabled = settings.mediaTrackingEnabled,
-                            scrollTrackingEnabled = settings.scrollTrackingEnabled,
-                            onOpenMusic = {
-                                tabState.removeState(KagamiTab.MUSIC.name)
-                                musicDays = 1
-                                musicEnd = homeState.selectedDate.toEpochDay()
-                                activeTab = KagamiTab.MUSIC
-                            },
-                            onCollectNow = { homeViewModel.collectNow() },
-                            onSelectDate = homeViewModel::selectDate,
-                            onOpenOnboarding = { showOnboarding = true },
-                            onSaveMoodTag = { e, a, f, tags, note ->
-                                homeViewModel.saveMoodTag(e, a, f, tags, note)
-                            },
-                            onInspectApp = { pkg, label ->
-                                homeViewModel.analyzeAppDeepDive(pkg, label)
-                            },
-                            onToggleScrollWatchlist = { pkg ->
-                                homeViewModel.toggleScrollWatchlistPackage(pkg)
+            // Keep already-visited tabs alive in a z-ordered stack so switching tabs never
+            // disposes LazyColumn state or flashes a blank frame while recomposing.
+            KagamiTab.entries.forEach { tab ->
+                if (tab !in visitedTabs) return@forEach
+                val isSelected = tab == activeTab
+                val tabAlpha by animateFloatAsState(
+                    targetValue = if (isSelected) 1f else 0f,
+                    animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
+                    label = "tab-alpha-${tab.name}"
+                )
+                val tabOffsetPx by animateFloatAsState(
+                    targetValue = if (isSelected) 0f else 10f,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    label = "tab-offset-${tab.name}"
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (isSelected) 1f else 0f)
+                        .graphicsLayer {
+                            alpha = tabAlpha
+                            translationY = tabOffsetPx
+                        }
+                        .background(colors.background)
+                        .then(
+                            if (isSelected) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                            } else {
+                                Modifier.clearAndSetSemantics {}
                             }
                         )
-                    }
-
-                    KagamiTab.MUSIC -> {
-                        val live by MediaSessionLiveRegistry.state.collectAsStateWithLifecycle()
-                        val importedTracks by app.favoriteTracksStore.importedTracks.collectAsStateWithLifecycle()
-                        var notifAccess by remember {
-                            mutableStateOf(PermissionInspector.hasNotificationListenerPermission(context))
-                        }
-                        DisposableEffect(lifecycleOwner) {
-                            val obs = LifecycleEventObserver { _, ev ->
-                                if (ev == Lifecycle.Event.ON_RESUME) {
-                                    notifAccess = PermissionInspector.hasNotificationListenerPermission(context)
+                ) {
+                    when (tab) {
+                        KagamiTab.TODAY -> {
+                            val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+                            HomeScreen(
+                                state = homeState,
+                                moodTagsEnabled = settings.moodTagsEnabled,
+                                mediaTrackingEnabled = settings.mediaTrackingEnabled,
+                                scrollTrackingEnabled = settings.scrollTrackingEnabled,
+                                onOpenMusic = {
+                                    musicViewModel.openPeriod(days = 1, endDay = homeState.selectedDate)
+                                    activeTab = KagamiTab.MUSIC
+                                },
+                                onCollectNow = { homeViewModel.collectNow() },
+                                onSelectDate = homeViewModel::selectDate,
+                                onOpenOnboarding = { showOnboarding = true },
+                                onSaveMoodTag = { e, a, f, tags, note ->
+                                    homeViewModel.saveMoodTag(e, a, f, tags, note)
+                                },
+                                onInspectApp = { pkg, label ->
+                                    homeViewModel.analyzeAppDeepDive(pkg, label)
+                                },
+                                onToggleScrollWatchlist = { pkg ->
+                                    homeViewModel.toggleScrollWatchlistPackage(pkg)
                                 }
-                            }
-                            lifecycleOwner.lifecycle.addObserver(obs)
-                            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-                        }
-                        MusicScreen(
-                            store = app.listeningStore,
-                            endDay = LocalDate.ofEpochDay(musicEnd),
-                            days = musicDays,
-                            onSelectPeriodEnd = { musicEnd = it.toEpochDay() },
-                            onDays = {
-                                if (musicDays == 0) musicEnd = LocalDate.now().toEpochDay()
-                                musicDays = it
-                            },
-                            tracking = settings.mediaTrackingEnabled,
-                            access = notifAccess,
-                            live = live,
-                            importedTracks = importedTracks,
-                            importFeedback = playlistImportFeedback,
-                            onImportPlaylist = openPlaylistPicker,
-                            onClearImportedPlaylist = {
-                                app.favoriteTracksStore.clearImported()
-                                playlistImportFeedback = "список очищен"
-                            },
-                            onToggleFavorite = { artist, title ->
-                                app.favoriteTracksStore.toggleFavorite(artist, title)
-                            },
-                            onEnable = {
-                                app.prefsStore.setMediaTrackingEnabled(true)
-                                if (notifAccess) {
-                                    PermissionInspector.requestMediaListenerRebindIfGranted(context)
-                                } else {
-                                    PermissionInspector.openNotificationListenerSettings(context)
-                                }
-                            },
-                            onBack = { activeTab = KagamiTab.TODAY }
-                        )
-                    }
-
-                    KagamiTab.PROFILE -> {
-                        val profileViewModel: ProfileViewModel = viewModel(
-                            factory = ProfileViewModel.Factory(
-                                app.database,
-                                app.repository,
-                                app.listeningStore,
-                                app.favoriteTracksStore,
-                                app.pcActivityStore
                             )
-                        )
-                        val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
-                        ProfileScreen(
-                            state = profileState,
-                            onSelectDateFromWeek = { date ->
-                                homeViewModel.selectDate(date)
-                                activeTab = KagamiTab.TODAY
-                            },
-                            onOpenMusic = {
-                                tabState.removeState(KagamiTab.MUSIC.name)
-                                musicDays = 0
-                                musicEnd = LocalDate.now().toEpochDay()
-                                activeTab = KagamiTab.MUSIC
-                            }
-                        )
-                    }
+                        }
 
-                    KagamiTab.SYSTEM -> {
-                        SystemRoute(
-                            app = app,
-                            settings = settings,
-                            onOpenOnboarding = { showOnboarding = true },
-                            onImportPlaylist = openPlaylistPicker,
-                            onPermissionChanged = { homeViewModel.refreshLocalState() }
-                        )
-                    }
+                        KagamiTab.MUSIC -> {
+                            val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
+                            val live by MediaSessionLiveRegistry.state.collectAsStateWithLifecycle()
+                            val importedTracks by app.favoriteTracksStore.importedTracks.collectAsStateWithLifecycle()
+                            var notifAccess by remember {
+                                mutableStateOf(PermissionInspector.hasNotificationListenerPermission(context))
+                            }
+                            DisposableEffect(lifecycleOwner) {
+                                val obs = LifecycleEventObserver { _, ev ->
+                                    if (ev == Lifecycle.Event.ON_RESUME) {
+                                        notifAccess = PermissionInspector.hasNotificationListenerPermission(context)
+                                    }
+                                }
+                                lifecycleOwner.lifecycle.addObserver(obs)
+                                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+                            }
+                            MusicScreen(
+                                state = musicState,
+                                onSelectPeriodEnd = musicViewModel::selectPeriodEnd,
+                                onDays = musicViewModel::setDays,
+                                onSelectSource = musicViewModel::setSource,
+                                onSelectOrder = musicViewModel::setOrder,
+                                onQueryChange = musicViewModel::setQuery,
+                                onToggleLikedOnly = musicViewModel::setLikedOnly,
+                                onRetry = musicViewModel::retry,
+                                tracking = settings.mediaTrackingEnabled,
+                                access = notifAccess,
+                                live = live,
+                                importedTracks = importedTracks,
+                                importFeedback = playlistImportFeedback,
+                                onImportPlaylist = openPlaylistPicker,
+                                onClearImportedPlaylist = {
+                                    app.favoriteTracksStore.clearImported()
+                                    playlistImportFeedback = "список очищен"
+                                },
+                                onToggleFavorite = { artist, title ->
+                                    app.favoriteTracksStore.toggleFavorite(artist, title)
+                                },
+                                onEnable = {
+                                    app.prefsStore.setMediaTrackingEnabled(true)
+                                    if (notifAccess) {
+                                        PermissionInspector.requestMediaListenerRebindIfGranted(context)
+                                    } else {
+                                        PermissionInspector.openNotificationListenerSettings(context)
+                                    }
+                                },
+                                onBack = { activeTab = KagamiTab.TODAY },
+                                isActiveTab = isSelected
+                            )
+                        }
+
+                        KagamiTab.PROFILE -> {
+                            val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
+                            ProfileScreen(
+                                state = profileState,
+                                onSelectDateFromWeek = { date ->
+                                    homeViewModel.selectDate(date)
+                                    activeTab = KagamiTab.TODAY
+                                },
+                                onOpenMusic = {
+                                    musicViewModel.openPeriod(days = 0, endDay = LocalDate.now())
+                                    activeTab = KagamiTab.MUSIC
+                                }
+                            )
+                        }
+
+                        KagamiTab.SYSTEM -> {
+                            SystemRoute(
+                                app = app,
+                                healthViewModel = healthViewModel,
+                                settings = settings,
+                                isActiveTab = isSelected,
+                                onOpenOnboarding = { showOnboarding = true },
+                                onImportPlaylist = openPlaylistPicker,
+                                onPermissionChanged = { homeViewModel.refreshLocalState() }
+                            )
+                        }
                     }
                 }
             }
@@ -418,7 +474,9 @@ private fun OnboardingRoute(
 @Composable
 private fun SystemRoute(
     app: KagamiApplication,
+    healthViewModel: HealthViewModel,
     settings: KagamiSettings,
+    isActiveTab: Boolean,
     onOpenOnboarding: () -> Unit,
     onImportPlaylist: () -> Unit,
     onPermissionChanged: () -> Unit
@@ -426,18 +484,6 @@ private fun SystemRoute(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val healthViewModel: HealthViewModel = viewModel(
-        factory = HealthViewModel.Factory(
-            context,
-            app.repository,
-            app.coldArchiver,
-            app.backupManager,
-            app.prefsStore,
-            app.lanSyncStore,
-            app.lanSyncClient,
-            app.vespianBridge
-        )
-    )
     val healthState by healthViewModel.uiState.collectAsStateWithLifecycle()
     val importedTracks by app.favoriteTracksStore.importedTracks.collectAsStateWithLifecycle()
 
@@ -516,7 +562,8 @@ private fun SystemRoute(
         },
         onOpenAppDetails = { PermissionInspector.openAppDetailsSettings(context) },
         onRefreshDiagnostics = { healthViewModel.refresh() },
-        onRescheduleWorkers = { healthViewModel.rescheduleWorkers() }
+        onRescheduleWorkers = { healthViewModel.rescheduleWorkers() },
+        isActiveTab = isActiveTab
     )
 }
 

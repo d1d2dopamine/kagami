@@ -16,12 +16,14 @@ import dev.kagami.telemetry.data.repo.WeekOverviewSnapshot
 import dev.kagami.telemetry.sync.DualScreenAnalyzer
 import dev.kagami.telemetry.sync.PcActivityStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -108,9 +110,18 @@ class ProfileViewModel(
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.WhileSubscribed(120_000L),
         initialValue = ProfileUiState()
     )
+
+    private var warmUpJob: Job? = null
+
+    fun warmUp() {
+        if (warmUpJob != null) return
+        warmUpJob = viewModelScope.launch {
+            uiState.collect { /* pre-warms profile state before tab switch */ }
+        }
+    }
 
     class Factory(
         private val database: KagamiDatabase,

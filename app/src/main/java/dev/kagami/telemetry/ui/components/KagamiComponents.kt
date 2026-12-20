@@ -304,15 +304,16 @@ fun KagamiPaletteSwatch(
     val rounded = LocalKagamiRounded.current
     val shape = kagamiControlShape()
     val dotShape = if (rounded) CircleShape else RoundedCornerShape(0.dp)
-    val borderColor = if (selected) preview.accent else preview.line.copy(alpha = 0.50f)
+    val borderColor = if (selected) preview.accent else preview.line.copy(alpha = if (spec.vivid) 0.65f else 0.50f)
+    val borderWidth = if (selected) 1.5.dp else 1.dp
 
     Column(
         modifier = modifier
             .height(58.dp)
             .clip(shape)
             .background(preview.background)
-            .border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
+            .border(borderWidth, borderColor, shape)
+            .kagamiTactileClick(pressedScale = 0.95f, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -321,13 +322,19 @@ fun KagamiPaletteSwatch(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Canvas(modifier = Modifier.size(14.dp)) {
+            Canvas(modifier = Modifier.size(15.dp)) {
                 val gapPx = 2.dp.toPx()
                 val cell = (size.minDimension - gapPx) / 2f
-                drawRect(preview.ink, Offset(0f, 0f), Size(cell, cell))
-                drawRect(preview.accent, Offset(cell + gapPx, 0f), Size(cell, cell))
-                drawRect(preview.muted, Offset(0f, cell + gapPx), Size(cell, cell))
-                drawRect(preview.ink.copy(alpha = 0.45f), Offset(cell + gapPx, cell + gapPx), Size(cell, cell))
+                val cr = if (rounded && spec.vivid) androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()) else androidx.compose.ui.geometry.CornerRadius.Zero
+                drawRoundRect(preview.ink, Offset(0f, 0f), Size(cell, cell), cr)
+                drawRoundRect(preview.accent, Offset(cell + gapPx, 0f), Size(cell, cell), cr)
+                drawRoundRect(preview.muted, Offset(0f, cell + gapPx), Size(cell, cell), cr)
+                drawRoundRect(
+                    if (spec.vivid) preview.ok else preview.ink.copy(alpha = 0.45f),
+                    Offset(cell + gapPx, cell + gapPx),
+                    Size(cell, cell),
+                    cr
+                )
             }
             if (selected) {
                 Box(

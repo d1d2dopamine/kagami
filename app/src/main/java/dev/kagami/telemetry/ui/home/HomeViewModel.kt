@@ -256,8 +256,8 @@ class HomeViewModel(
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = HomeUiState()
+        started = SharingStarted.WhileSubscribed(120_000L),
+        initialValue = HomeUiState(permissions = permissionsFlow.value)
     )
 
     fun selectDate(date: LocalDate) {

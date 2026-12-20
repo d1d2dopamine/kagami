@@ -4,29 +4,51 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+@Serializable
+data class PlaylistAddedInfo(
+    val addedAtMs: Long? = null,
+    val approximate: Boolean = false
+)
 
 /**
  * Persistent local memory of favorite tracks + imported playlists (stored outside Room v1).
  *
- * Matches both exact normalized `(artist, title)` and primary-artist `(firstArtist, title)` so
- * multi-artist imports like `"Artist A, Artist B"` still match players reporting only
- * the lead artist or slightly different spacing.
+ * Tracks honest "added to playlist" timestamps when known:
+ * - exact timestamp when user toggles a favorite inside Kagami,
+ * - exact timestamp from CSV/JSON `added_at` columns during playlist import,
+ * - exact timestamp when MediaSession observes an unliked track transition to liked,
+ * - approximate timestamp when a track first appears in a subsequent playlist re-import diff,
+ * - `null` when unknown (e.g. legacy imports without date column or pre-existing favorites),
+ *   so the UI can explicitly tell the user the addition date is unknown.
  */
 class FavoriteTracksStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val importedFile = File(appContext.filesDir, IMPORTED_FILE_NAME)
+    private val addedMetaFile = File(appContext.filesDir, ADDED_META_FILE_NAME)
     private val json = Json { ignoreUnknownKeys = true }
+
+    private val observedUnlikedKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val _importedTracks = MutableStateFlow(loadImported())
     val importedTracks: StateFlow<List<ImportedTrack>> = _importedTracks.asStateFlow()
 
+    private val manualAddedMeta: MutableMap<String, PlaylistAddedInfo> = loadAddedMeta().toMutableMap()
+
     private val _keys = MutableStateFlow(computeEffectiveKeys(loadManualKeys(), _importedTracks.value))
     val keys: StateFlow<Set<String>> = _keys.asStateFlow()
+
+    private val _addedDates = MutableStateFlow(computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value))
+    val addedDates: StateFlow<Map<String, PlaylistAddedInfo>> = _addedDates.asStateFlow()
 
     private fun loadManualKeys(): Set<String> =
         prefs.getStringSet(KEY_FAVORITES, emptySet()).orEmpty().toSet()
@@ -38,64 +60,156 @@ class FavoriteTracksStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    private fun loadAddedMeta(): Map<String, PlaylistAddedInfo> {
+        if (!addedMetaFile.exists() || addedMetaFile.length() <= 0L) return emptyMap()
+        return runCatching {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), PlaylistAddedInfo.serializer()),
+                addedMetaFile.readText()
+            )
+        }.getOrDefault(emptyMap())
+    }
+
     fun isFavorite(artist: String?, title: String?): Boolean {
         val current = _keys.value
         return matchesFavoriteSet(artist, title, current)
     }
 
-    @Synchronized
-    fun markFavorite(artist: String?, title: String?) {
+    fun recordObservedUnliked(artist: String?, title: String?) {
         val key = canonicalTrackKey(artist, title) ?: return
-        val manual = loadManualKeys()
-        if (key in manual) return
-        val nextManual = manual + key
-        prefs.edit().putStringSet(KEY_FAVORITES, nextManual.toSet()).apply()
-        _keys.value = computeEffectiveKeys(nextManual, _importedTracks.value)
+        if (observedUnlikedKeys.size > 4_000) observedUnlikedKeys.clear()
+        observedUnlikedKeys.add(key)
+        primaryArtistTrackKey(artist, title)?.let { observedUnlikedKeys.add(it) }
+    }
+
+    fun wasObservedUnliked(artist: String?, title: String?): Boolean {
+        val exact = canonicalTrackKey(artist, title) ?: return false
+        if (exact in observedUnlikedKeys) return true
+        val primary = primaryArtistTrackKey(artist, title)
+        return primary != null && primary in observedUnlikedKeys
     }
 
     @Synchronized
-    fun toggleFavorite(artist: String?, title: String?): Boolean {
+    fun markFavorite(
+        artist: String?,
+        title: String?,
+        addedAtMs: Long? = null,
+        approximate: Boolean = false
+    ) {
+        val key = canonicalTrackKey(artist, title) ?: return
+        observedUnlikedKeys.remove(key)
+        primaryArtistTrackKey(artist, title)?.let { observedUnlikedKeys.remove(it) }
+        val manual = loadManualKeys()
+        var changed = false
+        val nextManual = if (key in manual) manual else {
+            changed = true
+            val updated = manual + key
+            prefs.edit().putStringSet(KEY_FAVORITES, updated.toSet()).apply()
+            updated
+        }
+        if (addedAtMs != null && addedAtMs > 0L) {
+            val prev = manualAddedMeta[key]
+            val shouldUpgrade = prev == null || prev.addedAtMs == null || (prev.approximate && !approximate)
+            if (shouldUpgrade) {
+                manualAddedMeta[key] = PlaylistAddedInfo(addedAtMs = addedAtMs, approximate = approximate)
+                persistAddedMeta()
+                changed = true
+            }
+        }
+        if (changed) {
+            _keys.value = computeEffectiveKeys(nextManual, _importedTracks.value)
+            _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value)
+        }
+    }
+
+    @Synchronized
+    fun toggleFavorite(
+        artist: String?,
+        title: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
         val key = canonicalTrackKey(artist, title) ?: return false
+        val primary = primaryArtistTrackKey(artist, title)
         val manual = loadManualKeys()
         val effective = _keys.value
         val currentlyLiked = matchesFavoriteSet(artist, title, effective)
         if (currentlyLiked) {
-            val nextManual = manual - key
+            val nextManual = manual - key - listOfNotNull(primary).toSet()
             prefs.edit().putStringSet(KEY_FAVORITES, nextManual.toSet()).apply()
+            val metaRemoved = (manualAddedMeta.remove(key) != null) ||
+                (primary != null && manualAddedMeta.remove(primary) != null)
+            if (metaRemoved) persistAddedMeta()
             // Also remove from imported list if it came from an import
             val remainingImported = _importedTracks.value.filterNot {
-                canonicalTrackKey(it.artist, it.title) == key
+                val k = canonicalTrackKey(it.artist, it.title)
+                val p = primaryArtistTrackKey(it.artist, it.title)
+                k == key || (primary != null && (k == primary || p == primary))
             }
             if (remainingImported.size != _importedTracks.value.size) {
                 persistImported(remainingImported)
             }
             _keys.value = computeEffectiveKeys(nextManual, remainingImported)
+            _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, remainingImported)
             return false
         } else {
+            observedUnlikedKeys.remove(key)
+            if (primary != null) observedUnlikedKeys.remove(primary)
             val nextManual = manual + key
             prefs.edit().putStringSet(KEY_FAVORITES, nextManual.toSet()).apply()
+            manualAddedMeta[key] = PlaylistAddedInfo(addedAtMs = nowMs, approximate = false)
+            persistAddedMeta()
             _keys.value = computeEffectiveKeys(nextManual, _importedTracks.value)
+            _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, _importedTracks.value)
             return true
         }
     }
 
     @Synchronized
-    fun importPlaylist(newTracks: List<ImportedTrack>): Int {
+    fun importPlaylist(
+        newTracks: List<ImportedTrack>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
         if (newTracks.isEmpty()) return 0
         val existing = _importedTracks.value
-        val seen = existing.mapNotNull { canonicalTrackKey(it.artist, it.title) }.toHashSet()
+        val hadPreviousSnapshot = existing.isNotEmpty()
+        val indexByKey = HashMap<String, Int>(existing.size * 2)
         val merged = ArrayList<ImportedTrack>(existing.size + newTracks.size)
-        merged.addAll(existing)
+        for (t in existing) {
+            val k = canonicalTrackKey(t.artist, t.title)
+            if (k != null) indexByKey[k] = merged.size
+            merged += t
+        }
         var added = 0
+        var upgradedDates = false
         for (t in newTracks) {
             val key = canonicalTrackKey(t.artist, t.title) ?: continue
-            if (seen.add(key)) {
-                merged += t
+            val existingIdx = indexByKey[key]
+            if (existingIdx == null) {
+                val stamped = when {
+                    t.addedAtMs != null -> t
+                    hadPreviousSnapshot -> t.copy(addedAtMs = nowMs, addedApproximate = true)
+                    else -> t.copy(addedAtMs = null, addedApproximate = false)
+                }
+                indexByKey[key] = merged.size
+                merged += stamped
                 added++
+            } else {
+                // Backfill exact date if previously unknown or approximate
+                val cur = merged[existingIdx]
+                if (t.addedAtMs != null && (cur.addedAtMs == null || (cur.addedApproximate && !t.addedApproximate))) {
+                    merged[existingIdx] = cur.copy(
+                        addedAtMs = t.addedAtMs,
+                        addedApproximate = t.addedApproximate
+                    )
+                    upgradedDates = true
+                }
             }
         }
-        persistImported(merged)
-        _keys.value = computeEffectiveKeys(loadManualKeys(), merged)
+        if (added > 0 || upgradedDates) {
+            persistImported(merged)
+            _keys.value = computeEffectiveKeys(loadManualKeys(), merged)
+            _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, merged)
+        }
         return added
     }
 
@@ -103,6 +217,7 @@ class FavoriteTracksStore(context: Context) {
     fun clearImported() {
         persistImported(emptyList())
         _keys.value = computeEffectiveKeys(loadManualKeys(), emptyList())
+        _addedDates.value = computeEffectiveAddedDates(manualAddedMeta, emptyList())
     }
 
     private fun persistImported(tracks: List<ImportedTrack>) {
@@ -122,10 +237,30 @@ class FavoriteTracksStore(context: Context) {
         _importedTracks.value = tracks
     }
 
+    private fun persistAddedMeta() {
+        runCatching {
+            if (manualAddedMeta.isEmpty()) {
+                addedMetaFile.delete()
+            } else {
+                val encoded = json.encodeToString(
+                    MapSerializer(String.serializer(), PlaylistAddedInfo.serializer()),
+                    manualAddedMeta.toMap()
+                )
+                val tmp = File(appContext.filesDir, "$ADDED_META_FILE_NAME.tmp")
+                tmp.writeText(encoded)
+                if (!tmp.renameTo(addedMetaFile)) {
+                    tmp.copyTo(addedMetaFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "kagami_favorite_tracks"
         private const val KEY_FAVORITES = "favorite_keys"
         private const val IMPORTED_FILE_NAME = "imported_favorites.json"
+        private const val ADDED_META_FILE_NAME = "favorite_added_meta.json"
         private val MULTI_SPACE = Regex("""\s+""")
         private val ARTIST_SPLIT = Regex("""\s*(?:,|&|feat\.?|ft\.?|x)\s*""", RegexOption.IGNORE_CASE)
 
@@ -155,12 +290,53 @@ class FavoriteTracksStore(context: Context) {
             return false
         }
 
+        fun lookupAddedInfo(
+            artist: String?,
+            title: String?,
+            addedMap: Map<String, PlaylistAddedInfo>
+        ): PlaylistAddedInfo? {
+            if (addedMap.isEmpty()) return null
+            val exact = canonicalTrackKey(artist, title) ?: return null
+            addedMap[exact]?.let { return it }
+            val primary = primaryArtistTrackKey(artist, title)
+            if (primary != null) {
+                addedMap[primary]?.let { return it }
+            }
+            return null
+        }
+
         private fun computeEffectiveKeys(manual: Set<String>, imported: List<ImportedTrack>): Set<String> {
             val out = HashSet<String>(manual.size + imported.size * 2)
             out.addAll(manual)
             for (t in imported) {
                 canonicalTrackKey(t.artist, t.title)?.let { out += it }
                 primaryArtistTrackKey(t.artist, t.title)?.let { out += it }
+            }
+            return out
+        }
+
+        private fun computeEffectiveAddedDates(
+            manual: Map<String, PlaylistAddedInfo>,
+            imported: List<ImportedTrack>
+        ): Map<String, PlaylistAddedInfo> {
+            val out = HashMap<String, PlaylistAddedInfo>(manual.size + imported.size * 2)
+            fun putBest(key: String, candidate: PlaylistAddedInfo) {
+                if (candidate.addedAtMs == null) return
+                val cur = out[key]
+                val better = cur == null ||
+                    cur.addedAtMs == null ||
+                    (cur.approximate && !candidate.approximate) ||
+                    (cur.approximate == candidate.approximate && candidate.addedAtMs < cur.addedAtMs)
+                if (better) out[key] = candidate
+            }
+            for ((k, info) in manual) {
+                putBest(k, info)
+            }
+            for (t in imported) {
+                val ts = t.addedAtMs ?: continue
+                val info = PlaylistAddedInfo(addedAtMs = ts, approximate = t.addedApproximate)
+                canonicalTrackKey(t.artist, t.title)?.let { putBest(it, info) }
+                primaryArtistTrackKey(t.artist, t.title)?.let { putBest(it, info) }
             }
             return out
         }

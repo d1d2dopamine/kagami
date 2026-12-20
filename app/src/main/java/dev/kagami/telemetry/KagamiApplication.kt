@@ -84,7 +84,14 @@ class KagamiApplication : Application() {
                     }
                     prefsStore.markMediaTrackingVerified(session.endTsMs - session.playedMs)
                     if (session.meta.liked) {
-                        favoriteTracksStore.markFavorite(session.meta.artist, session.meta.title)
+                        val transitionTs = if (favoriteTracksStore.wasObservedUnliked(session.meta.artist, session.meta.title)) {
+                            session.endTsMs
+                        } else {
+                            null
+                        }
+                        favoriteTracksStore.markFavorite(session.meta.artist, session.meta.title, addedAtMs = transitionTs)
+                    } else if (!favoriteTracksStore.isFavorite(session.meta.artist, session.meta.title)) {
+                        favoriteTracksStore.recordObservedUnliked(session.meta.artist, session.meta.title)
                     }
                     val label = listOfNotNull(session.meta.artist, session.meta.title)
                         .joinToString(" — ").ifBlank { session.packageName.substringAfterLast('.') }

@@ -19,15 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.kagami.telemetry.collector.ActiveMediaSessionInfo
 import dev.kagami.telemetry.collector.MediaSessionLiveState
 import dev.kagami.telemetry.data.music.*
 import dev.kagami.telemetry.ui.components.*
 import dev.kagami.telemetry.ui.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -36,7 +32,36 @@ import java.util.Locale
 
 private val ru = Locale.forLanguageTag("ru")
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", ru)
+private val playlistDate = DateTimeFormatter.ofPattern("d MMM yyyy", ru)
 private val eventDate = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", ru)
+
+internal fun formatPlaylistAddedLabel(
+    liked: Boolean,
+    addedAtMs: Long?,
+    approximate: Boolean,
+    zone: ZoneId = ZoneId.systemDefault()
+): String {
+    if (!liked) return "не в плейлисте"
+    if (addedAtMs == null || addedAtMs <= 0L) {
+        return "в плейлисте · дата добавления неизвестна"
+    }
+    val dateStr = Instant.ofEpochMilli(addedAtMs).atZone(zone).format(playlistDate)
+    return if (approximate) {
+        "в плейлисте с ~$dateStr · по обновлению списка"
+    } else {
+        "в плейлисте с $dateStr"
+    }
+}
+
+internal fun formatPlaylistAddedShort(
+    addedAtMs: Long?,
+    approximate: Boolean,
+    zone: ZoneId = ZoneId.systemDefault()
+): String {
+    if (addedAtMs == null || addedAtMs <= 0L) return "дата неизв."
+    val dateStr = Instant.ofEpochMilli(addedAtMs).atZone(zone).format(playlistDate)
+    return if (approximate) "~$dateStr" else dateStr
+}
 
 private fun number(n: Int, one: String, few: String, many: String): String {
     val word = when {
@@ -60,11 +85,14 @@ internal fun duration(ms: Long): String {
 
 @Composable
 fun MusicScreen(
-    store: ListeningStore,
-    endDay: LocalDate,
-    days: Int,
+    state: MusicUiState,
     onDays: (Int) -> Unit,
     onSelectPeriodEnd: (LocalDate) -> Unit,
+    onSelectSource: (String) -> Unit,
+    onSelectOrder: (TrackOrder) -> Unit,
+    onQueryChange: (String) -> Unit,
+    onToggleLikedOnly: (Boolean) -> Unit,
+    onRetry: () -> Unit,
     tracking: Boolean,
     access: Boolean,
     live: MediaSessionLiveState,
@@ -74,40 +102,31 @@ fun MusicScreen(
     onClearImportedPlaylist: () -> Unit,
     onToggleFavorite: (artist: String?, title: String?) -> Unit,
     onEnable: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isActiveTab: Boolean = true
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
-    var order by rememberSaveable { mutableStateOf(TrackOrder.TIME) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var liked by rememberSaveable { mutableStateOf(false) }
-    var source by rememberSaveable { mutableStateOf(SOURCE_ALL) }
+    val endDay = state.endDay
+    val days = state.days
+    val source = state.source
+    val order = state.order
+    val query = state.query
+    val liked = state.likedOnly
+    val library = state.library
+    val tracks = state.tracks
+    val artists = state.artists
+
     var showArtists by rememberSaveable { mutableStateOf(false) }
     var showImportedList by rememberSaveable { mutableStateOf(false) }
     var artistKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     val artistList = key(artistKey) { rememberLazyListState() }
-    val flow = remember(store, endDay, days, retry) {
-        store.observe(endDay, days, snapshotFlow { source })
-    }
-    val library: ListeningLibrary? = key(flow) { flow.collectAsStateWithLifecycle(initialValue = null).value }
-    val resultsFlow = remember(library) {
-        snapshotFlow { Triple(order, query, liked) }.map { (sort, search, favorites) ->
-            val rows = library?.select(sort, search, favorites).orEmpty()
-            rows to rankArtists(rows, sort)
-        }.flowOn(Dispatchers.Default)
-    }
-    val result = key(resultsFlow) {
-        resultsFlow.collectAsStateWithLifecycle(initialValue = null).value
-    }
-    val tracks = result?.first.orEmpty()
-    val artists = result?.second.orEmpty()
     val detail = selected?.let { id -> library?.tracks?.find { it.key == id } }
     val artist = artistKey?.let { id -> artists.find { it.key == id } }
 
-    BackHandler {
+    BackHandler(enabled = isActiveTab) {
         when {
             showImportedList -> showImportedList = false
             selected != null -> selected = null
@@ -147,11 +166,6 @@ fun MusicScreen(
         return
     }
 
-    if ((library == null || (!library.failed && result == null)) && list.firstVisibleItemIndex > 0) {
-        Text("Читаем историю…", Modifier.padding(KagamiSpace.edge), color = colors.muted)
-        return
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         KagamiAuraHeaderBackdrop()
         LazyColumn(
@@ -163,7 +177,7 @@ fun MusicScreen(
             KagamiScreenHeader(
                 title = "музыка",
                 trailing = {
-                    PlayerPicker(library?.players.orEmpty(), source, { source = it })
+                    PlayerPicker(library?.players.orEmpty(), source, onSelectSource)
                 }
             )
             Spacer(Modifier.height(KagamiSpace.md))
@@ -210,7 +224,7 @@ fun MusicScreen(
             library == null -> item { Text("Читаем историю…", color = colors.muted) }
             library.failed -> item {
                 Text("Не удалось прочитать историю", color = colors.danger)
-                KagamiTextAction("Повторить", { retry++ })
+                KagamiTextAction("Повторить", onRetry)
             }
             else -> {
                 item(key = "stats") {
@@ -294,7 +308,7 @@ fun MusicScreen(
                     if (library.tracks.isEmpty()) {
                         if (source != SOURCE_ALL) {
                             Text("У выбранного плеера нет треков за период", color = colors.muted, style = type.bodySmall)
-                            KagamiTextAction("Все плееры", { source = SOURCE_ALL }, color = colors.accent)
+                            KagamiTextAction("Все плееры", { onSelectSource(SOURCE_ALL) }, color = colors.accent)
                         } else {
                             Text("За этот период треков пока нет", style = type.bodySmall, color = colors.muted)
                         }
@@ -329,7 +343,7 @@ fun MusicScreen(
                         Spacer(Modifier.height(KagamiSpace.sm))
                         OutlinedTextField(
                             value = query,
-                            onValueChange = { query = it },
+                            onValueChange = onQueryChange,
                             singleLine = true,
                             placeholder = {
                                 Text(
@@ -349,7 +363,7 @@ fun MusicScreen(
                                         modifier = Modifier
                                             .size(36.dp)
                                             .clip(kagamiCompactShape())
-                                            .clickable { query = "" },
+                                            .clickable { onQueryChange("") },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         KagamiGlyphIcon(KagamiGlyph.CLOSE, colors.muted, size = 15.dp, contentDescription = "Очистить")
@@ -378,7 +392,7 @@ fun MusicScreen(
                                 TrackOrder.LOUDEST to "звук"
                             ),
                             selected = order,
-                            onSelect = { order = it }
+                            onSelect = onSelectOrder
                         )
                         Row(
                             modifier = Modifier
@@ -393,7 +407,7 @@ fun MusicScreen(
                                 number(tracks.size, "трек", "трека", "треков")
                             }
                             Text(
-                                text = if (result == null) "поиск…" else countLabel,
+                                text = countLabel,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(vertical = KagamiSpace.sm),
@@ -429,7 +443,7 @@ fun MusicScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(kagamiCompactShape())
-                                    .clickable { liked = !liked }
+                                    .clickable { onToggleLikedOnly(!liked) }
                                     .padding(horizontal = 6.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -450,11 +464,11 @@ fun MusicScreen(
                             }
                         }
                         KagamiHairline()
-                        if (result != null && showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
+                        if (showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
                             Text("Плеер не указал исполнителя", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted, style = type.bodySmall)
-                        } else if (result != null && tracks.isEmpty()) {
+                        } else if (tracks.isEmpty()) {
                             Text("Совпадений нет", Modifier.padding(vertical = KagamiSpace.md), color = colors.muted, style = type.bodySmall)
-                            KagamiTextAction("Сбросить фильтры", { query = ""; liked = false }, color = colors.accent)
+                            KagamiTextAction("Сбросить фильтры", { onQueryChange(""); onToggleLikedOnly(false) }, color = colors.accent)
                         }
                     }
                     if (showArtists) {
@@ -703,13 +717,41 @@ private fun TrackHistory(
                 }.orEmpty()
                 Text(
                     text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков") + volHint,
-                    modifier = Modifier.padding(vertical = KagamiSpace.lg),
+                    modifier = Modifier.padding(top = KagamiSpace.lg, bottom = KagamiSpace.xs),
                     style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
                     color = colors.ink,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+                val addedLabel = formatPlaylistAddedLabel(
+                    liked = track.liked,
+                    addedAtMs = track.playlistAddedAtMs,
+                    approximate = track.playlistAddedApproximate,
+                    zone = zone
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = KagamiSpace.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KagamiGlyphIcon(
+                        glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
+                        color = if (track.liked && track.playlistAddedAtMs != null) colors.accent else colors.muted,
+                        accentColor = colors.accent,
+                        size = 13.dp
+                    )
+                    Text(
+                        text = addedLabel,
+                        style = type.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (track.liked && track.playlistAddedAtMs != null) colors.ink else colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 KagamiHairline()
             }
             itemsIndexed(track.sessions) { _, session ->
@@ -1004,7 +1046,7 @@ private fun ArtistSongs(
                     maxLines = 1,
                     softWrap = false
                 )
-                KagamiDashedRule()
+                KagamiListDivider(verticalPadding = KagamiSpace.xs)
             }
             itemsIndexed(artist.tracks, key = { _, track -> track.key }) { index, track ->
                 TrackRow(
@@ -1117,8 +1159,9 @@ private fun ImportedPlaylistView(
             )
         )
         Spacer(Modifier.height(KagamiSpace.sm))
-        KagamiDashedRule()
+        KagamiListDivider(verticalPadding = 0.dp)
 
+        val zone = remember { ZoneId.systemDefault() }
         LazyColumn(modifier = Modifier.weight(1f)) {
             itemsIndexed(filtered, key = { idx, t -> "${t.artist}|${t.title}|$idx" }) { idx, track ->
                 Row(
@@ -1162,6 +1205,13 @@ private fun ImportedPlaylistView(
                             )
                         }
                     }
+                    Text(
+                        text = formatPlaylistAddedShort(track.addedAtMs, track.addedApproximate, zone),
+                        style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                        color = if (track.addedAtMs != null) colors.muted else colors.faint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     KagamiGlyphIcon(
                         glyph = KagamiGlyph.HEART_FILLED,
                         color = colors.accent,

@@ -112,6 +112,7 @@ fun HealthScreen(
     onOpenAppDetails: () -> Unit,
     onRefreshDiagnostics: () -> Unit,
     onRescheduleWorkers: () -> Unit,
+    isActiveTab: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
@@ -122,7 +123,7 @@ fun HealthScreen(
     var showDetailsPage by rememberSaveable { mutableStateOf(false) }
 
     if (showDetailsPage) {
-        BackHandler { showDetailsPage = false }
+        BackHandler(enabled = isActiveTab) { showDetailsPage = false }
         SystemDetailsScreen(
             state = state,
             recordingMode = recordingMode,
@@ -179,8 +180,10 @@ fun HealthScreen(
             )
         }
 
-        // 2. Appearance — full 12-palette system + dark/grey + rounded/angular inside KagamiMirrorCard
+        // 2. Appearance — vivid Lane-inspired OLED palettes + calm ikna palettes inside KagamiMirrorCard
         item(key = "appearance") {
+            val vividPalettes = remember { KagamiPalettes.filter { it.vivid } }
+            val classicPalettes = remember { KagamiPalettes.filterNot { it.vivid } }
             KagamiMirrorCard(emphasized = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
                     KagamiSectionHeader(
@@ -189,7 +192,7 @@ fun HealthScreen(
                     )
 
                     KagamiSegmentedControl(
-                        options = listOf(false to "Тёмная", true to "Серая"),
+                        options = listOf(false to "Глубокая", true to "Мягкая"),
                         selected = settings.useGreyLighting,
                         onSelect = onSetGreyLighting
                     )
@@ -200,8 +203,41 @@ fun HealthScreen(
                         onSelect = onSetRoundedCorners
                     )
 
+                    Text(
+                        text = "сочные · oled",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KagamiPalettes.chunked(3).forEach { rowSpecs ->
+                        vividPalettes.chunked(3).forEach { rowSpecs ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowSpecs.forEach { spec ->
+                                    KagamiPaletteSwatch(
+                                        spec = spec,
+                                        useGrey = settings.useGreyLighting,
+                                        selected = settings.paletteId == spec.id,
+                                        onClick = { onSelectPalette(spec.id) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "спокойные · ikna",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        classicPalettes.chunked(3).forEach { rowSpecs ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1335,7 +1371,7 @@ private fun WorkerDiagnosticRow(worker: WorkerHealthEntry) {
             )
         }
         KagamiKeyValueRow(
-            label = "getStopReason()",
+            label = "Причина остановки",
             value = worker.stopReasonLabel,
             valueColor = if (worker.stopReasonCode == WorkInfo.STOP_REASON_NOT_STOPPED) {
                 colors.ok
@@ -1377,7 +1413,7 @@ private fun PendingJobLine(
         if (supportsApi36History) {
             if (job.history.isEmpty()) {
                 Text(
-                    text = "getPendingJobReasonsHistory(): задержек нет",
+                    text = "История задержек: задержек нет",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.faint
                 )

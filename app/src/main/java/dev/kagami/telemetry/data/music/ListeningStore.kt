@@ -93,9 +93,11 @@ class ListeningStore(
             .observeEventsByKindInRange(EventKind.MEDIA_SESSION, from, readUntil)
             .distinctUntilChanged()
         val favoritesFlow = favoriteTracksStore?.keys ?: flowOf(emptySet())
+        val addedDatesFlow = favoriteTracksStore?.addedDates ?: flowOf(emptyMap())
+        val favBundleFlow = combine(favoritesFlow, addedDatesFlow) { keys, dates -> keys to dates }
         // Source changes reuse the existing database result and decompressed months.
-        return combine(sessions, archives(start, endDay), players, source, favoritesFlow) { hot, cold, packages, filter, favKeys ->
-            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys)
+        return combine(sessions, archives(start, endDay), players, source, favBundleFlow) { hot, cold, packages, filter, (favKeys, addedMap) ->
+            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys, addedMap)
         }.flowOn(Dispatchers.Default).catch {
             emit(ListeningLibrary(emptyList(), 0, 0, 0, 0, failed = true))
         }

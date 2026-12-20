@@ -12,10 +12,16 @@ import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.music.LibraryTrack
 import dev.kagami.telemetry.data.music.ListeningLibrary
 import dev.kagami.telemetry.data.music.ListeningSession
+import dev.kagami.telemetry.data.music.PlaylistImporter
 import dev.kagami.telemetry.data.music.TrackOrder
+import dev.kagami.telemetry.data.music.detectUnlikedToLikedTransitionMs
 import dev.kagami.telemetry.data.music.rankArtists
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.home.DayExtraTelemetry
+import dev.kagami.telemetry.ui.music.formatPlaylistAddedLabel
+import dev.kagami.telemetry.ui.music.formatPlaylistAddedShort
+import dev.kagami.telemetry.ui.theme.KagamiPalettes
+import dev.kagami.telemetry.ui.theme.kagamiPaletteSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -251,5 +257,80 @@ class V010AnalyticsTest {
                 force = false
             )
         )
+    }
+
+    @Test
+    fun playlistImporterParsesAddedAtDatesAndLeavesMissingDatesUnknown() {
+        val csv = """
+            Artist,Title,Added At
+            Artist One,Track Alpha,2025-11-14T18:22:01Z
+            Artist Two,Track Beta,14.11.2025
+            Artist Three,Track Gamma,
+        """.trimIndent()
+        val res = PlaylistImporter.parse(csv, "favorites.csv")
+        assertEquals("csv", res.format)
+        assertEquals(3, res.tracks.size)
+        assertNotNull(res.tracks[0].addedAtMs)
+        assertNotNull(res.tracks[1].addedAtMs)
+        assertNull(res.tracks[2].addedAtMs)
+
+        val json = """
+            [{"artist":"A","title":"B","added_at":"2026-01-05"},{"artist":"C","title":"D"}]
+        """.trimIndent()
+        val jsonRes = PlaylistImporter.parse(json, "list.json")
+        assertEquals("json", jsonRes.format)
+        assertNotNull(jsonRes.tracks[0].addedAtMs)
+        assertNull(jsonRes.tracks[1].addedAtMs)
+
+        assertNotNull(PlaylistImporter.parseAddedTimestampMs("1763144521", ZoneOffset.UTC))
+        assertEquals(1_763_144_521_000L, PlaylistImporter.parseAddedTimestampMs("1763144521", ZoneOffset.UTC))
+        assertNull(PlaylistImporter.parseAddedTimestampMs("not-a-date", ZoneOffset.UTC))
+    }
+
+    @Test
+    fun playlistAddedDetectionIsHonestWhenUnknownOrTransitionObserved() {
+        // Observed unliked -> liked transition yields the exact timestamp of becoming liked
+        assertEquals(
+            200_000L,
+            detectUnlikedToLikedTransitionMs(listOf(100_000L to false, 200_000L to true, 300_000L to true))
+        )
+        // Already liked on the very first recorded session -> honestly returns null
+        assertNull(
+            detectUnlikedToLikedTransitionMs(listOf(100_000L to true, 200_000L to true))
+        )
+
+        val zone = ZoneOffset.UTC
+        assertEquals(
+            "в плейлисте · дата добавления неизвестна",
+            formatPlaylistAddedLabel(liked = true, addedAtMs = null, approximate = false, zone = zone)
+        )
+        assertEquals(
+            "не в плейлисте",
+            formatPlaylistAddedLabel(liked = false, addedAtMs = null, approximate = false, zone = zone)
+        )
+        val knownMs = PlaylistImporter.parseAddedTimestampMs("2025-11-14T00:00:00Z", zone)!!
+        val exactLabel = formatPlaylistAddedLabel(liked = true, addedAtMs = knownMs, approximate = false, zone = zone)
+        assertTrue(exactLabel.startsWith("в плейлисте с "))
+        assertTrue(exactLabel.contains("2025"))
+        val approxLabel = formatPlaylistAddedLabel(liked = true, addedAtMs = knownMs, approximate = true, zone = zone)
+        assertTrue(approxLabel.contains("~"))
+        assertEquals("дата неизв.", formatPlaylistAddedShort(null, false, zone))
+    }
+
+    @Test
+    fun vividOledPalettesExistWithTrueDarkZeroGreyBackgrounds() {
+        val vividIds = listOf("lane", "electric", "emerald", "plasma", "solar", "crimson")
+        for (id in vividIds) {
+            val spec = kagamiPaletteSpec(id)
+            assertEquals(id, spec.id)
+            assertTrue(spec.vivid)
+            assertTrue(spec.dark.vivid)
+            // Pitch-black OLED background: every RGB channel below 0.06
+            assertTrue(spec.dark.background.red < 0.06f)
+            assertTrue(spec.dark.background.green < 0.06f)
+            assertTrue(spec.dark.background.blue < 0.06f)
+        }
+        assertEquals(6, KagamiPalettes.count { it.vivid })
+        assertEquals(12, KagamiPalettes.count { !it.vivid })
     }
 }

@@ -158,15 +158,17 @@ fun KagamiAuraHeaderBackdrop(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
+    val topAlpha = if (colors.vivid) 0.145f else 0.075f
+    val midAlpha = if (colors.vivid) 0.035f else 0.015f
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(148.dp)
+            .height(if (colors.vivid) 168.dp else 148.dp)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        colors.accent.copy(alpha = 0.075f),
-                        colors.accent.copy(alpha = 0.015f),
+                        colors.accent.copy(alpha = topAlpha),
+                        colors.accent.copy(alpha = midAlpha),
                         Color.Transparent
                     )
                 )
@@ -184,8 +186,13 @@ fun KagamiMirrorCard(
     val shape = kagamiCardShape()
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
-            if (emphasized) colors.ink.copy(alpha = 0.16f) else colors.ink.copy(alpha = 0.10f),
-            colors.line.copy(alpha = 0.18f),
+            when {
+                colors.vivid && emphasized -> colors.accent.copy(alpha = 0.24f)
+                emphasized -> colors.ink.copy(alpha = 0.16f)
+                colors.vivid -> colors.ink.copy(alpha = 0.12f)
+                else -> colors.ink.copy(alpha = 0.10f)
+            },
+            colors.line.copy(alpha = if (colors.vivid) 0.22f else 0.18f),
             Color.Transparent
         )
     )

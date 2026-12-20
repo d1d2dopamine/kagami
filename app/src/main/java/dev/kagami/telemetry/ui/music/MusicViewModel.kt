@@ -3,13 +3,16 @@ package dev.kagami.telemetry.ui.music
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.kagami.telemetry.collector.MediaContentKind
 import dev.kagami.telemetry.data.music.LibraryArtist
 import dev.kagami.telemetry.data.music.LibraryTrack
 import dev.kagami.telemetry.data.music.ListeningLibrary
 import dev.kagami.telemetry.data.music.ListeningStore
-import dev.kagami.telemetry.data.music.SOURCE_ALL
+import dev.kagami.telemetry.data.music.SOURCE_NO_VIDEO
+import dev.kagami.telemetry.data.music.SOURCE_VIDEO
 import dev.kagami.telemetry.data.music.TrackOrder
 import dev.kagami.telemetry.data.music.rankArtists
+import dev.kagami.telemetry.data.music.rankVideoSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -19,15 +22,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+enum class MediaSection { MUSIC, VIDEO }
+
 data class MusicUiState(
+    val section: MediaSection = MediaSection.MUSIC,
     val endDay: LocalDate = LocalDate.now(),
     val days: Int = 0,
-    val source: String = SOURCE_ALL,
+    val source: String = SOURCE_NO_VIDEO,
     val order: TrackOrder = TrackOrder.TIME,
     val query: String = "",
     val likedOnly: Boolean = false,
@@ -44,24 +51,26 @@ private data class MusicPeriodRequest(
 )
 
 private data class MusicFilterState(
+    val section: MediaSection,
     val order: TrackOrder,
     val query: String,
     val likedOnly: Boolean
 )
 
 /**
- * Activity-scoped ViewModel for the Music tab so switching tabs NEVER drops the loaded
- * [ListeningLibrary] or flashes an empty loading screen.
+ * Activity-scoped ViewModel for the Media tab (separate Music & Video views) so switching tabs
+ * NEVER drops the loaded [ListeningLibrary] or flashes an empty loading screen.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MusicViewModel(
     private val store: ListeningStore
 ) : ViewModel() {
 
+    private val sectionFlow = MutableStateFlow(MediaSection.MUSIC)
     private val endDayFlow = MutableStateFlow(LocalDate.now())
     private val daysFlow = MutableStateFlow(0)
     private val retryFlow = MutableStateFlow(0)
-    private val sourceFlow = MutableStateFlow(SOURCE_ALL)
+    private val sourceFlow = MutableStateFlow(SOURCE_NO_VIDEO)
     private val orderFlow = MutableStateFlow(TrackOrder.TIME)
     private val queryFlow = MutableStateFlow("")
     private val likedOnlyFlow = MutableStateFlow(false)
@@ -72,12 +81,16 @@ class MusicViewModel(
         MusicPeriodRequest(endDay, days, retry)
     }
 
-    private val libraryFlow = periodFlow.flatMapLatest { req ->
-        store.observe(req.endDay, req.days, sourceFlow)
+    private val contentKindFlow = sectionFlow.map { section ->
+        if (section == MediaSection.VIDEO) MediaContentKind.VIDEO else MediaContentKind.MUSIC
     }
 
-    private val filterFlow = combine(orderFlow, queryFlow, likedOnlyFlow) { order, query, liked ->
-        MusicFilterState(order, query, liked)
+    private val libraryFlow = periodFlow.flatMapLatest { req ->
+        store.observe(req.endDay, req.days, sourceFlow, contentKindFlow)
+    }
+
+    private val filterFlow = combine(sectionFlow, orderFlow, queryFlow, likedOnlyFlow) { section, order, query, liked ->
+        MusicFilterState(section, order, query, liked)
     }
 
     val uiState: StateFlow<MusicUiState> = combine(
@@ -86,18 +99,25 @@ class MusicViewModel(
         filterFlow,
         libraryFlow
     ) { period, source, filter, lib ->
-        val rows = lib.select(filter.order, filter.query, filter.likedOnly)
-        val rankedArtists = rankArtists(rows, filter.order)
+        val isVideo = filter.section == MediaSection.VIDEO
+        val effectiveLikedOnly = !isVideo && filter.likedOnly
+        val rows = lib.select(filter.order, filter.query, effectiveLikedOnly)
+        val rankedGroups = if (isVideo) {
+            rankVideoSources(rows, filter.order)
+        } else {
+            rankArtists(rows, filter.order)
+        }
         MusicUiState(
+            section = filter.section,
             endDay = period.endDay,
             days = period.days,
             source = source,
             order = filter.order,
             query = filter.query,
-            likedOnly = filter.likedOnly,
+            likedOnly = effectiveLikedOnly,
             library = lib,
             tracks = rows,
-            artists = rankedArtists,
+            artists = rankedGroups,
             isInitialLoading = false
         )
     }
@@ -113,8 +133,8 @@ class MusicViewModel(
         )
 
     /**
-     * Triggers a single lightweight background subscription so the Music library is
-     * already warm in RAM before the user taps the Music tab for the first time.
+     * Triggers a single lightweight background subscription so the Media library is
+     * already warm in RAM before the user taps the Media tab for the first time.
      */
     fun warmUp() {
         if (warmUpJob != null) return
@@ -123,9 +143,29 @@ class MusicViewModel(
         }
     }
 
-    fun openPeriod(days: Int, endDay: LocalDate = LocalDate.now()) {
+    fun setSection(section: MediaSection) {
+        if (sectionFlow.value == section) return
+        sectionFlow.value = section
+        sourceFlow.value = if (section == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+        if (section == MediaSection.VIDEO) {
+            likedOnlyFlow.value = false
+        }
+    }
+
+    fun openPeriod(
+        days: Int,
+        endDay: LocalDate = LocalDate.now(),
+        section: MediaSection = MediaSection.MUSIC
+    ) {
         endDayFlow.value = endDay
         daysFlow.value = days
+        if (sectionFlow.value != section) {
+            sectionFlow.value = section
+            sourceFlow.value = if (section == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+            if (section == MediaSection.VIDEO) {
+                likedOnlyFlow.value = false
+            }
+        }
     }
 
     fun selectPeriodEnd(date: LocalDate) {

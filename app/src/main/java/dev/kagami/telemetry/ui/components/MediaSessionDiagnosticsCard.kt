@@ -144,11 +144,10 @@ fun MediaSessionDiagnosticsCard(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (session.isLiked) {
+                                    if (session.isLiked && !session.isVideo) {
                                         KagamiGlyphIcon(
                                             glyph = KagamiGlyph.HEART_FILLED,
-                                            color = colors.accent,
-                                            accentColor = colors.accent,
+                                            color = colors.ink,
                                             size = 11.dp
                                         )
                                     }

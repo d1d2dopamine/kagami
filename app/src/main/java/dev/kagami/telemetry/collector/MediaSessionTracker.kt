@@ -24,6 +24,7 @@ data class MediaSessionMeta(
     @SerialName("vol_peak_pct") val volumePeakPct: Int? = null,
     @SerialName("vol_step") val volumeStep: Int? = null,
     @SerialName("vol_max") val volumeMax: Int? = null,
+    @SerialName("content_type") val contentType: String? = null,
     // Empty for contiguous sessions and legacy events.
     @SerialName("intervals") val intervals: List<PlayedInterval> = emptyList()
 )
@@ -70,8 +71,11 @@ data class ActiveMediaSessionInfo(
     val queueSize: Int = 0,
     val isLiked: Boolean = false,
     val customActionsHint: String? = null,
-    val volumePct: Int? = null
+    val volumePct: Int? = null,
+    val contentKind: MediaContentKind = MediaContentKind.MUSIC
 ) {
+    val isVideo: Boolean get() = contentKind == MediaContentKind.VIDEO
+
     fun displayTrack(): String {
         return when {
             !artist.isNullOrBlank() && !title.isNullOrBlank() -> "$artist — $title"
@@ -355,6 +359,13 @@ class MediaSessionAccumulator(
         val avgVol = if (state.volumeSamples > 0) {
             (state.volumePctSum / state.volumeSamples).toInt().coerceIn(0, 100)
         } else null
+        val contentKind = MediaContentClassifier.classify(
+            pkgName = track.packageName,
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+            trackDurMs = track.trackDurMs
+        )
         return CompletedMediaSession(
             packageName = track.packageName,
             endTsMs = state.pausedAtMs ?: endTsMs,
@@ -365,11 +376,12 @@ class MediaSessionAccumulator(
                 album = track.album,
                 trackDurMs = track.trackDurMs,
                 audioOut = state.audioOutput,
-                liked = state.liked,
+                liked = state.liked && contentKind == MediaContentKind.MUSIC,
                 volumePct = avgVol,
                 volumePeakPct = state.volumePeakPct,
                 volumeStep = state.lastVolumeStep,
                 volumeMax = state.lastVolumeMax,
+                contentType = contentKind.id,
                 intervals = intervals.takeIf { it.size > 1 }.orEmpty()
             )
         )

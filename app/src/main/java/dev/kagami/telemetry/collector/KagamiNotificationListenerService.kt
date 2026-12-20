@@ -233,19 +233,31 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         }
         val audioOut = currentAudioOutput()
         val vol = readMediaVolume(controller.playbackInfo)
-        val detectedLike = detectLikedState(controller.metadata, pb)
-        val alreadyFav = app.favoriteTracksStore.isFavorite(trackKey.artist, trackKey.title)
-        if (!detectedLike && !alreadyFav) {
-            app.favoriteTracksStore.recordObservedUnliked(trackKey.artist, trackKey.title)
-        } else if (detectedLike) {
-            val transitionTs = if (app.favoriteTracksStore.wasObservedUnliked(trackKey.artist, trackKey.title)) {
-                nowMs
-            } else {
-                null
+        val contentKind = MediaContentClassifier.classify(
+            pkgName = pkg,
+            artist = trackKey.artist,
+            title = trackKey.title,
+            album = trackKey.album,
+            trackDurMs = trackKey.trackDurMs
+        )
+        val isMusic = contentKind == MediaContentKind.MUSIC
+        val isLiked = if (isMusic) {
+            val detectedLike = detectLikedState(controller.metadata, pb)
+            val alreadyFav = app.favoriteTracksStore.isFavorite(trackKey.artist, trackKey.title)
+            if (!detectedLike && !alreadyFav) {
+                app.favoriteTracksStore.recordObservedUnliked(trackKey.artist, trackKey.title)
+            } else if (detectedLike) {
+                val transitionTs = if (app.favoriteTracksStore.wasObservedUnliked(trackKey.artist, trackKey.title)) {
+                    nowMs
+                } else {
+                    null
+                }
+                app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title, addedAtMs = transitionTs)
             }
-            app.favoriteTracksStore.markFavorite(trackKey.artist, trackKey.title, addedAtMs = transitionTs)
+            detectedLike || alreadyFav
+        } else {
+            false
         }
-        val isLiked = detectedLike || alreadyFav
         cacheArtAsync(app, trackKey.artist, trackKey.title, pkg, controller.metadata)
 
         val completed = accumulator.onPlaybackUpdate(
@@ -295,6 +307,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.mediaTrackingEnabled) return
         val pkg = controller.packageName ?: return
+        if (MediaContentClassifier.isVideoOrBrowserPackage(pkg)) return
         val queue = explicitQueue ?: runCatching { controller.queue }.getOrNull() ?: return
         if (queue.isEmpty()) return
 
@@ -383,11 +396,23 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             val playedSoFar = accumulator.currentPlayedMs(pkg, nowMs)
             val queueSize = runCatching { controller.queue?.size ?: 0 }.getOrDefault(0)
             val app = applicationContext as? KagamiApplication
-            val detectedLike = detectLikedState(meta, pb)
-            if (detectedLike && app != null) {
-                app.favoriteTracksStore.markFavorite(artist, title)
+            val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L }
+            val contentKind = MediaContentClassifier.classify(
+                pkgName = pkg,
+                artist = artist,
+                title = title,
+                album = album,
+                trackDurMs = durationMs
+            )
+            val isLiked = if (contentKind == MediaContentKind.MUSIC) {
+                val detectedLike = detectLikedState(meta, pb)
+                if (detectedLike && app != null) {
+                    app.favoriteTracksStore.markFavorite(artist, title)
+                }
+                detectedLike || (app?.favoriteTracksStore?.isFavorite(artist, title) == true)
+            } else {
+                false
             }
-            val isLiked = detectedLike || (app?.favoriteTracksStore?.isFavorite(artist, title) == true)
             if (app != null && meta != null) {
                 cacheArtAsync(app, artist, title, pkg, meta)
             }
@@ -410,7 +435,8 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 queueSize = queueSize,
                 isLiked = isLiked,
                 customActionsHint = customHint,
-                volumePct = readMediaVolume(controller.playbackInfo).first
+                volumePct = readMediaVolume(controller.playbackInfo).first,
+                contentKind = contentKind
             )
         }.sortedByDescending { it.isPlaying }
         MediaSessionLiveRegistry.updateActiveSessions(live)

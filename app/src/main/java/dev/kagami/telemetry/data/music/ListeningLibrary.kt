@@ -1,10 +1,11 @@
 package dev.kagami.telemetry.data.music
 
+import dev.kagami.telemetry.collector.MediaContentClassifier
+import dev.kagami.telemetry.collector.MediaContentKind
 import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionMeta
 import dev.kagami.telemetry.collector.PlayedInterval
-import dev.kagami.telemetry.collector.ScrollBehaviorAnalyzer
 import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
 import dev.kagami.telemetry.data.db.MediaSessionEventRow
@@ -51,8 +52,10 @@ data class LibraryTrack(
     val packageName: String = "",
     val playlistAddedAtMs: Long? = null,
     val playlistAddedApproximate: Boolean = false,
-    val favoriteLocked: Boolean = false
+    val favoriteLocked: Boolean = false,
+    val contentKind: MediaContentKind = MediaContentKind.MUSIC
 ) {
+    val isVideo: Boolean get() = contentKind == MediaContentKind.VIDEO
     val totalMs = sessions.sumOf { it.durationMs }
     val starts = sessions.count { it.startedHere }
     val lastMs = sessions.first().endMs
@@ -84,6 +87,31 @@ internal fun rankArtists(tracks: List<LibraryTrack>, order: TrackOrder): List<Li
     return artists.sortedWith(by.thenByDescending { it.lastMs }.thenBy { it.key })
 }
 
+/**
+ * Groups watched videos/films by channel/website (metadata `artist`) when present,
+ * falling back to the app/browser name (`player`) so browser movies without a hostname
+ * still appear cleanly under their source app.
+ */
+internal fun rankVideoSources(tracks: List<LibraryTrack>, order: TrackOrder): List<LibraryArtist> {
+    val sources = tracks.asSequence()
+        .map { row ->
+            val label = row.artist.trim().ifBlank { row.player.trim() }
+            label to row
+        }
+        .filter { it.first.isNotBlank() }
+        .groupBy { it.first.lowercase(Locale.ROOT) }
+        .map { (key, pairs) -> LibraryArtist(key, pairs.first().first, pairs.map { it.second }) }
+    val by = when (order) {
+        TrackOrder.TIME -> compareByDescending<LibraryArtist> { it.totalMs }.thenByDescending { it.starts }
+        TrackOrder.COUNT -> compareByDescending<LibraryArtist> { it.starts }.thenByDescending { it.totalMs }
+        TrackOrder.RECENT -> compareByDescending<LibraryArtist> { it.lastMs }
+        TrackOrder.LOUDEST -> compareByDescending<LibraryArtist> { it.peakVolumePct ?: it.avgVolumePct ?: -1 }
+            .thenByDescending { it.avgVolumePct ?: -1 }
+            .thenByDescending { it.totalMs }
+    }
+    return sources.sortedWith(by.thenByDescending { it.lastMs }.thenBy { it.key })
+}
+
 data class ListeningLibrary(
     val tracks: List<LibraryTrack>,
     val totalMs: Long,
@@ -92,7 +120,9 @@ data class ListeningLibrary(
     val activeDays: Int,
     val failed: Boolean = false,
     val hourlyMs: List<Long> = List(24) { 0L },
-    val players: Map<String, String> = emptyMap()
+    val players: Map<String, String> = emptyMap(),
+    val musicPlayers: Map<String, String> = emptyMap(),
+    val videoPlayers: Map<String, String> = emptyMap()
 ) {
     fun select(order: TrackOrder, query: String, likedOnly: Boolean = false): List<LibraryTrack> {
         val words = query.lowercase(Locale.ROOT).split(' ').filter(String::isNotBlank)
@@ -192,7 +222,13 @@ internal fun clipSessions(rows: List<MediaSessionEventRow>, from: Long, until: L
         if (kept == 0L) null else row.copy(valInt = kept)
     }
 
-private class Song(val title: String, val artist: String, val player: String, val packageName: String) {
+private class Song(
+    val title: String,
+    val artist: String,
+    val player: String,
+    val packageName: String,
+    val contentKind: MediaContentKind
+) {
     val sessions = mutableListOf<ListeningSession>()
     val likedTimeline = mutableListOf<Pair<Long, Boolean>>()
     var liked = false
@@ -204,13 +240,16 @@ internal fun listeningLibrary(
     archiveErrors: Int, from: Long, until: Long, zone: ZoneId, source: String = SOURCE_ALL,
     favoriteKeys: Set<String> = emptySet(),
     favoriteAddedMap: Map<String, PlaylistAddedInfo> = emptyMap(),
-    protectedFavoriteKeys: Set<String> = emptySet()
+    protectedFavoriteKeys: Set<String> = emptySet(),
+    contentFilter: MediaContentKind? = null
 ): ListeningLibrary {
     val bySong = mutableMapOf<String, Song>()
     val seen = hashSetOf<Pair<Long, Long?>>()
     val days = mutableSetOf<java.time.LocalDate>()
     val hourly = LongArray(24)
     val available = mutableMapOf<String, String>()
+    val musicPlayers = mutableMapOf<String, String>()
+    val videoPlayers = mutableMapOf<String, String>()
     var total = 0L
     var unidentified = 0
     for (row in hot.asSequence() + cold.asSequence()) {
@@ -225,10 +264,24 @@ internal fun listeningLibrary(
         val spans = segments(row.tsMs, ms, meta)
         val player = pkg?.label?.takeIf { it.isNotBlank() } ?: pkg?.pkgName ?: "Неизвестный плеер"
         val id = pkg?.pkgName ?: ":unknown"
-        val video = ScrollBehaviorAnalyzer.isVideoMediaPackage(pkg?.pkgName)
+        val contentKind = MediaContentClassifier.classify(
+            pkgName = pkg?.pkgName,
+            artist = meta?.artist,
+            title = meta?.title,
+            album = meta?.album,
+            trackDurMs = meta?.trackDurMs,
+            appLabel = pkg?.label
+        )
+        val video = contentKind == MediaContentKind.VIDEO
         if (spans.none { it.overlap(from, until) > 0L }) continue
         available[id] = player
-        val included = when (source) {
+        if (video) {
+            videoPlayers[id] = player
+        } else {
+            musicPlayers[id] = player
+        }
+        val includedByKind = contentFilter == null || contentKind == contentFilter
+        val included = includedByKind && when (source) {
             SOURCE_ALL -> true
             SOURCE_VIDEO -> video
             SOURCE_NO_VIDEO -> !video
@@ -262,14 +315,16 @@ internal fun listeningLibrary(
             continue
         }
         val artist = meta?.artist?.trim().orEmpty()
-        val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title)
+        val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title, contentKind.id)
             .joinToString("\u0000").lowercase(Locale.ROOT)
-        val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty()) }
-        val metaLiked = meta?.liked == true
-        song.likedTimeline += (last to metaLiked)
-        if (metaLiked) song.observedMetaLiked = true
-        if (metaLiked || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
-            song.liked = true
+        val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty(), contentKind) }
+        if (!video) {
+            val metaLiked = meta?.liked == true
+            song.likedTimeline += (last to metaLiked)
+            if (metaLiked) song.observedMetaLiked = true
+            if (metaLiked || FavoriteTracksStore.matchesFavoriteSet(artist, title, favoriteKeys)) {
+                song.liked = true
+            }
         }
         song.sessions += ListeningSession(
             endMs = last,
@@ -282,18 +337,21 @@ internal fun listeningLibrary(
         )
     }
     val tracks = bySong.map { (key, s) ->
-        val storedAdded = FavoriteTracksStore.lookupAddedInfo(s.artist, s.title, favoriteAddedMap)
-        val transitionAddedMs = if (s.liked) {
+        val isMusic = s.contentKind == MediaContentKind.MUSIC
+        val storedAdded = if (isMusic) {
+            FavoriteTracksStore.lookupAddedInfo(s.artist, s.title, favoriteAddedMap)
+        } else null
+        val transitionAddedMs = if (isMusic && s.liked) {
             detectUnlikedToLikedTransitionMs(s.likedTimeline)
         } else null
         val (addedMs, addedApprox) = when {
-            !s.liked -> null to false
+            !isMusic || !s.liked -> null to false
             storedAdded?.addedAtMs != null && !storedAdded.approximate -> storedAdded.addedAtMs to false
             transitionAddedMs != null -> transitionAddedMs to false
             storedAdded?.addedAtMs != null -> storedAdded.addedAtMs to storedAdded.approximate
             else -> null to false
         }
-        val locked = s.liked && (
+        val locked = isMusic && s.liked && (
             s.observedMetaLiked ||
                 FavoriteTracksStore.matchesFavoriteSet(s.artist, s.title, protectedFavoriteKeys)
             )
@@ -302,16 +360,26 @@ internal fun listeningLibrary(
             title = s.title,
             artist = s.artist,
             player = s.player,
-            liked = s.liked,
+            liked = isMusic && s.liked,
             sessions = s.sessions.sortedByDescending { it.endMs },
             packageName = s.packageName,
             playlistAddedAtMs = addedMs,
             playlistAddedApproximate = addedApprox,
-            favoriteLocked = locked
+            favoriteLocked = locked,
+            contentKind = s.contentKind
         )
     }
-    return ListeningLibrary(tracks, total, unidentified, archiveErrors, days.size,
-        hourlyMs = hourly.toList(), players = available.toList().sortedBy { it.second }.toMap())
+    return ListeningLibrary(
+        tracks = tracks,
+        totalMs = total,
+        unidentified = unidentified,
+        archiveErrors = archiveErrors,
+        activeDays = days.size,
+        hourlyMs = hourly.toList(),
+        players = available.toList().sortedBy { it.second }.toMap(),
+        musicPlayers = musicPlayers.toList().sortedBy { it.second }.toMap(),
+        videoPlayers = videoPlayers.toList().sortedBy { it.second }.toMap()
+    )
 }
 
 /**

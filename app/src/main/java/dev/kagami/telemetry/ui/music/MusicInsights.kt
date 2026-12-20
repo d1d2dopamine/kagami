@@ -32,16 +32,15 @@ import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 internal fun PlayerPicker(
     players: Map<String, String>,
     source: String,
+    isVideo: Boolean,
     select: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
-    val choices = remember(players) {
-        linkedMapOf(
-            SOURCE_ALL to "Все плееры",
-            SOURCE_NO_VIDEO to "Без видеоприложений",
-            SOURCE_VIDEO to "Видеоприложения"
-        ) + players
+    val defaultKey = if (isVideo) SOURCE_VIDEO else SOURCE_NO_VIDEO
+    val defaultLabel = if (isVideo) "Все источники" else "Все плееры"
+    val choices = remember(players, isVideo) {
+        linkedMapOf(defaultKey to defaultLabel) + players
     }
     var expanded by remember { mutableStateOf(false) }
     Box(modifier, contentAlignment = Alignment.CenterEnd) {
@@ -50,9 +49,10 @@ internal fun PlayerPicker(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.xs)
         ) {
-            val tint = if (source == SOURCE_ALL) colors.muted else colors.accent
+            val isDefault = source == defaultKey || source == SOURCE_ALL
+            val tint = if (isDefault) colors.muted else colors.accent
             Text(
-                choices[source] ?: "Плеер",
+                choices[source] ?: defaultLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = tint,
                 maxLines = 1,
@@ -78,7 +78,10 @@ internal fun PlayerPicker(
 }
 
 @Composable
-internal fun MusicHours(hours: List<Long>) {
+internal fun MusicHours(
+    hours: List<Long>,
+    peakLabel: String = "пик прослушиваний"
+) {
     val colors = LocalKagamiColors.current
     val rounded = LocalKagamiRounded.current
     val type = MaterialTheme.typography
@@ -93,20 +96,32 @@ internal fun MusicHours(hours: List<Long>) {
     Spacer(Modifier.height(KagamiSpace.md))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            if (inspected < 0) "пик прослушиваний" else "за этот час",
+            if (inspected < 0) peakLabel else "за этот час",
             Modifier.weight(1f),
             color = colors.muted,
             style = type.bodySmall,
             maxLines = 1,
             softWrap = false
         )
-        Text(
-            label(index) + " · " + duration(hours[index]),
-            color = colors.ink,
-            style = type.labelLarge.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            softWrap = false
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label(index),
+                color = colors.muted,
+                style = type.labelMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                duration(hours[index]),
+                color = colors.ink,
+                style = type.labelLarge.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
     Canvas(
         Modifier.fillMaxWidth().padding(top = KagamiSpace.sm).height(56.dp)

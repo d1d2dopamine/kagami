@@ -9,6 +9,7 @@ import dev.kagami.telemetry.collector.AttentionMetrics
 import dev.kagami.telemetry.collector.BaselineComparison
 import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
+import dev.kagami.telemetry.collector.MediaContentClassifier
 import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.SummaryAggregator
@@ -96,6 +97,8 @@ data class DaySummarySnapshot(
     val mediaSessions: List<MediaSessionSummaryItem> = emptyList(),
     val smartMediaTracks: List<SmartMediaTrackSummary> = emptyList(),
     val totalMediaPlayedMs: Long = 0L,
+    val smartVideoItems: List<SmartMediaTrackSummary> = emptyList(),
+    val totalVideoPlayedMs: Long = 0L,
     val dayRows: List<DayTimelineEventRow> = emptyList(),
     val dayStartMs: Long = 0L,
     val dayEndMs: Long = 0L
@@ -254,16 +257,30 @@ class TelemetryRepository(
                 val meta = MediaSessionAccumulator.parseMeta(mRow.metaJson)
                 !MediaNoiseFilter.isNonMusicVoiceOrCall(mRow.pkgName, meta?.artist, meta?.title, meta?.album)
             }
-            val parsedMedia = cleanMedia.mapNotNull { toMediaSummaryItem(it) }
-            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(cleanMedia)
-            val totalMediaMs = parsedMedia.sumOf { it.playedMs }
+            val (videoMedia, musicMedia) = cleanMedia.partition { mRow ->
+                val meta = MediaSessionAccumulator.parseMeta(mRow.metaJson)
+                MediaContentClassifier.isVideo(
+                    pkgName = mRow.pkgName,
+                    artist = meta?.artist,
+                    title = meta?.title,
+                    album = meta?.album,
+                    trackDurMs = meta?.trackDurMs,
+                    appLabel = mRow.label
+                )
+            }
+            val parsedMusic = musicMedia.mapNotNull { toMediaSummaryItem(it) }
+            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(musicMedia)
+            val totalMusicMs = parsedMusic.sumOf { it.playedMs }
+            val parsedVideos = videoMedia.mapNotNull { toMediaSummaryItem(it) }
+            val smartVideos = MediaTrackExporter.aggregatePlayedTracksForUi(videoMedia)
+            val totalVideoMs = parsedVideos.sumOf { it.playedMs }
             val labelByPkg = allPackages.associate { it.pkgName to (it.label ?: fallbackLabel(it.pkgName)) }
             val sleepRange = attention.sleepEstimate?.let { it.startMs to it.endMs }
             val rhythm = buildHourlyRhythm(
                 rows = dayRows,
                 dayStartMs = dayStartMs,
                 packageLabels = labelByPkg,
-                mediaSessions = cleanMedia,
+                mediaSessions = musicMedia,
                 sleepWindow = sleepRange
             )
 
@@ -276,9 +293,11 @@ class TelemetryRepository(
                 moodTags = base.moods,
                 latestDeviceSnapshot = base.latestSnap,
                 daySnapshots = parsedSnapshots,
-                mediaSessions = parsedMedia.take(8),
+                mediaSessions = parsedMusic.take(8),
                 smartMediaTracks = smartTracks.take(8),
-                totalMediaPlayedMs = totalMediaMs,
+                totalMediaPlayedMs = totalMusicMs,
+                smartVideoItems = smartVideos.take(8),
+                totalVideoPlayedMs = totalVideoMs,
                 dayRows = dayRows,
                 dayStartMs = dayStartMs,
                 dayEndMs = dayEndMs
@@ -319,8 +338,20 @@ class TelemetryRepository(
             val filteredApps = rawApps
                 .filter { !UsageEventsCollector.isSystemNoisePackage(it.pkgName) }
                 .take(8)
-            val parsedMedia = rawMedia.mapNotNull { toMediaSummaryItem(it) }
-            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(rawMedia)
+            val cleanMusicWeek = rawMedia.filter { mRow ->
+                val meta = MediaSessionAccumulator.parseMeta(mRow.metaJson)
+                !MediaNoiseFilter.isNonMusicVoiceOrCall(mRow.pkgName, meta?.artist, meta?.title, meta?.album) &&
+                    !MediaContentClassifier.isVideo(
+                        pkgName = mRow.pkgName,
+                        artist = meta?.artist,
+                        title = meta?.title,
+                        album = meta?.album,
+                        trackDurMs = meta?.trackDurMs,
+                        appLabel = mRow.label
+                    )
+            }
+            val parsedMedia = cleanMusicWeek.mapNotNull { toMediaSummaryItem(it) }
+            val smartTracks = MediaTrackExporter.aggregatePlayedTracksForUi(cleanMusicWeek)
             val totalMediaMs = parsedMedia.sumOf { it.playedMs }
             WeekOverviewSnapshot(
                 endDate = endDate,

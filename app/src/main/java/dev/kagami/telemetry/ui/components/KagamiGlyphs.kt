@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SignalCellularAlt
@@ -93,6 +94,7 @@ enum class KagamiGlyph {
     OUTSIDE,
     BELL,
     VINYL,
+    MEDIA,
     PERSON,
     HEART_FILLED,
     HEART_OUTLINE,
@@ -195,6 +197,42 @@ private val RoundedMusicOutline: ImageVector by lazy {
     }.build()
 }
 
+private val RoundedPlayCircleOutline: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedPlayCircleOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Outer smooth circle
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12.0f, 3.4f)
+            arcToRelative(8.6f, 8.6f, 0f, true, true, -0.01f, 0f)
+            close()
+        }
+        // Soft rounded play triangle inside
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(10.0f, 8.8f)
+            lineTo(15.6f, 12.0f)
+            lineTo(10.0f, 15.2f)
+            close()
+        }
+    }.build()
+}
+
 private val RoundedPersonOutline: ImageVector by lazy {
     ImageVector.Builder(
         name = "RoundedPersonOutline",
@@ -260,6 +298,7 @@ private fun KagamiGlyph.resolveVector(filled: Boolean): ImageVector = when (this
     KagamiGlyph.OUTSIDE -> Icons.Rounded.Explore
     KagamiGlyph.BELL -> if (filled) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone
     KagamiGlyph.VINYL -> if (filled) Icons.Rounded.LibraryMusic else RoundedMusicOutline
+    KagamiGlyph.MEDIA -> if (filled) Icons.Rounded.PlayCircle else RoundedPlayCircleOutline
     KagamiGlyph.PERSON -> if (filled) Icons.Rounded.Person else RoundedPersonOutline
     KagamiGlyph.HEART_FILLED -> Icons.Rounded.Favorite
     KagamiGlyph.HEART_OUTLINE -> Icons.Rounded.FavoriteBorder

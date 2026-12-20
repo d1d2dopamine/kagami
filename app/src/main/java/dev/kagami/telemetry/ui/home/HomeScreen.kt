@@ -86,6 +86,7 @@ fun HomeScreen(
     mediaTrackingEnabled: Boolean,
     scrollTrackingEnabled: Boolean,
     onOpenMusic: () -> Unit,
+    onOpenVideos: () -> Unit = onOpenMusic,
     onCollectNow: () -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -410,13 +411,28 @@ fun HomeScreen(
                 )
             }
 
-            // 5. Optional day soundtrack — horizontal cover shelf (distinct from Music tab list)
+            // 5. Optional day soundtrack — strictly music tracks (no YouTube / browser movies)
             if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_media_opt_in") {
-                    TodaySoundtrackShelf(
+                    TodayMediaShelf(
+                        heading = "саундтрек дня",
                         totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
-                        tracks = summary?.smartMediaTracks.orEmpty(),
-                        onOpenMusic = onOpenMusic
+                        items = summary?.smartMediaTracks.orEmpty(),
+                        showFavoriteBadges = true,
+                        onOpenAll = onOpenMusic
+                    )
+                }
+            }
+
+            // 5b. Optional watched videos / films shelf — strictly videos & browser movies
+            if (mediaTrackingEnabled && (summary?.smartVideoItems?.isNotEmpty() == true || (summary?.totalVideoPlayedMs ?: 0L) > 0L)) {
+                item(key = "day_video_opt_in") {
+                    TodayMediaShelf(
+                        heading = "просмотры дня",
+                        totalPlayedMs = summary?.totalVideoPlayedMs ?: 0L,
+                        items = summary?.smartVideoItems.orEmpty(),
+                        showFavoriteBadges = false,
+                        onOpenAll = onOpenVideos
                     )
                 }
             }
@@ -508,10 +524,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TodaySoundtrackShelf(
+private fun TodayMediaShelf(
+    heading: String,
     totalPlayedMs: Long,
-    tracks: List<SmartMediaTrackSummary>,
-    onOpenMusic: () -> Unit
+    items: List<SmartMediaTrackSummary>,
+    showFavoriteBadges: Boolean,
+    onOpenAll: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
     Column(
@@ -521,13 +539,13 @@ private fun TodaySoundtrackShelf(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenMusic)
+                    .clickable(onClick = onOpenAll)
                     .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "саундтрек дня",
+                    text = heading,
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.ink,
                     maxLines = 1,
@@ -559,15 +577,17 @@ private fun TodaySoundtrackShelf(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                itemsIndexed(tracks.take(8), key = { idx, t -> "${t.pkgName}:${t.artist}:${t.title}:$idx" }) { _, item ->
+                itemsIndexed(items.take(8), key = { idx, t -> "${t.pkgName}:${t.artist}:${t.title}:$idx" }) { _, item ->
                     val titleText = (item.title?.takeIf { it.isNotBlank() } ?: item.displayTitle())
                         .lowercase(Locale.getDefault())
-                    val artistText = item.artist?.takeIf { it.isNotBlank() }?.lowercase(Locale.getDefault())
+                    val artistText = (item.artist?.takeIf { it.isNotBlank() }
+                        ?: item.appLabel?.takeIf { it.isNotBlank() })
+                        ?.lowercase(Locale.getDefault())
                     Column(
                         modifier = Modifier
                             .width(78.dp)
                             .clip(kagamiCompactShape())
-                            .kagamiTactileClick(pressedScale = 0.94f, onClick = onOpenMusic),
+                            .kagamiTactileClick(pressedScale = 0.94f, onClick = onOpenAll),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(modifier = Modifier.size(78.dp)) {
@@ -577,7 +597,7 @@ private fun TodaySoundtrackShelf(
                                 packageName = item.pkgName,
                                 size = 78.dp
                             )
-                            if (item.liked) {
+                            if (showFavoriteBadges && item.liked && !item.isVideo) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -589,8 +609,7 @@ private fun TodaySoundtrackShelf(
                                 ) {
                                     KagamiGlyphIcon(
                                         glyph = KagamiGlyph.HEART_FILLED,
-                                        color = colors.accent,
-                                        accentColor = colors.accent,
+                                        color = colors.ink,
                                         size = 10.dp
                                     )
                                 }

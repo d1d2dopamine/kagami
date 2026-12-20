@@ -174,4 +174,111 @@ class ListeningTest {
         assertFalse(relevantArchive("2026-10", first, first))
         assertTrue(relevantArchive("unexpected", first, first))
     }
+
+    @Test fun mediaContentClassifierSeparatesBrowserMoviesAndVideoAppsFromMusic() {
+        // Music players stay MUSIC
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("com.skiy.lane", "Artist", "Song"))
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("com.spotify.music", "Artist", "Song"))
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("ru.yandex.music", "Artist", "Song"))
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("com.google.android.apps.youtube.music", "Artist", "Song"))
+
+        // Video, cinema, streaming, short-video, and browser movies are VIDEO
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("com.google.android.youtube", "Channel", "Video"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("com.android.chrome", "hdrezka.ag", "Интерстеллар смотреть онлайн"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("org.mozilla.firefox", "lordfilm.tv", "Dune Part Two"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("com.yandex.browser", "", "Фильм 2026"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("com.heytap.browser", "kinogo.biz", "Сериал 1 сезон 2 серия"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("ru.kinopoisk", "", "Начало"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("org.videolan.vlc", "", "movie_1080p.mkv"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("tv.twitch.android.app", "Streamer", "Live"))
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("com.zhiliaoapp.musically", "Creator", "Clip"))
+
+        // Explicit web-music host inside a browser still counts as MUSIC
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("com.android.chrome", "music.yandex.ru", "Track Name"))
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("com.android.chrome", "open.spotify.com", "Track Name"))
+
+        // Messenger shared video vs shared music
+        assertEquals(MediaContentKind.VIDEO, MediaContentClassifier.classify("org.telegram.messenger", "Chat", "clip_1080p.mp4"))
+        assertEquals(MediaContentKind.MUSIC, MediaContentClassifier.classify("org.telegram.messenger", "Artist", "Song Title", "Album", 210_000L))
+    }
+
+    @Test fun listeningLibrarySeparatesMusicAndVideoEvenWithinSameBrowserAndNeverLikesVideo() {
+        val apps = mapOf(
+            1L to PackageEntity(id = 1L, pkgName = "com.skiy.lane", label = "Lane"),
+            2L to PackageEntity(id = 2L, pkgName = "com.android.chrome", label = "Chrome"),
+            3L to PackageEntity(id = 3L, pkgName = "ru.kinopoisk", label = "Кинопоиск")
+        )
+        val rows = listOf(
+            EventEntity(
+                tsMs = midnight + 120_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION, pkgId = 1L, valInt = 90_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Artist", "Favorite Song", liked = true))
+            ),
+            EventEntity(
+                tsMs = midnight + 300_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION, pkgId = 2L, valInt = 180_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("hdrezka.ag", "Favorite Song", liked = true))
+            ),
+            EventEntity(
+                tsMs = midnight + 500_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION, pkgId = 2L, valInt = 60_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("music.yandex.ru", "Web Song"))
+            ),
+            EventEntity(
+                tsMs = midnight + 700_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION, pkgId = 3L, valInt = 240_000L,
+                metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("", "Cinema Film"))
+            )
+        )
+        val favKeys = setOfNotNull(
+            FavoriteTracksStore.canonicalTrackKey("Artist", "Favorite Song"),
+            FavoriteTracksStore.canonicalTrackKey("hdrezka.ag", "Favorite Song")
+        )
+
+        val musicOnly = listeningLibrary(
+            hot = rows, cold = emptyList(), players = apps, archiveErrors = 0,
+            from = midnight, until = Long.MAX_VALUE, zone = ZoneOffset.UTC,
+            source = SOURCE_NO_VIDEO, favoriteKeys = favKeys, contentFilter = MediaContentKind.MUSIC
+        )
+        val videoOnly = listeningLibrary(
+            hot = rows, cold = emptyList(), players = apps, archiveErrors = 0,
+            from = midnight, until = Long.MAX_VALUE, zone = ZoneOffset.UTC,
+            source = SOURCE_VIDEO, favoriteKeys = favKeys, contentFilter = MediaContentKind.VIDEO
+        )
+        val chromeVideoOnly = listeningLibrary(
+            hot = rows, cold = emptyList(), players = apps, archiveErrors = 0,
+            from = midnight, until = Long.MAX_VALUE, zone = ZoneOffset.UTC,
+            source = "com.android.chrome", contentFilter = MediaContentKind.VIDEO
+        )
+
+        assertEquals(150_000L, musicOnly.totalMs)
+        assertEquals(2, musicOnly.tracks.size)
+        assertTrue(musicOnly.tracks.all { !it.isVideo })
+        assertEquals(setOf("com.skiy.lane", "com.android.chrome"), musicOnly.musicPlayers.keys)
+
+        assertEquals(420_000L, videoOnly.totalMs)
+        assertEquals(2, videoOnly.tracks.size)
+        assertTrue(videoOnly.tracks.all { it.isVideo && !it.liked && !it.favoriteLocked })
+        assertEquals(setOf("com.android.chrome", "ru.kinopoisk"), videoOnly.videoPlayers.keys)
+
+        assertEquals(180_000L, chromeVideoOnly.totalMs)
+        assertEquals("hdrezka.ag", chromeVideoOnly.tracks.single().artist)
+
+        val videoSources = rankVideoSources(videoOnly.tracks, TrackOrder.TIME)
+        assertEquals(listOf("Кинопоиск", "hdrezka.ag"), videoSources.map { it.name })
+    }
+
+    @Test fun accumulatorAndExporterTagContentTypeAndSuppressVideoLikes() {
+        val chromeAcc = MediaSessionAccumulator()
+        val movie = MediaTrackKey("com.android.chrome", "hdrezka.ag", "Interstellar", null, 7_200_000L)
+        chromeAcc.onPlaybackUpdate("com.android.chrome", true, false, movie, "bluetooth", 0L, isLiked = true)
+        val session = chromeAcc.onSessionRemoved("com.android.chrome", 60_000L)!!
+        assertEquals("video", session.meta.contentType)
+        assertFalse(session.meta.liked)
+
+        val apps = mapOf(1L to PackageEntity(id = 1L, pkgName = "com.android.chrome", label = "Chrome"))
+        val row = EventEntity(
+            tsMs = midnight + 60_000L, tzOffsetMin = 0, kind = EventKind.MEDIA_SESSION, pkgId = 1L,
+            valInt = 60_000L, metaJson = MediaSessionAccumulator.encodeMeta(session.meta.copy(liked = true))
+        )
+        val exported = MediaTrackExporter.aggregateTracks(listOf(row), apps).single()
+        assertEquals("video", exported.contentType)
+        assertFalse(exported.liked)
+    }
 }

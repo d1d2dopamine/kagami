@@ -1,5 +1,8 @@
 package dev.kagami.telemetry.data.export
 
+import dev.kagami.telemetry.collector.MediaContentClassifier
+import dev.kagami.telemetry.collector.MediaContentKind
+import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.data.db.EventEntity
 import dev.kagami.telemetry.data.db.EventKind
@@ -21,6 +24,7 @@ data class ExportMediaTrackDto(
     @SerialName("title") val title: String = "",
     @SerialName("album") val album: String = "",
     @SerialName("source") val source: String = "played",
+    @SerialName("content_type") val contentType: String = MediaContentKind.MUSIC.id,
     @SerialName("liked") val liked: Boolean = false,
     @SerialName("play_count") val playCount: Int,
     @SerialName("max_consecutive_plays") val maxConsecutivePlays: Int = 0,
@@ -44,8 +48,11 @@ data class SmartMediaTrackSummary(
     val completedCount: Int,
     val totalPlayedMs: Long,
     val avgCompletionPct: Int?,
-    val lastPlayedMs: Long
+    val lastPlayedMs: Long,
+    val contentKind: MediaContentKind = MediaContentKind.MUSIC
 ) {
+    val isVideo: Boolean get() = contentKind == MediaContentKind.VIDEO
+
     fun displayTitle(): String {
         return when {
             !artist.isNullOrBlank() && !title.isNullOrBlank() -> "$artist — $title"
@@ -82,6 +89,7 @@ object MediaTrackExporter {
         var title: String,
         var album: String,
         var isPlayed: Boolean,
+        var contentKind: MediaContentKind,
         var liked: Boolean,
         var playCount: Int,
         var maxConsecutivePlays: Int,
@@ -116,6 +124,16 @@ object MediaTrackExporter {
             val title = meta.title?.trim().orEmpty()
             if (artist.isEmpty() && title.isEmpty()) continue
             val album = meta.album?.trim().orEmpty()
+            if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkgName, artist, title, album)) continue
+            val contentKind = MediaContentClassifier.classify(
+                pkgName = pkgName,
+                artist = artist,
+                title = title,
+                album = album,
+                trackDurMs = meta.trackDurMs,
+                appLabel = pkgEntity?.label
+            )
+            val effectiveLiked = meta.liked && contentKind == MediaContentKind.MUSIC
 
             val key = TrackKey(
                 pkgName = pkgName,
@@ -149,7 +167,8 @@ object MediaTrackExporter {
                         title = title,
                         album = album,
                         isPlayed = true,
-                        liked = meta.liked,
+                        contentKind = contentKind,
+                        liked = effectiveLiked,
                         playCount = 1,
                         maxConsecutivePlays = nextStreak,
                         completedCount = if (completed) 1 else 0,
@@ -171,7 +190,8 @@ object MediaTrackExporter {
                         if (ev.tsMs >= existing.lastPlayedMs) existing.lastPlayedMs = ev.tsMs
                     }
                     existing.playCount += 1
-                    if (meta.liked) existing.liked = true
+                    if (effectiveLiked) existing.liked = true
+                    if (contentKind == MediaContentKind.VIDEO) existing.contentKind = MediaContentKind.VIDEO
                     existing.maxConsecutivePlays = maxOf(existing.maxConsecutivePlays, nextStreak)
                     if (completed) existing.completedCount += 1
                     existing.totalPlayedMs += playedMs
@@ -195,7 +215,8 @@ object MediaTrackExporter {
                         title = title,
                         album = album,
                         isPlayed = false,
-                        liked = meta.liked,
+                        contentKind = contentKind,
+                        liked = effectiveLiked,
                         playCount = 0,
                         maxConsecutivePlays = 0,
                         completedCount = 0,
@@ -227,7 +248,8 @@ object MediaTrackExporter {
                     title = it.title,
                     album = it.album,
                     source = if (it.isPlayed) "played" else "queue",
-                    liked = it.liked,
+                    contentType = it.contentKind.id,
+                    liked = it.liked && it.contentKind == MediaContentKind.MUSIC,
                     playCount = it.playCount,
                     maxConsecutivePlays = it.maxConsecutivePlays,
                     completedCount = it.completedCount,
@@ -265,6 +287,17 @@ object MediaTrackExporter {
             val artist = meta?.artist?.trim().orEmpty()
             val title = meta?.title?.trim().orEmpty()
             if (title.isBlank()) continue
+            val album = meta?.album?.trim().orEmpty()
+            if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkgName, artist, title, album)) continue
+            val contentKind = MediaContentClassifier.classify(
+                pkgName = pkgName,
+                artist = artist,
+                title = title,
+                album = album,
+                trackDurMs = meta?.trackDurMs,
+                appLabel = row.label
+            )
+            val effectiveLiked = meta?.liked == true && contentKind == MediaContentKind.MUSIC
             val key = TrackKey(
                 pkgName = pkgName,
                 normArtist = artist.lowercase(Locale.ROOT),
@@ -291,9 +324,10 @@ object MediaTrackExporter {
                     appLabel = row.label,
                     artist = artist,
                     title = title,
-                    album = meta?.album?.trim().orEmpty(),
+                    album = album,
                     isPlayed = true,
-                    liked = meta?.liked == true,
+                    contentKind = contentKind,
+                    liked = effectiveLiked,
                     playCount = 1,
                     maxConsecutivePlays = nextStreak,
                     completedCount = if (completed) 1 else 0,
@@ -306,7 +340,8 @@ object MediaTrackExporter {
                 )
             } else {
                 existing.playCount += 1
-                if (meta?.liked == true) existing.liked = true
+                if (effectiveLiked) existing.liked = true
+                if (contentKind == MediaContentKind.VIDEO) existing.contentKind = MediaContentKind.VIDEO
                 existing.maxConsecutivePlays = maxOf(existing.maxConsecutivePlays, nextStreak)
                 if (completed) existing.completedCount += 1
                 existing.totalPlayedMs += playedMs
@@ -326,13 +361,14 @@ object MediaTrackExporter {
                     appLabel = it.appLabel,
                     artist = it.artist.takeIf { s -> s.isNotEmpty() },
                     title = it.title.takeIf { s -> s.isNotEmpty() },
-                    liked = it.liked,
+                    liked = it.liked && it.contentKind == MediaContentKind.MUSIC,
                     playCount = it.playCount,
                     maxConsecutivePlays = it.maxConsecutivePlays,
                     completedCount = it.completedCount,
                     totalPlayedMs = it.totalPlayedMs,
                     avgCompletionPct = if (it.completionPctSamples > 0) it.completionPctSum / it.completionPctSamples else null,
-                    lastPlayedMs = it.lastPlayedMs
+                    lastPlayedMs = it.lastPlayedMs,
+                    contentKind = it.contentKind
                 )
             }
             .sortedWith(

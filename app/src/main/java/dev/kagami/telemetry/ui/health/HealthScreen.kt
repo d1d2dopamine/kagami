@@ -635,7 +635,7 @@ fun HealthScreen(
                     subtitle = when {
                         state.mediaLiveState.listenerConnected -> "подключён"
                         perms?.notificationAccessGranted == true -> "выдано"
-                        else -> "для музыки"
+                        else -> "для медиа"
                     },
                     ok = perms?.notificationAccessGranted == true,
                     onClick = onOpenNotificationSettings
@@ -898,8 +898,8 @@ private fun SystemDetailsScreen(
                     )
                     KagamiListDivider(verticalPadding = KagamiSpace.sm)
                     DetailBullet(
-                        title = "музыка (MediaSession)",
-                        body = "Доступ к уведомлениям используется только как системный ключ к MediaSessionManager. Тексты уведомлений и сообщений не читаются. Паузы короче 30 с объединяются, обложки кэшируются локально (до 2 МБ)."
+                        title = "медиа (MediaSession)",
+                        body = "Доступ к уведомлениям используется только как системный ключ к MediaSessionManager. Тексты уведомлений и сообщений не читаются. Музыка и видео разделяются автоматически, обложки кэшируются локально (до 2 МБ)."
                     )
                     KagamiListDivider(verticalPadding = KagamiSpace.sm)
                     DetailBullet(

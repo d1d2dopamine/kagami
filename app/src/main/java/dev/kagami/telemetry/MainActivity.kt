@@ -78,6 +78,7 @@ import dev.kagami.telemetry.ui.health.HealthScreen
 import dev.kagami.telemetry.ui.health.HealthViewModel
 import dev.kagami.telemetry.ui.home.HomeScreen
 import dev.kagami.telemetry.ui.home.HomeViewModel
+import dev.kagami.telemetry.ui.music.MediaSection
 import dev.kagami.telemetry.ui.music.MusicScreen
 import dev.kagami.telemetry.ui.music.MusicViewModel
 import dev.kagami.telemetry.ui.onboarding.OnboardingScreen
@@ -98,7 +99,7 @@ import java.time.format.DateTimeFormatter
 
 private enum class KagamiTab(val label: String, val glyph: KagamiGlyph) {
     TODAY("главная", KagamiGlyph.HOME),
-    MUSIC("музыка", KagamiGlyph.VINYL),
+    MEDIA("медиа", KagamiGlyph.MEDIA),
     PROFILE("профиль", KagamiGlyph.PERSON),
     SYSTEM("система", KagamiGlyph.SLIDERS)
 }
@@ -314,8 +315,20 @@ private fun KagamiRootApp(
                                 mediaTrackingEnabled = settings.mediaTrackingEnabled,
                                 scrollTrackingEnabled = settings.scrollTrackingEnabled,
                                 onOpenMusic = {
-                                    musicViewModel.openPeriod(days = 1, endDay = homeState.selectedDate)
-                                    activeTab = KagamiTab.MUSIC
+                                    musicViewModel.openPeriod(
+                                        days = 1,
+                                        endDay = homeState.selectedDate,
+                                        section = MediaSection.MUSIC
+                                    )
+                                    activeTab = KagamiTab.MEDIA
+                                },
+                                onOpenVideos = {
+                                    musicViewModel.openPeriod(
+                                        days = 1,
+                                        endDay = homeState.selectedDate,
+                                        section = MediaSection.VIDEO
+                                    )
+                                    activeTab = KagamiTab.MEDIA
                                 },
                                 onCollectNow = { homeViewModel.collectNow() },
                                 onSelectDate = homeViewModel::selectDate,
@@ -332,7 +345,7 @@ private fun KagamiRootApp(
                             )
                         }
 
-                        KagamiTab.MUSIC -> {
+                        KagamiTab.MEDIA -> {
                             val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
                             val live by MediaSessionLiveRegistry.state.collectAsStateWithLifecycle()
                             val importedTracks by app.favoriteTracksStore.importedTracks.collectAsStateWithLifecycle()
@@ -350,6 +363,7 @@ private fun KagamiRootApp(
                             }
                             MusicScreen(
                                 state = musicState,
+                                onSelectSection = musicViewModel::setSection,
                                 onSelectPeriodEnd = musicViewModel::selectPeriodEnd,
                                 onDays = musicViewModel::setDays,
                                 onSelectSource = musicViewModel::setSource,
@@ -392,8 +406,12 @@ private fun KagamiRootApp(
                                     activeTab = KagamiTab.TODAY
                                 },
                                 onOpenMusic = {
-                                    musicViewModel.openPeriod(days = 0, endDay = LocalDate.now())
-                                    activeTab = KagamiTab.MUSIC
+                                    musicViewModel.openPeriod(
+                                        days = 0,
+                                        endDay = LocalDate.now(),
+                                        section = MediaSection.MUSIC
+                                    )
+                                    activeTab = KagamiTab.MEDIA
                                 }
                             )
                         }
@@ -583,7 +601,7 @@ private suspend fun importPlaylistFromUri(
         }
         val added = app.favoriteTracksStore.importPlaylist(parsed.tracks)
         val total = app.favoriteTracksStore.importedTracks.value.size
-        "импорт (${parsed.format}): +$added · всего $total"
+        "импорт (${parsed.format}): +$added, всего $total"
     }.getOrElse { err ->
         "ошибка импорта: ${err.message ?: err::class.java.simpleName}"
     }

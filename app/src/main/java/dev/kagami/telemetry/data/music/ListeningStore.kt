@@ -1,5 +1,6 @@
 package dev.kagami.telemetry.data.music
 
+import dev.kagami.telemetry.collector.MediaContentKind
 import dev.kagami.telemetry.data.archive.ColdArchiver
 import dev.kagami.telemetry.data.archive.CompactEventLine
 import dev.kagami.telemetry.data.db.ArchiveIndexEntity
@@ -83,7 +84,12 @@ class ListeningStore(
     private val players = database.packageDao().observeAll().distinctUntilChanged()
         .map { rows -> rows.associateBy { it.id } }
 
-    fun observe(endDay: LocalDate, days: Int, source: Flow<String>): Flow<ListeningLibrary> {
+    fun observe(
+        endDay: LocalDate,
+        days: Int,
+        source: Flow<String>,
+        contentFilter: Flow<MediaContentKind?> = flowOf(null)
+    ): Flow<ListeningLibrary> {
         val zone = ZoneId.systemDefault()
         val start = if (days == 0) null else endDay.minusDays(days - 1L)
         val from = start?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: 0L
@@ -98,9 +104,10 @@ class ListeningStore(
         val favBundleFlow = combine(favoritesFlow, addedDatesFlow, protectedFlow) { keys, dates, protected ->
             Triple(keys, dates, protected)
         }
+        val queryFilterFlow = combine(source, contentFilter) { src, kind -> src to kind }
         // Source changes reuse the existing database result and decompressed months.
-        return combine(sessions, archives(start, endDay), players, source, favBundleFlow) { hot, cold, packages, filter, (favKeys, addedMap, protectedKeys) ->
-            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys, addedMap, protectedKeys)
+        return combine(sessions, archives(start, endDay), players, queryFilterFlow, favBundleFlow) { hot, cold, packages, (filter, kind), (favKeys, addedMap, protectedKeys) ->
+            listeningLibrary(hot, cold.rows, packages, cold.errors, from, until, zone, filter, favKeys, addedMap, protectedKeys, kind)
         }.flowOn(Dispatchers.Default).catch {
             emit(ListeningLibrary(emptyList(), 0, 0, 0, 0, failed = true))
         }

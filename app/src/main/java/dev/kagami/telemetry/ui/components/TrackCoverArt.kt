@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.collector.AppCategoryClassifier
-import dev.kagami.telemetry.collector.ScrollBehaviorAnalyzer
+import dev.kagami.telemetry.collector.MediaContentClassifier
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 
@@ -82,7 +82,9 @@ fun TrackCoverArt(
     }
 
     val isYouTube = remember(packageName) { AppCategoryClassifier.isYouTubePackage(packageName) }
-    val isVideo = remember(packageName) { ScrollBehaviorAnalyzer.isVideoMediaPackage(packageName) }
+    val isVideo = remember(packageName, artist, title) {
+        MediaContentClassifier.isVideo(packageName, artist, title)
+    }
 
     Box(
         modifier = modifier

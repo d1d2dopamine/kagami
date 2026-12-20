@@ -33,7 +33,7 @@ import java.util.Locale
 private val ru = Locale.forLanguageTag("ru")
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", ru)
 private val playlistDate = DateTimeFormatter.ofPattern("d MMM yyyy", ru)
-private val eventDate = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", ru)
+private val eventDate = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", ru)
 
 internal fun formatPlaylistAddedLabel(
     liked: Boolean,
@@ -43,11 +43,11 @@ internal fun formatPlaylistAddedLabel(
 ): String {
     if (!liked) return "не в плейлисте"
     if (addedAtMs == null || addedAtMs <= 0L) {
-        return "в плейлисте · дата добавления неизвестна"
+        return "дата добавления в плейлист неизвестна"
     }
     val dateStr = Instant.ofEpochMilli(addedAtMs).atZone(zone).format(playlistDate)
     return if (approximate) {
-        "в плейлисте с ~$dateStr · по обновлению списка"
+        "в плейлисте с ~$dateStr (по обновлению списка)"
     } else {
         "в плейлисте с $dateStr"
     }
@@ -83,6 +83,7 @@ internal fun duration(ms: Long): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MusicScreen(
     state: MusicUiState,
@@ -243,21 +244,34 @@ fun MusicScreen(
                                 softWrap = false
                             )
                             if (volProfile.hasData) {
-                                val volLabel = buildString {
-                                    append("звук ${volProfile.avgPct}%")
-                                    volProfile.peakPct?.let { append(" · пик $it%") }
-                                }
-                                Text(
-                                    text = volLabel,
-                                    style = type.labelSmall.copy(
-                                        fontFamily = PlexMonoFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = colors.accent,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(bottom = 4.dp)
-                                )
+                                ) {
+                                    Text(
+                                        text = "звук ${volProfile.avgPct}%",
+                                        style = type.labelSmall.copy(
+                                            fontFamily = PlexMonoFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = colors.ink,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    volProfile.peakPct?.let { peak ->
+                                        Text(
+                                            text = "пик $peak%",
+                                            style = type.labelSmall.copy(
+                                                fontFamily = PlexMonoFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = colors.muted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                         val summary = listOf(
@@ -265,7 +279,7 @@ fun MusicScreen(
                             number(library.activeDays, "день", "дня", "дней")
                         )
                         Text(
-                            text = summary.joinToString(" · "),
+                            text = summary.joinToString(", "),
                             style = type.bodyMedium.copy(fontFeatureSettings = "tnum"),
                             color = colors.muted,
                             maxLines = 1,
@@ -278,18 +292,24 @@ fun MusicScreen(
                                 volProfile.nightAvgPct?.let { add("ночью $it%") }
                             }
                             if (splitBits.isNotEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = splitBits.joinToString(" · "),
-                                    style = type.labelSmall.copy(
-                                        fontFamily = PlexMonoFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = colors.faint,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    splitBits.forEach { bit ->
+                                        Text(
+                                            text = bit,
+                                            style = type.labelSmall.copy(
+                                                fontFamily = PlexMonoFamily,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = colors.muted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (library.totalMs > 0L) MusicHours(library.hourlyMs)
@@ -450,14 +470,13 @@ fun MusicScreen(
                             ) {
                                 KagamiGlyphIcon(
                                     glyph = if (liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-                                    color = if (liked) colors.accent else colors.muted,
-                                    accentColor = colors.accent,
-                                    size = 13.dp
+                                    color = if (liked) colors.ink else colors.muted,
+                                    size = 14.dp
                                 )
                                 Text(
                                     text = "любимые",
                                     style = type.labelSmall,
-                                    color = if (liked) colors.accent else colors.muted,
+                                    color = if (liked) colors.ink else colors.muted,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -614,7 +633,7 @@ private fun StableNowPlayingBar(
                 ) {
                     KagamiStatusDot(if (live.listenerConnected) colors.ok else colors.faint)
                     Text(
-                        text = if (live.listenerConnected) "тишина · ожидание плеера" else "подключение к плеерам…",
+                        text = if (live.listenerConnected) "тишина, ожидание плеера" else "подключение к плеерам…",
                         style = type.bodySmall,
                         color = colors.faint,
                         maxLines = 1,
@@ -627,6 +646,7 @@ private fun StableNowPlayingBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TrackHistory(
     track: LibraryTrack,
@@ -652,8 +672,8 @@ private fun TrackHistory(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.accent, size = 16.dp)
-                Text("назад", style = type.titleSmall, color = colors.accent, maxLines = 1, softWrap = false)
+                KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.ink, size = 18.dp)
+                Text("назад", style = type.titleSmall, color = colors.ink, maxLines = 1, softWrap = false)
             }
             Row(
                 modifier = Modifier
@@ -665,14 +685,13 @@ private fun TrackHistory(
             ) {
                 KagamiGlyphIcon(
                     glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-                    color = if (track.liked) colors.accent else colors.muted,
-                    accentColor = colors.accent,
-                    size = 16.dp
+                    color = if (track.liked) colors.ink else colors.muted,
+                    size = 17.dp
                 )
                 Text(
                     text = if (track.liked) "в любимых" else "в любимые",
                     style = type.labelMedium,
-                    color = if (track.liked) colors.accent else colors.muted,
+                    color = if (track.liked) colors.ink else colors.muted,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -701,29 +720,66 @@ private fun TrackHistory(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = listOf(track.artist, track.player).filter(String::isNotBlank).joinToString(" · "),
-                            style = type.bodyMedium,
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (track.artist.isNotBlank()) {
+                            Text(
+                                text = track.artist,
+                                style = type.bodyMedium,
+                                color = colors.muted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (track.player.isNotBlank()) {
+                            Text(
+                                text = track.player,
+                                style = type.labelSmall,
+                                color = colors.faint,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
-                val volHint = track.avgVolumePct?.let { avg ->
-                    val peak = track.peakVolumePct?.takeIf { it > avg }?.let { "/$it%" } ?: "%"
-                    " · звук $avg$peak"
-                }.orEmpty()
-                Text(
-                    text = duration(track.totalMs) + " · " + number(track.starts, "запуск", "запуска", "запусков") + volHint,
-                    modifier = Modifier.padding(top = KagamiSpace.lg, bottom = KagamiSpace.xs),
-                    style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
-                    color = colors.ink,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.height(KagamiSpace.lg))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = duration(track.totalMs),
+                            style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                            color = colors.ink,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text("всего", style = type.labelSmall, color = colors.muted)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${track.starts}",
+                            style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                            color = colors.ink,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text("запусков", style = type.labelSmall, color = colors.muted)
+                    }
+                    track.avgVolumePct?.let { avg ->
+                        val peak = track.peakVolumePct?.takeIf { it > avg }?.let { "/$it%" } ?: "%"
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "$avg$peak",
+                                style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text("звук", style = type.labelSmall, color = colors.muted)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(KagamiSpace.md))
                 val addedLabel = formatPlaylistAddedLabel(
                     liked = track.liked,
                     addedAtMs = track.playlistAddedAtMs,
@@ -739,17 +795,14 @@ private fun TrackHistory(
                 ) {
                     KagamiGlyphIcon(
                         glyph = if (track.liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-                        color = if (track.liked && track.playlistAddedAtMs != null) colors.accent else colors.muted,
-                        accentColor = colors.accent,
-                        size = 13.dp
+                        color = if (track.liked) colors.ink else colors.muted,
+                        size = 14.dp
                     )
                     Text(
                         text = addedLabel,
                         style = type.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = if (track.liked && track.playlistAddedAtMs != null) colors.ink else colors.muted,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                 }
                 KagamiHairline()
@@ -776,14 +829,20 @@ private fun TrackHistory(
                             if (session.continues) add("продолжился дальше")
                         }
                         if (sessionMeta.isNotEmpty()) {
-                            Text(
-                                text = sessionMeta.joinToString(" · "),
-                                color = colors.muted,
-                                style = type.bodySmall,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                sessionMeta.forEach { bit ->
+                                    Text(
+                                        text = bit,
+                                        color = colors.muted,
+                                        style = type.bodySmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
@@ -810,11 +869,7 @@ private fun TrackRow(
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
-    val subtitle = buildList {
-        if (track.artist.isNotBlank()) add(track.artist)
-        if (track.player.isNotBlank()) add(track.player)
-        track.avgVolumePct?.let { add("$it%") }
-    }.joinToString(" · ")
+    val subtitle = track.artist.ifBlank { track.player }
 
     Row(
         modifier = Modifier
@@ -1039,7 +1094,7 @@ private fun ArtistSongs(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = duration(artist.totalMs) + " · " + number(artist.starts, "запуск", "запуска", "запусков"),
+                    text = duration(artist.totalMs) + ", " + number(artist.starts, "запуск", "запуска", "запусков"),
                     modifier = Modifier.padding(vertical = KagamiSpace.md),
                     style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
                     color = colors.muted,
@@ -1214,9 +1269,8 @@ private fun ImportedPlaylistView(
                     )
                     KagamiGlyphIcon(
                         glyph = KagamiGlyph.HEART_FILLED,
-                        color = colors.accent,
-                        accentColor = colors.accent,
-                        size = 12.dp
+                        color = colors.ink,
+                        size = 13.dp
                     )
                 }
                 KagamiListDivider(verticalPadding = 0.dp)

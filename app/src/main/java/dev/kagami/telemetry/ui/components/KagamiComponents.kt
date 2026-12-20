@@ -330,7 +330,7 @@ fun KagamiPaletteSwatch(
                 drawRoundRect(preview.accent, Offset(cell + gapPx, 0f), Size(cell, cell), cr)
                 drawRoundRect(preview.muted, Offset(0f, cell + gapPx), Size(cell, cell), cr)
                 drawRoundRect(
-                    if (spec.vivid) preview.ok else preview.ink.copy(alpha = 0.45f),
+                    if (preview.monochrome) preview.panelRaised else preview.ok,
                     Offset(cell + gapPx, cell + gapPx),
                     Size(cell, cell),
                     cr
@@ -394,15 +394,14 @@ fun DeviceStatusIconStrip(
         ) {
             KagamiGlyphIcon(
                 glyph = if (isCharging) KagamiGlyph.CHARGING else KagamiGlyph.BATTERY,
-                color = colors.muted,
-                accentColor = colors.accent,
+                color = if (isCharging) colors.ink else colors.muted,
                 size = 15.dp,
                 contentDescription = "Заряд батареи"
             )
             Text(
                 text = "${snap.batteryPct}%",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isCharging) colors.accent else colors.muted
+                color = if (isCharging) colors.ink else colors.muted
             )
         }
 
@@ -447,15 +446,14 @@ fun DeviceStatusIconStrip(
             ) {
                 KagamiGlyphIcon(
                     glyph = if (isHome) KagamiGlyph.HOME else KagamiGlyph.OUTSIDE,
-                    color = if (isHome) colors.muted else colors.accent,
-                    accentColor = colors.accent,
+                    color = if (isHome) colors.muted else colors.ink,
                     size = 14.dp,
                     contentDescription = "Локация по Wi-Fi"
                 )
                 Text(
                     text = homePresence.compactLabel(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isHome) colors.muted else colors.accent,
+                    color = if (isHome) colors.muted else colors.ink,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -485,9 +483,8 @@ fun KagamiSectionHeader(
             if (glyph != null) {
                 KagamiGlyphIcon(
                     glyph = glyph,
-                    color = colors.muted,
-                    accentColor = colors.accent,
-                    size = 18.dp
+                    color = colors.ink,
+                    size = 19.dp
                 )
             }
             Text(
@@ -533,9 +530,8 @@ fun KagamiSettingsJumpRow(
         ) {
             KagamiGlyphIcon(
                 glyph = glyph,
-                color = colors.muted,
-                accentColor = colors.accent,
-                size = 18.dp
+                color = colors.ink,
+                size = 19.dp
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -617,8 +613,7 @@ fun KagamiKeyValueRow(
             ),
             color = valueColor,
             textAlign = TextAlign.End,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )

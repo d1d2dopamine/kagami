@@ -232,9 +232,9 @@ class TelemetryCoreTest {
         assertEquals(OemFamily.COLOROS_REALME, realmeCn.family)
         assertTrue(realmeCn.isCnBuildLikely)
 
-        assertEquals(18, KagamiPalettes.size)
-        assertEquals(18, KagamiPalettes.map { it.id }.toSet().size)
-        assertEquals("neutral", kagamiPaletteSpec("unknown_id").id)
+        assertEquals(6, KagamiPalettes.size)
+        assertEquals(6, KagamiPalettes.map { it.id }.toSet().size)
+        assertEquals("lane", kagamiPaletteSpec("unknown_id").id)
 
         assertTrue(BackgroundDiagnosticsReader.decodeWorkStopReason(WorkInfo.STOP_REASON_QUOTA).isNotBlank())
         assertTrue(BackgroundDiagnosticsReader.decodePendingJobReason(3).isNotBlank())

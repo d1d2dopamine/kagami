@@ -141,8 +141,7 @@ fun AnimatedFavoriteHeart(
     ) {
         KagamiGlyphIcon(
             glyph = if (liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-            color = if (liked) colors.accent else colors.line,
-            accentColor = colors.accent,
+            color = if (liked) colors.ink else colors.muted,
             size = size,
             modifier = Modifier.graphicsLayer {
                 scaleX = scale
@@ -158,12 +157,12 @@ fun KagamiAuraHeaderBackdrop(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
-    val topAlpha = if (colors.vivid) 0.145f else 0.075f
-    val midAlpha = if (colors.vivid) 0.035f else 0.015f
+    val topAlpha = if (colors.monochrome) 0.04f else 0.135f
+    val midAlpha = if (colors.monochrome) 0.01f else 0.03f
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (colors.vivid) 168.dp else 148.dp)
+            .height(if (colors.monochrome) 120.dp else 164.dp)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -187,12 +186,11 @@ fun KagamiMirrorCard(
     val borderBrush = Brush.verticalGradient(
         colors = listOf(
             when {
-                colors.vivid && emphasized -> colors.accent.copy(alpha = 0.24f)
-                emphasized -> colors.ink.copy(alpha = 0.16f)
-                colors.vivid -> colors.ink.copy(alpha = 0.12f)
-                else -> colors.ink.copy(alpha = 0.10f)
+                !colors.monochrome && emphasized -> colors.accent.copy(alpha = 0.24f)
+                emphasized -> colors.ink.copy(alpha = 0.14f)
+                else -> colors.ink.copy(alpha = 0.09f)
             },
-            colors.line.copy(alpha = if (colors.vivid) 0.22f else 0.18f),
+            colors.line.copy(alpha = 0.20f),
             Color.Transparent
         )
     )

@@ -22,7 +22,7 @@ data class KagamiSettings(
     val notificationCountEnabled: Boolean = false
 )
 
-const val DEFAULT_PALETTE_ID: String = "neutral"
+const val DEFAULT_PALETTE_ID: String = "lane"
 const val DEFAULT_SCROLL_THRESHOLD_MIN: Int = 15
 
 val SUGGESTED_SCROLL_WATCHLIST_PACKAGES: List<String> = listOf(

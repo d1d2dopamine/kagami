@@ -170,7 +170,7 @@ fun ProfileScreen(
                             TelemetryFormatters.formatCount(it)
                         } ?: NA_LABEL
                         val stepsDetail = mov?.bestDaySteps?.let {
-                            "в день · рекорд ${TelemetryFormatters.formatCount(it)}"
+                            "рекорд ${TelemetryFormatters.formatCount(it)} в день"
                         } ?: "нужно 2 дня"
                         PortraitTile(
                             glyph = KagamiGlyph.FOOTSTEPS,
@@ -185,25 +185,11 @@ fun ProfileScreen(
                 }
             }
 
-            // 3. Interactive 3D Badges Collection (Lane-inspired inspection, zero circulation)
+            // 3. Interactive 3D Badges Collection (Lane-inspired inspection, zero duplicate counters)
             if (state.badges.isNotEmpty()) {
                 item(key = "badges_collection") {
                     Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                        KagamiSectionHeader(
-                            title = "коллекция",
-                            trailing = {
-                                Text(
-                                    text = "$unlockedCount / ${state.badges.size}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = PlexMonoFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (unlockedCount > 0) colors.accent else colors.faint,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
+                        KagamiSectionHeader(title = "коллекция")
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             KagamiPill(
@@ -212,7 +198,7 @@ fun ProfileScreen(
                                 onClick = { onlyUnlockedBadges = false }
                             )
                             KagamiPill(
-                                label = "получены ($unlockedCount)",
+                                label = "получены",
                                 selected = onlyUnlockedBadges,
                                 onClick = { onlyUnlockedBadges = true }
                             )
@@ -275,11 +261,11 @@ fun ProfileScreen(
                                 Text(
                                     text = "открыть",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = colors.accent,
+                                    color = colors.ink,
                                     maxLines = 1,
                                     softWrap = false
                                 )
-                                KagamiGlyphIcon(KagamiGlyph.ARROW_RIGHT, colors.accent, size = 13.dp)
+                                KagamiGlyphIcon(KagamiGlyph.ARROW_RIGHT, colors.ink, size = 14.dp)
                             }
                         }
                     )
@@ -290,7 +276,7 @@ fun ProfileScreen(
                     } else NA_LABEL
                     val freqText = if (mus != null && mus.activeMusicDays > 0) {
                         val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)} · ~$avg в день"
+                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)}, ~$avg/д"
                     } else NA_LABEL
                     val peakText = mus?.peakHour?.let {
                         String.format(Locale.US, "%02d:00", it)
@@ -298,22 +284,22 @@ fun ProfileScreen(
                     val vol = mus?.volumeProfile
                     val volumeText = when {
                         vol != null && vol.avgPct != null && vol.peakPct != null ->
-                            "в среднем ${vol.avgPct}% · пик ${vol.peakPct}%"
+                            "${vol.avgPct}% (пик ${vol.peakPct}%)"
                         state.avgMusicVolumePct != null && state.peakMusicVolumePct != null ->
-                            "в среднем ${state.avgMusicVolumePct}% · пик ${state.peakMusicVolumePct}%"
+                            "${state.avgMusicVolumePct}% (пик ${state.peakMusicVolumePct}%)"
                         state.avgMusicVolumePct != null -> "${state.avgMusicVolumePct}%"
                         else -> NA_LABEL
                     }
                     val volumeSplitText = buildList {
                         vol?.headphonesAvgPct?.let { add("наушники $it%") }
                         vol?.speakerAvgPct?.let { add("динамик $it%") }
-                    }.joinToString(" · ").ifEmpty { null }
+                    }.joinToString(", ").ifEmpty { null }
                     val volumeDayNightText = buildList {
                         vol?.dayAvgPct?.let { add("днём $it%") }
                         vol?.nightAvgPct?.let { add("ночью $it%") }
-                    }.joinToString(" · ").ifEmpty { null }
+                    }.joinToString(", ").ifEmpty { null }
                     val catalogText = if (mus != null && mus.uniqueTracks > 0) {
-                        "${mus.uniqueTracks} треков · ${mus.likedCount} любимых"
+                        "${mus.uniqueTracks} треков, ${mus.likedCount} любимых"
                     } else NA_LABEL
 
                     KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
@@ -605,7 +591,7 @@ private fun SheetTopicHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            KagamiGlyphIcon(glyph = glyph, color = colors.accent, accentColor = colors.accent, size = 16.dp)
+            KagamiGlyphIcon(glyph = glyph, color = colors.ink, size = 18.dp)
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -652,17 +638,15 @@ private fun PortraitTile(
         ) {
             KagamiGlyphIcon(
                 glyph = glyph,
-                color = if (active) colors.accent else colors.faint,
-                accentColor = colors.accent,
-                size = 13.dp
+                color = if (active) colors.ink else colors.faint,
+                size = 15.dp
             )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.muted,
                 maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
         }
         Text(
@@ -673,8 +657,7 @@ private fun PortraitTile(
                 fontFeatureSettings = "tnum"
             ),
             color = if (active) colors.ink else colors.faint,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         Text(
@@ -685,8 +668,7 @@ private fun PortraitTile(
                 fontFeatureSettings = "tnum"
             ),
             color = colors.muted,
-            maxLines = 1,
-            softWrap = false,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }

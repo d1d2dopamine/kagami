@@ -121,7 +121,7 @@ fun HomeScreen(
             item(key = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                     KagamiScreenHeader(
-                        title = if (state.isToday) "сегодня" else "день",
+                        title = if (state.isToday) "главная" else "день",
                         trailing = if (recordingMode) {
                             {
                                 Row(
@@ -134,14 +134,13 @@ fun HomeScreen(
                                 ) {
                                     KagamiGlyphIcon(
                                         glyph = KagamiGlyph.EYE_OFF,
-                                        color = colors.accent,
-                                        accentColor = colors.accent,
-                                        size = 13.dp
+                                        color = colors.ink,
+                                        size = 14.dp
                                     )
                                     Text(
                                         text = "запись",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accent,
+                                        color = colors.ink,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -251,29 +250,49 @@ fun HomeScreen(
                     if (sleep != null) {
                         Spacer(Modifier.height(KagamiSpace.sm))
                         val sleepRange = "${TelemetryFormatters.formatTimeHm(sleep.startMs)}–${TelemetryFormatters.formatTimeHm(sleep.endMs)}"
-                        val nightNote = if (sleep.nightChecksCount > 0) {
-                            " · ${TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)}"
-                        } else ""
-                        Text(
-                            text = "сон $sleepRange · ${TelemetryFormatters.formatDurationCompact(sleep.durationMs)}$nightNote",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "сон $sleepRange",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = TelemetryFormatters.formatDurationCompact(sleep.durationMs),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.ink,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (sleep.nightChecksCount > 0) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.faint,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     } else if (state.lastFeedback != null) {
                         Spacer(Modifier.height(KagamiSpace.xs))
                         Text(
                             text = state.lastFeedback,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.danger,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2
                         )
                     }
 
@@ -335,22 +354,29 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = sensorBits.take(4).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = PlexMonoFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = colors.muted,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            FlowRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                sensorBits.take(4).forEach { bit ->
+                                    Text(
+                                        text = bit,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = PlexMonoFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = colors.muted,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(KagamiSpace.xs))
                             KagamiGlyphIcon(
                                 glyph = KagamiGlyph.CHEVRON_RIGHT,
-                                color = colors.accent,
-                                size = 13.dp
+                                color = colors.muted,
+                                size = 15.dp
                             )
                         }
                     }
@@ -623,23 +649,44 @@ private fun QuietScrollSummaryRow(scroll: DailyScrollSummary) {
         .joinToString(", ") { app ->
             "${app.label.lowercase(Locale.getDefault())} ${TelemetryFormatters.formatDurationCompact(app.browseMs)}"
         }
-    val headline = if (perAppText.isNotEmpty()) {
-        "скролл · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)} ($perAppText)"
-    } else {
-        "скролл · ${TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs)}"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KagamiSpace.xs),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "скролл",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.muted,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = PlexMonoFamily,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        if (perAppText.isNotEmpty()) {
+            Text(
+                text = perAppText,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.faint,
+                maxLines = 2
+            )
+        }
     }
-    Text(
-        text = headline,
-        style = MaterialTheme.typography.labelMedium.copy(
-            fontFamily = PlexMonoFamily,
-            fontFeatureSettings = "tnum"
-        ),
-        color = colors.muted,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(horizontal = KagamiSpace.sm)
-    )
 }
 
 @Composable
@@ -771,6 +818,7 @@ private fun QuietFigure(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppBadgeRow(
     app: AppDurationRow,
@@ -853,17 +901,23 @@ private fun AppBadgeRow(
                 }
             }
             if (parts.isNotEmpty()) {
-                Text(
-                    text = parts.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = PlexMonoFamily,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    parts.forEach { part ->
+                        Text(
+                            text = part,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }

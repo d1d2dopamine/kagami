@@ -97,7 +97,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private enum class KagamiTab(val label: String, val glyph: KagamiGlyph) {
-    TODAY("сегодня", KagamiGlyph.RHYTHM),
+    TODAY("главная", KagamiGlyph.HOME),
     MUSIC("музыка", KagamiGlyph.VINYL),
     PROFILE("профиль", KagamiGlyph.PERSON),
     SYSTEM("система", KagamiGlyph.SLIDERS)
@@ -598,9 +598,10 @@ private fun resolveDisplayName(context: Context, uri: Uri): String? {
 }
 
 /**
- * Lane-inspired icon-only floating bottom dock:
- * Screen headers already announce the active page, so the dock stays pure, bold, and tactile —
- * larger duotone-filled active glyphs (24dp), spring scale feedback, and a quiet accent indicator.
+ * Seamless edge-to-edge bottom bar matching Lane:
+ * - Zero floating box, zero background fill, zero pill behind icons, zero indicator dash.
+ * - Pure background continuity directly into the app surface.
+ * - Inactive icons are hollow neutral outlines; active icon fills solid pure white with a gentle scale pop.
  */
 @Composable
 private fun KagamiBottomBar(
@@ -608,88 +609,52 @@ private fun KagamiBottomBar(
     onSelect: (KagamiTab) -> Unit
 ) {
     val colors = LocalKagamiColors.current
-    val rounded = LocalKagamiRounded.current
-    val dockShape = if (rounded) RoundedCornerShape(26.dp) else RoundedCornerShape(0.dp)
-    val pillShape = if (rounded) RoundedCornerShape(20.dp) else RoundedCornerShape(0.dp)
-    val indicatorShape = if (rounded) RoundedCornerShape(50) else RoundedCornerShape(0.dp)
-    val dockBorder = Brush.verticalGradient(
-        colors = listOf(
-            colors.ink.copy(alpha = 0.14f),
-            colors.line.copy(alpha = 0.22f),
-            ComposeColor.Transparent
-        )
-    )
 
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ComposeColor.Transparent,
-                        colors.background.copy(alpha = 0.94f),
-                        colors.background
-                    )
-                )
-            )
+            .background(colors.background)
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 10.dp)
+            .selectableGroup()
+            .height(56.dp)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(dockShape)
-                .background(colors.panel.copy(alpha = 0.96f))
-                .border(0.85.dp, dockBorder, dockShape)
-                .selectableGroup()
-                .heightIn(min = 58.dp)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            KagamiTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                val iconScale by animateFloatAsState(
-                    targetValue = if (selected) 1.10f else 0.96f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "dock-icon-${tab.name}"
+        KagamiTab.entries.forEach { tab ->
+            val selected = tab == activeTab
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.12f else 1.0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "dock-icon-${tab.name}"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelect(tab) }
+                    )
+                    .semantics { contentDescription = tab.label },
+                contentAlignment = Alignment.Center
+            ) {
+                KagamiGlyphIcon(
+                    glyph = tab.glyph,
+                    color = if (selected) colors.ink else colors.ink.copy(alpha = 0.44f),
+                    size = 26.dp,
+                    filled = selected,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
                 )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(pillShape)
-                        .background(if (selected) colors.panelRaised else ComposeColor.Transparent)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(tab) })
-                        .semantics { contentDescription = tab.label }
-                        .padding(vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    KagamiGlyphIcon(
-                        glyph = tab.glyph,
-                        color = if (selected) colors.ink else colors.muted,
-                        accentColor = if (selected) colors.accent else colors.muted,
-                        size = 24.dp,
-                        filled = selected,
-                        strokeScale = if (selected) 1.18f else 1.08f,
-                        modifier = Modifier.graphicsLayer {
-                            scaleX = iconScale
-                            scaleY = iconScale
-                        }
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(if (selected) 14.dp else 4.dp)
-                            .height(2.5.dp)
-                            .clip(indicatorShape)
-                            .background(if (selected) colors.accent else ComposeColor.Transparent)
-                    )
-                }
             }
         }
     }

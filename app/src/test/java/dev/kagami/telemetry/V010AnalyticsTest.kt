@@ -301,7 +301,7 @@ class V010AnalyticsTest {
 
         val zone = ZoneOffset.UTC
         assertEquals(
-            "в плейлисте · дата добавления неизвестна",
+            "дата добавления в плейлист неизвестна",
             formatPlaylistAddedLabel(liked = true, addedAtMs = null, approximate = false, zone = zone)
         )
         assertEquals(
@@ -319,7 +319,7 @@ class V010AnalyticsTest {
 
     @Test
     fun vividOledPalettesExistWithTrueDarkZeroGreyBackgrounds() {
-        val vividIds = listOf("lane", "electric", "emerald", "plasma", "solar", "crimson")
+        val vividIds = listOf("lane", "coral", "electric", "emerald", "plasma", "solar")
         for (id in vividIds) {
             val spec = kagamiPaletteSpec(id)
             assertEquals(id, spec.id)
@@ -330,7 +330,8 @@ class V010AnalyticsTest {
             assertTrue(spec.dark.background.green < 0.06f)
             assertTrue(spec.dark.background.blue < 0.06f)
         }
-        assertEquals(6, KagamiPalettes.count { it.vivid })
-        assertEquals(12, KagamiPalettes.count { !it.vivid })
+        assertEquals(6, KagamiPalettes.size)
+        assertTrue(kagamiPaletteSpec("lane").dark.monochrome)
+        assertEquals("lane", kagamiPaletteSpec("neutral").id)
     }
 }

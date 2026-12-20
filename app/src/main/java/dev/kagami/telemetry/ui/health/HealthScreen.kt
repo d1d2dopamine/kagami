@@ -137,17 +137,6 @@ fun HealthScreen(
         return
     }
 
-    val statusDotColor = when {
-        perms?.coreReady == true -> colors.ok
-        perms?.usageStatsGranted == true -> colors.accent
-        else -> colors.danger
-    }
-    val statusText = when {
-        perms?.coreReady == true -> "сбор активен"
-        perms?.usageStatsGranted == true -> "ограничения батареи"
-        else -> "нет доступа к статистике"
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         KagamiAuraHeaderBackdrop()
         LazyColumn(
@@ -158,32 +147,13 @@ fun HealthScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
-        // 1. Unified Kagami header (same height, baseline & font across all 4 tabs)
+        // 1. Unified Kagami header (clean, zero "сбор активен" status slop)
         item(key = "header") {
-            KagamiScreenHeader(
-                title = "система",
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        KagamiStatusDot(statusDotColor)
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            )
+            KagamiScreenHeader(title = "система")
         }
 
-        // 2. Appearance — vivid Lane-inspired OLED palettes + calm ikna palettes inside KagamiMirrorCard
+        // 2. Appearance — 6 pure-OLED palettes (default Lane dark) + corner style, no grey toggle or labels
         item(key = "appearance") {
-            val vividPalettes = remember { KagamiPalettes.filter { it.vivid } }
-            val classicPalettes = remember { KagamiPalettes.filterNot { it.vivid } }
             KagamiMirrorCard(emphasized = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
                     KagamiSectionHeader(
@@ -192,26 +162,13 @@ fun HealthScreen(
                     )
 
                     KagamiSegmentedControl(
-                        options = listOf(false to "Глубокая", true to "Мягкая"),
-                        selected = settings.useGreyLighting,
-                        onSelect = onSetGreyLighting
-                    )
-
-                    KagamiSegmentedControl(
                         options = listOf(true to "Скруглённые", false to "Угловатые"),
                         selected = settings.roundedCorners,
                         onSelect = onSetRoundedCorners
                     )
 
-                    Text(
-                        text = "сочные · oled",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        vividPalettes.chunked(3).forEach { rowSpecs ->
+                        KagamiPalettes.chunked(3).forEach { rowSpecs ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -219,33 +176,7 @@ fun HealthScreen(
                                 rowSpecs.forEach { spec ->
                                     KagamiPaletteSwatch(
                                         spec = spec,
-                                        useGrey = settings.useGreyLighting,
-                                        selected = settings.paletteId == spec.id,
-                                        onClick = { onSelectPalette(spec.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "спокойные · ikna",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        classicPalettes.chunked(3).forEach { rowSpecs ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                rowSpecs.forEach { spec ->
-                                    KagamiPaletteSwatch(
-                                        spec = spec,
-                                        useGrey = settings.useGreyLighting,
+                                        useGrey = false,
                                         selected = settings.paletteId == spec.id,
                                         onClick = { onSelectPalette(spec.id) },
                                         modifier = Modifier.weight(1f)
@@ -264,6 +195,7 @@ fun HealthScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                     KagamiSectionHeader(
                         title = "приватность и запись",
+                        glyph = KagamiGlyph.EYE_OFF,
                         trailing = if (settings.recordingModeEnabled) {
                             {
                                 Text(
@@ -287,18 +219,19 @@ fun HealthScreen(
             }
         }
 
-        // 4. Optional modules (clean toggles, zero long prose)
+        // 4. Optional modules (clean toggles, uniform monochrome icon)
         item(key = "options") {
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                 KagamiSectionHeader(
-                    title = "модули"
+                    title = "модули",
+                    glyph = KagamiGlyph.MODULES
                 )
                 Spacer(Modifier.height(2.dp))
 
                 val mediaSub = when {
                     !settings.mediaTrackingEnabled -> "выключено"
-                    state.mediaLiveState.listenerConnected -> "подключён · ${state.mediaLiveState.activeSessions.size} активных"
+                    state.mediaLiveState.listenerConnected -> "подключён, ${state.mediaLiveState.activeSessions.size} активных"
                     perms?.notificationAccessGranted == true -> "ожидание плеера"
                     else -> "нужен доступ к уведомлениям"
                 }
@@ -332,7 +265,7 @@ fun HealthScreen(
                 ToggleSettingRow(
                     title = "Учёт скролла и витрин",
                     subtitle = if (settings.scrollTrackingEnabled) {
-                        "${settings.scrollWatchlistPackages.size} приложений · порог ${settings.scrollLongSessionThresholdMin} мин"
+                        "${settings.scrollWatchlistPackages.size} приложений, порог ${settings.scrollLongSessionThresholdMin} мин"
                     } else {
                         "выключено"
                     },
@@ -368,7 +301,7 @@ fun HealthScreen(
                 KagamiListDivider(verticalPadding = 2.dp)
 
                 val vespianSub = if (state.vespianInstalled) {
-                    "мост сна · ${state.vespianCachedNights} ночей"
+                    "мост сна, ${state.vespianCachedNights} ночей"
                 } else {
                     "vespian не установлен"
                 }
@@ -457,7 +390,8 @@ fun HealthScreen(
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
-                    title = "база и архив"
+                    title = "база и архив",
+                    glyph = KagamiGlyph.DATABASE
                 )
 
                 val periodText = TelemetryFormatters.formatRecordSpan(
@@ -475,13 +409,13 @@ fun HealthScreen(
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow(
                     label = "записи",
-                    value = "${stats?.totalEvents ?: 0} событий · ${stats?.totalDays ?: 0} дней"
+                    value = "${stats?.totalEvents ?: 0} за ${stats?.totalDays ?: 0} дн."
                 )
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow(
                     label = "архив (> 90 дн.)",
                     value = if ((stats?.coldArchiveCount ?: 0) > 0) {
-                        "${stats?.coldArchiveCount} мес. · ${TelemetryFormatters.formatStorageMb(stats?.coldArchiveBytes ?: 0L)}"
+                        "${stats?.coldArchiveCount} мес., ${TelemetryFormatters.formatStorageMb(stats?.coldArchiveBytes ?: 0L)}"
                     } else {
                         "0 мес."
                     }
@@ -545,6 +479,7 @@ fun HealthScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
                     title = "синхронизация с ПК",
+                    glyph = KagamiGlyph.SYNC_LAN,
                     trailing = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -606,7 +541,7 @@ fun HealthScreen(
                     KagamiListDivider(verticalPadding = 0.dp)
                     KagamiKeyValueRow(
                         label = "чекпоинт",
-                        value = "#${lan.lastSyncedEventId} · ${lan.lastSyncStatus}"
+                        value = "#${lan.lastSyncedEventId} (${lan.lastSyncStatus})"
                     )
                     if (lan.lastSyncAtMs > 0L) {
                         KagamiListDivider(verticalPadding = 0.dp)
@@ -654,6 +589,7 @@ fun HealthScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                 KagamiSectionHeader(
                     title = "разрешения",
+                    glyph = KagamiGlyph.SHIELD_KEY,
                     trailing = {
                         Text(
                             text = "мастер",
@@ -722,6 +658,7 @@ fun HealthScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
                     title = "обновления",
+                    glyph = KagamiGlyph.DOWNLOAD,
                     trailing = {
                         Text(
                             text = upd.installedBuildLabel,
@@ -781,7 +718,7 @@ fun HealthScreen(
                         if (upd.downloading) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Загрузка · ${upd.downloadPercent}%",
+                                    text = "Загрузка ${upd.downloadPercent}%",
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
                                     color = colors.accent,
                                     maxLines = 1,

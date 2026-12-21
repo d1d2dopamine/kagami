@@ -475,7 +475,8 @@ class LanSyncClient(
         }
 
         // Pull fresh PC activity intervals from hitaru over the same pinned-TLS LAN link
-        val pcPulled = if (pcActivityStore != null) {
+        val pcStore = pcActivityStore
+        val pcPulled = if (pcStore != null) {
             runCatching {
                 val (code, body) = getPinnedHttps(
                     host = host,
@@ -487,7 +488,7 @@ class LanSyncClient(
                         "X-Kagami-Device-Secret" to secret
                     )
                 )
-                code == 200 && pcActivityStore.saveFromRawJson(body)
+                code == 200 && pcStore.saveFromRawJson(body)
             }.getOrDefault(false)
         } else false
 

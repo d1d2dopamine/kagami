@@ -524,7 +524,7 @@ class HomeViewModel(
     private fun buildDayTimeline(
         summary: DaySummarySnapshot,
         effectiveDayRows: List<DayTimelineEventRow>,
-        dualSplit: DualScreenDaySplit,
+        dualSplit: DualScreenDaySplit?,
         geoOverview: GeoDayOverview
     ): List<DayTimelineHour> {
         val zoneId = ZoneId.systemDefault()
@@ -647,8 +647,8 @@ class HomeViewModel(
             DayTimelineHour(
                 hour = h,
                 phoneMs = bucket?.activeMs ?: 0L,
-                pcMs = dualSplit.pcHourlyMs.getOrElse(h) { 0L },
-                overlapMs = dualSplit.overlapHourlyMs.getOrElse(h) { 0L },
+                pcMs = dualSplit?.pcHourlyMs?.getOrElse(h) { 0L } ?: 0L,
+                overlapMs = dualSplit?.overlapHourlyMs?.getOrElse(h) { 0L } ?: 0L,
                 inSleepWindow = bucket?.inSleepWindow ?: false,
                 unlocks = bucket?.unlocks ?: 0,
                 steps = bucket?.steps ?: 0,
@@ -776,7 +776,7 @@ private data class GeoHomeBundle(
 )
 
 private data class ExternalContextBundle(
-    val pcPayload: dev.kagami.telemetry.sync.PcActivityPayload?,
+    val pcPayload: dev.kagami.telemetry.sync.PcActivityPayloadDto?,
     val geoBundle: GeoHomeBundle,
     val dailyTrafficMap: Map<String, DailyNetworkTraffic>,
     val chargingLookbackRows: List<DayTimelineEventRow>

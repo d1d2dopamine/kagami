@@ -263,6 +263,7 @@ class DeviceSnapshotCollector(
             val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
             val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
                 ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+            val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
             val isChargingStatus = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 (plugged != 0 && status != BatteryManager.BATTERY_STATUS_DISCHARGING)
             val validCurrent = currentRaw.takeIf { it != Int.MIN_VALUE && it != 0 }

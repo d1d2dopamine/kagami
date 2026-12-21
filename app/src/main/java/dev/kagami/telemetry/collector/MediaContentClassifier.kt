@@ -241,7 +241,7 @@ object MediaContentClassifier {
     )
 
     private val VIDEO_TITLE_HINT_REGEX = Regex(
-        """(?i)(\bS\d{1,2}E\d{1,2}\b|\b\d+\s*(сезон|серия|серии|эпизод)\b|смотреть\s+онлайн|\b(2160p|1080p|720p|480p|bdrip|hdrip|web-dl|webrip|bluray|blu-ray)\b)"""
+        """(?iu)(\bS\d{1,2}E\d{1,2}\b|\b\d+\s*(сезон|серия|серии|эпизод)\b|смотреть\s+онлайн|\b(2160p|1080p|720p|480p|bdrip|hdrip|web-dl|webrip|bluray|blu-ray)\b)"""
     )
 
     private val HOSTNAME_LIKE_REGEX = Regex(
@@ -251,15 +251,15 @@ object MediaContentClassifier {
     private val UNREAD_PREFIX_REGEX = Regex("""^\(\d+\+?\)\s*""")
 
     private val VIDEO_SEO_TAIL_REGEX = Regex(
-        """(?i)(?:\s*[-–—|·•:/]\s*|\s+)(?:смотреть\s+(?:фильм|сериал|аниме|мультфильм|видео)?\s*онлайн.*|онлайн\s+бесплатно.*|в\s+хорошем\s+качестве.*|в\s+качестве\s+hd.*|бесплатно\s+в\s+(?:hd|full\s*hd|720|1080).*)$"""
+        """(?iu)(?:\s*[-–—|·•:/]\s*|\s+)(?:смотреть\s+(?:фильм|сериал|аниме|мультфильм|видео)?\s*онлайн.*|онлайн\s+бесплатно.*|в\s+хорошем\s+качестве.*|в\s+качестве\s+hd.*|бесплатно\s+в\s+(?:hd|full\s*hd|720|1080).*)$"""
     )
 
     private val VIDEO_SITE_SUFFIX_REGEX = Regex(
-        """(?i)\s*[-–—|·•]\s*(?:youtube|brave|google\s+chrome|chrome|firefox|yandex\s+browser|яндекс\s+браузер|opera|edge|lordfilm\S*|hdrezka\S*|rezka\S*|kinogo\S*|filmix\S*|lostfilm\S*|zetflix\S*|kinopoisk\S*|кинопоиск\S*|anilibria\S*|jut\.su|kodik\S*|vk\s*видео|vk\s*video|rutube|twitch)\s*$"""
+        """(?iu)\s*[-–—|·•]\s*(?:youtube|brave|google\s+chrome|chrome|firefox|yandex\s+browser|яндекс\s+браузер|opera|edge|lordfilm\S*|hdrezka\S*|rezka\S*|kinogo\S*|filmix\S*|lostfilm\S*|zetflix\S*|kinopoisk\S*|кинопоиск\S*|anilibria\S*|jut\.su|kodik\S*|vk\s*видео|vk\s*video|rutube|twitch)\s*$"""
     )
 
     private val VIDEO_GENERIC_ONLY_REGEX = Regex(
-        """(?i)^(?:смотреть\s+онлайн|video|видео|player|плеер|embed|iframe|untitled|about:blank)$"""
+        """(?iu)^(?:смотреть\s+онлайн|video|видео|player|плеер|embed|iframe|untitled|about:blank)$"""
     )
 
     /**

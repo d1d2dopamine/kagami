@@ -72,7 +72,8 @@ class GeoLocationCollector(
             val zones = zoneStore.zones.value
             val homeHash = settings.homeNetworkHash
             val currentWifiHash = if (!homeHash.isNullOrBlank()) {
-                DeviceSnapshotCollector.collectCurrentWifiBssidHash(appContext)
+                val snap = runCatching { DeviceSnapshotCollector(appContext, repository).captureSnapshot() }.getOrNull()
+                if (snap?.networkType == "wifi") snap.bssidHash else null
             } else null
 
             // Primary battery rule: while on remembered home Wi-Fi, GPS is 100% OFF!
@@ -177,9 +178,9 @@ class GeoLocationCollector(
             SyncStateEntity(
                 source = SyncSource.GEO_TRACKING,
                 lastTsMs = nowMs,
-                lastValue = update.nextState.lastFixAccuracyM?.toLong() ?: 0L,
+                lastVal = update.nextState.lastFixAccuracyM?.toLong() ?: 0L,
                 lastRunTsMs = nowMs,
-                lastStatus = statusTag
+                lastRunStatus = statusTag
             )
         )
     }

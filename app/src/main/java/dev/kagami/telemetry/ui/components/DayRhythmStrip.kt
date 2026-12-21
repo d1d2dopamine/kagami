@@ -1,8 +1,13 @@
 package dev.kagami.telemetry.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,31 +15,41 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.kagami.telemetry.data.repo.HourRhythmBucket
+import dev.kagami.telemetry.ui.home.ChronologyKind
+import dev.kagami.telemetry.ui.home.DayChronologyItem
 import dev.kagami.telemetry.ui.home.DayTimelineHour
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
+import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import java.time.LocalTime
 import java.util.Locale
 
@@ -406,21 +421,22 @@ private fun HourInspectorDetails(
 }
 
 /**
- * Unified interactive scrubbable 24-hour day timeline (00:00 -> 24:00).
+ * Real multi-track interactive 24-hour Day Timeline (`шкала`) + Chronological Day Story (`хронология`).
  *
- * Visual layers:
- * 1. Sleep range background + thin top hairline.
- * 2. Places / trips top ribbon (4.dp).
- * 3. Screen activity bars (~56.dp band): PC background, Phone bar, Overlap accent foot.
- * 4. Music soundtrack capsules along bottom (2.dp x 5.dp).
- * 5. Vertical scrubber hairline on active/selected hour.
- *
- * Zero layout jump: fixed-height header inspector (22.dp) and footer detail line (20.dp).
+ * - Distinct labeled horizontal tracks (сон, места, экран, музыка) with continuous rounded blocks.
+ * - Unmistakable tactile vertical playhead + scrubber knob with single-gesture `awaitEachGesture`
+ *   and `change.consume()` so horizontal scrubbing never fights the parent LazyColumn.
+ * - Fixed-height live inspector card underneath showing exact app badge, track cover art, place,
+ *   steps, unlocks, and notifications for the scrubbed hour (zero layout jumps).
+ * - Built-in `[ шкала | хронология ]` mode switch for reading the day as a clean chronological feed.
  */
 @Composable
 fun DayTimelineCard(
     dateKey: String,
     hours: List<DayTimelineHour>,
+    chronology: List<DayChronologyItem> = emptyList(),
+    geoTrackingEnabled: Boolean = false,
+    mediaTrackingEnabled: Boolean = true,
     recordingMode: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -430,11 +446,14 @@ fun DayTimelineCard(
     val safeHours = remember(hours) {
         if (hours.size == 24) hours else List(24) { DayTimelineHour(hour = it) }
     }
+    var mode by rememberSaveable(dateKey) { mutableIntStateOf(0) } // 0 = шкала, 1 = хронология
     var selectedHour by rememberSaveable(dateKey) { mutableIntStateOf(-1) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var showAllChronology by rememberSaveable(dateKey) { mutableStateOf(false) }
 
     val peakHour = remember(safeHours) {
-        safeHours.maxByOrNull { it.phoneMs + it.pcMs + (it.mediaMs / 4L) }
-            ?.takeIf { it.phoneMs > 0L || it.pcMs > 0L || it.mediaMs > 0L || it.steps > 0 || it.isTrip }
+        safeHours.maxByOrNull { it.phoneMs + it.pcMs + (it.mediaMs / 2L) }
+            ?.takeIf { it.phoneMs > 0L || it.pcMs > 0L || it.mediaMs > 0L || it.steps > 0 || it.isTrip || it.inSleepWindow }
     }
     val scaleMaxMs = remember(safeHours) {
         safeHours.maxOfOrNull { maxOf(it.phoneMs, it.pcMs) }
@@ -442,287 +461,879 @@ fun DayTimelineCard(
     }
     val inspected = safeHours.getOrNull(selectedHour) ?: peakHour
 
+    val showPlacesTrack = remember(safeHours, geoTrackingEnabled) {
+        geoTrackingEnabled || safeHours.any { it.placeLabel != null || it.isTrip }
+    }
+    val showMusicTrack = remember(safeHours, mediaTrackingEnabled) {
+        mediaTrackingEnabled || safeHours.any { it.mediaMs >= 60_000L }
+    }
+
+    val tracks = remember(showPlacesTrack, showMusicTrack) {
+        buildList {
+            add(TimelineTrackSpec("сон", 18.dp, TimelineTrackKind.SLEEP))
+            if (showPlacesTrack) {
+                add(TimelineTrackSpec("места", 18.dp, TimelineTrackKind.PLACES))
+            }
+            add(TimelineTrackSpec("экран", 42.dp, TimelineTrackKind.SCREEN))
+            if (showMusicTrack) {
+                add(TimelineTrackSpec("музыка", 18.dp, TimelineTrackKind.MUSIC))
+            }
+        }
+    }
+
     KagamiMirrorCard(modifier = modifier) {
-        // Fixed-height header inspector (22.dp) — zero layout jump
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(22.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            val headerText = if (inspected != null) {
-                buildTimelineHeaderSummary(inspected, recordingMode)
-            } else {
-                "ритм суток · 00–24"
-            }
-            Text(
-                text = headerText,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = PlexMonoFamily,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = if (selectedHour >= 0) colors.ink else colors.muted,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Spacer(Modifier.height(KagamiSpace.sm))
-
-        // Unified 00:00–24:00 Canvas (96.dp)
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(96.dp)
-                .pointerInput(dateKey) {
-                    detectTapGestures { offset ->
-                        val step = size.width / 24f
-                        if (step > 0f) {
-                            val tapped = (offset.x / step).toInt().coerceIn(0, 23)
-                            val next = if (selectedHour == tapped) -1 else tapped
-                            if (next != selectedHour) {
-                                selectedHour = next
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    }
-                }
-                .pointerInput(dateKey) {
-                    detectHorizontalDragGestures { change, _ ->
-                        val step = size.width / 24f
-                        if (step > 0f) {
-                            val dragged = (change.position.x / step).toInt().coerceIn(0, 23)
-                            if (dragged != selectedHour) {
-                                selectedHour = dragged
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    }
-                }
-        ) {
-            val w = size.width
-            val h = size.height
-            val cellW = w / 24f
-
-            val ribbonTop = 2.dp.toPx()
-            val ribbonH = 4.dp.toPx()
-            val sleepTop = ribbonTop + ribbonH + 4.dp.toPx()
-            val baselineY = h - 10.dp.toPx()
-            val maxBarH = (baselineY - sleepTop - 4.dp.toPx()).coerceAtMost(56.dp.toPx()).coerceAtLeast(16.dp.toPx())
-            val barW = (cellW * 0.56f).coerceAtLeast(3.dp.toPx())
-            val barRadius = if (rounded) CornerRadius(barW * 0.36f) else CornerRadius.Zero
-
-            // Baseline & subtle mid-guide
-            drawLine(
-                color = colors.line.copy(alpha = 0.35f),
-                start = Offset(0f, baselineY - maxBarH * 0.5f),
-                end = Offset(w, baselineY - maxBarH * 0.5f),
-                strokeWidth = 1.dp.toPx()
-            )
-            drawLine(
-                color = colors.line.copy(alpha = 0.65f),
-                start = Offset(0f, baselineY),
-                end = Offset(w, baselineY),
-                strokeWidth = 1.dp.toPx()
-            )
-
-            safeHours.forEach { hourData ->
-                val cellLeft = hourData.hour * cellW
-                val barX = cellLeft + (cellW - barW) * 0.5f
-                val isSelected = inspected?.hour == hourData.hour
-
-                // 1. Sleep range background + thin 1.5.dp top hairline
-                if (hourData.inSleepWindow) {
-                    drawRect(
-                        color = colors.accent.copy(alpha = 0.08f),
-                        topLeft = Offset(cellLeft, sleepTop),
-                        size = Size(cellW, baselineY - sleepTop)
-                    )
-                    drawLine(
-                        color = colors.accent.copy(alpha = 0.35f),
-                        start = Offset(cellLeft, sleepTop),
-                        end = Offset(cellLeft + cellW, sleepTop),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
-                }
-
-                // 2. Places / trips top ribbon (4.dp tall)
-                val ribbonColor = when {
-                    hourData.isTrip -> colors.accent.copy(alpha = 0.75f)
-                    hourData.placeCategory == "home" -> colors.muted.copy(alpha = 0.28f)
-                    hourData.placeLabel != null -> colors.ink.copy(alpha = 0.50f)
-                    else -> null
-                }
-                if (ribbonColor != null) {
-                    drawRoundRect(
-                        color = ribbonColor,
-                        topLeft = Offset(cellLeft + 1.dp.toPx(), ribbonTop),
-                        size = Size((cellW - 2.dp.toPx()).coerceAtLeast(1f), ribbonH),
-                        cornerRadius = if (rounded) CornerRadius(2.dp.toPx()) else CornerRadius.Zero
-                    )
-                }
-
-                // 3. Screen activity bars (~56.dp middle band)
-                if (hourData.pcMs > 0L) {
-                    val pcFrac = (hourData.pcMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
-                    val pcBarH = (pcFrac * maxBarH).coerceAtLeast(4.dp.toPx())
-                    drawRoundRect(
-                        color = if (isSelected) colors.ink.copy(alpha = 0.26f) else colors.ink.copy(alpha = 0.16f),
-                        topLeft = Offset(cellLeft + cellW * 0.12f, baselineY - pcBarH),
-                        size = Size(cellW * 0.76f, pcBarH),
-                        cornerRadius = barRadius
-                    )
-                }
-
-                if (hourData.phoneMs > 0L || hourData.unlocks > 0) {
-                    val phoneFrac = (hourData.phoneMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
-                    val minStub = if (hourData.phoneMs > 0L) 4.dp.toPx() else 2.5.dp.toPx()
-                    val phoneBarH = if (phoneFrac > 0f) (phoneFrac * maxBarH).coerceAtLeast(minStub) else minStub
-                    drawRoundRect(
-                        color = if (isSelected) colors.ink else colors.accent.copy(alpha = 0.82f),
-                        topLeft = Offset(barX, baselineY - phoneBarH),
-                        size = Size(barW, phoneBarH),
-                        cornerRadius = barRadius
-                    )
-                } else {
-                    drawRoundRect(
-                        color = colors.line.copy(alpha = 0.45f),
-                        topLeft = Offset(barX, baselineY - 1.5.dp.toPx()),
-                        size = Size(barW, 1.5.dp.toPx()),
-                        cornerRadius = CornerRadius.Zero
-                    )
-                }
-
-                // Overlap accent foot when PC + Phone overlapped >= 1m
-                if (hourData.overlapMs >= 60_000L) {
-                    drawRect(
-                        color = colors.ink,
-                        topLeft = Offset(barX, baselineY - 3.dp.toPx()),
-                        size = Size(barW, 3.dp.toPx())
-                    )
-                }
-
-                // 4. Music soundtrack capsules along bottom (2.dp x 5.dp ticks)
-                if (hourData.mediaMs >= 60_000L) {
-                    val capW = 5.dp.toPx()
-                    val capH = 2.dp.toPx()
-                    drawRoundRect(
-                        color = if (isSelected) colors.ink else colors.accent.copy(alpha = 0.85f),
-                        topLeft = Offset(cellLeft + (cellW - capW) * 0.5f, h - 4.5.dp.toPx()),
-                        size = Size(capW, capH),
-                        cornerRadius = if (rounded) CornerRadius(1.dp.toPx()) else CornerRadius.Zero
-                    )
-                }
-            }
-
-            // 5. Vertical scrubber hairline on active/selected hour
-            if (inspected != null) {
-                val cx = inspected.hour * cellW + cellW * 0.5f
-                drawLine(
-                    color = if (selectedHour >= 0) colors.ink.copy(alpha = 0.45f) else colors.muted.copy(alpha = 0.30f),
-                    start = Offset(cx, ribbonTop),
-                    end = Offset(cx, baselineY),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        // Monospace axis ticks 00 06 12 18 24
+        // Card Header: Title + clean segmented mode switch [ шкала | хронология ]
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("00", "06", "12", "18", "24").forEach { tick ->
+            Text(
+                text = "лента дня",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                maxLines = 1,
+                softWrap = false
+            )
+            TimelineModeSwitch(
+                selectedIndex = mode,
+                onSelect = { next ->
+                    if (next != mode) {
+                        mode = next
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            )
+        }
+
+        Spacer(Modifier.height(KagamiSpace.md))
+
+        if (mode == 0) {
+            // === MODE 0: 4-TRACK INTERACTIVE SCRUBBABLE TIMELINE ===
+            // Live time pill + active status readout (fixed height = 28.dp -> zero jump)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val activeHourNum = inspected?.hour
+                    val rangeLabel = if (activeHourNum != null) {
+                        String.format(Locale.US, "%02d:00–%02d:00", activeHourNum, (activeHourNum + 1) % 24)
+                    } else {
+                        "00:00–24:00"
+                    }
+                    val pillActive = isScrubbing || selectedHour >= 0
+                    Box(
+                        modifier = Modifier
+                            .clip(kagamiCompactShape())
+                            .background(if (pillActive) colors.accent else colors.panelRaised)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = rangeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (pillActive) colors.background else colors.ink,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    val contextTag = inspected?.let { h ->
+                        when {
+                            h.isTrip -> "в пути"
+                            h.placeLabel != null -> {
+                                if (recordingMode && h.placeCategory != "home") "место" else h.placeLabel.lowercase(Locale.getDefault())
+                            }
+                            h.inSleepWindow && h.phoneMs < 5L * 60_000L -> "сон"
+                            h.phoneMs > 0L || h.pcMs > 0L -> if (selectedHour >= 0) "выбран час" else "пик дня"
+                            else -> "тихий час"
+                        }
+                    } ?: "проведите пальцем"
+                    Text(
+                        text = contextTag,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (pillActive) colors.ink else colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                val rightStat = inspected?.let { h ->
+                    when {
+                        h.phoneMs >= 60_000L && h.pcMs >= 60_000L ->
+                            "${TelemetryFormatters.formatDurationCompact(h.phoneMs)} · пк ${TelemetryFormatters.formatDurationCompact(h.pcMs)}"
+                        h.phoneMs >= 60_000L -> TelemetryFormatters.formatDurationCompact(h.phoneMs)
+                        h.pcMs >= 60_000L -> "пк ${TelemetryFormatters.formatDurationCompact(h.pcMs)}"
+                        h.mediaMs >= 60_000L -> "♪ ${TelemetryFormatters.formatDurationCompact(h.mediaMs)}"
+                        h.inSleepWindow -> "сон"
+                        else -> "—"
+                    }
+                } ?: ""
+                if (rightStat.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = rightStat,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = PlexMonoFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(KagamiSpace.sm))
+
+            // Multi-track canvas + left track labels column
+            val labelColWidth = 48.dp
+            val trackGap = 6.dp
+            val topHandleSpace = 14.dp
+            val totalCanvasHeight = remember(tracks) {
+                topHandleSpace + tracks.fold(0.dp) { acc, t -> acc + t.height } + trackGap * (tracks.size - 1)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                // Left track labels aligned with each track lane
+                Column(
+                    modifier = Modifier
+                        .width(labelColWidth)
+                        .padding(top = topHandleSpace),
+                    verticalArrangement = Arrangement.spacedBy(trackGap)
+                ) {
+                    tracks.forEach { track ->
+                        Box(
+                            modifier = Modifier.height(track.height),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = track.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                // Interactive multi-track Canvas with visible playhead + scrubber knob
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(totalCanvasHeight)
+                        .pointerInput(dateKey) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val w = size.width.toFloat()
+                                if (w > 0f) {
+                                    isScrubbing = true
+                                    val h0 = (down.position.x / (w / 24f)).toInt().coerceIn(0, 23)
+                                    if (h0 != selectedHour) {
+                                        selectedHour = h0
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    down.consume()
+                                    horizontalDrag(down.id) { change ->
+                                        val hx = (change.position.x / (w / 24f)).toInt().coerceIn(0, 23)
+                                        if (hx != selectedHour) {
+                                            selectedHour = hx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        change.consume()
+                                    }
+                                    isScrubbing = false
+                                }
+                            }
+                        }
+                ) {
+                    val w = size.width
+                    val cellW = w / 24f
+                    val gapPx = trackGap.toPx()
+                    val topPx = topHandleSpace.toPx()
+                    val laneCorner = if (rounded) CornerRadius(6.dp.toPx()) else CornerRadius.Zero
+                    val pillCorner = if (rounded) CornerRadius(4.dp.toPx()) else CornerRadius.Zero
+
+                    // Subtle 6h vertical grid hairlines behind all tracks
+                    for (tickHour in listOf(6, 12, 18)) {
+                        val gx = tickHour * cellW
+                        drawLine(
+                            color = colors.line.copy(alpha = 0.28f),
+                            start = Offset(gx, topPx),
+                            end = Offset(gx, size.height),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+
+                    var curY = topPx
+                    tracks.forEach { track ->
+                        val th = track.height.toPx()
+                        // Recessed lane background
+                        drawRoundRect(
+                            color = colors.background.copy(alpha = 0.65f),
+                            topLeft = Offset(0f, curY),
+                            size = Size(w, th),
+                            cornerRadius = laneCorner
+                        )
+
+                        when (track.kind) {
+                            TimelineTrackKind.SLEEP -> {
+                                // Merge contiguous sleep hours into smooth continuous pills
+                                drawMergedHourRuns(
+                                    hours = safeHours,
+                                    predicate = { it.inSleepWindow },
+                                    cellW = cellW,
+                                    topY = curY + 2.dp.toPx(),
+                                    height = th - 4.dp.toPx(),
+                                    corner = pillCorner,
+                                    color = colors.accent.copy(alpha = 0.34f),
+                                    edgeColor = colors.accent.copy(alpha = 0.72f)
+                                )
+                            }
+
+                            TimelineTrackKind.PLACES -> {
+                                // Draw merged runs for home, away places, and trips
+                                drawMergedPlaceRuns(
+                                    hours = safeHours,
+                                    cellW = cellW,
+                                    topY = curY + 2.dp.toPx(),
+                                    height = th - 4.dp.toPx(),
+                                    corner = pillCorner,
+                                    homeColor = colors.muted.copy(alpha = 0.28f),
+                                    awayColor = colors.ok.copy(alpha = 0.72f),
+                                    tripColor = colors.accent.copy(alpha = 0.85f)
+                                )
+                            }
+
+                            TimelineTrackKind.SCREEN -> {
+                                val padBottom = 3.dp.toPx()
+                                val padTop = 4.dp.toPx()
+                                val maxBarH = (th - padBottom - padTop).coerceAtLeast(10.dp.toPx())
+                                val baseY = curY + th - padBottom
+                                val barW = (cellW * 0.62f).coerceAtLeast(3.dp.toPx())
+                                val barCorner = if (rounded) CornerRadius(barW * 0.35f) else CornerRadius.Zero
+
+                                safeHours.forEach { hd ->
+                                    val cellLeft = hd.hour * cellW
+                                    val bx = cellLeft + (cellW - barW) * 0.5f
+                                    val isSel = inspected?.hour == hd.hour
+
+                                    if (hd.pcMs > 0L) {
+                                        val pcFrac = (hd.pcMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
+                                        val pcH = (pcFrac * maxBarH).coerceAtLeast(4.dp.toPx())
+                                        drawRoundRect(
+                                            color = if (isSel) colors.ink.copy(alpha = 0.32f) else colors.ink.copy(alpha = 0.18f),
+                                            topLeft = Offset(cellLeft + cellW * 0.10f, baseY - pcH),
+                                            size = Size(cellW * 0.80f, pcH),
+                                            cornerRadius = barCorner
+                                        )
+                                    }
+
+                                    if (hd.phoneMs > 0L || hd.unlocks > 0) {
+                                        val pFrac = (hd.phoneMs.toFloat() / scaleMaxMs.toFloat()).coerceIn(0f, 1f)
+                                        val minStub = if (hd.phoneMs > 0L) 4.dp.toPx() else 2.5.dp.toPx()
+                                        val pH = if (pFrac > 0f) (pFrac * maxBarH).coerceAtLeast(minStub) else minStub
+                                        drawRoundRect(
+                                            color = if (isSel) colors.ink else colors.accent.copy(alpha = 0.88f),
+                                            topLeft = Offset(bx, baseY - pH),
+                                            size = Size(barW, pH),
+                                            cornerRadius = barCorner
+                                        )
+                                    }
+
+                                    if (hd.overlapMs >= 60_000L) {
+                                        drawRect(
+                                            color = colors.ink,
+                                            topLeft = Offset(bx, baseY - 3.dp.toPx()),
+                                            size = Size(barW, 3.dp.toPx())
+                                        )
+                                    }
+                                }
+                            }
+
+                            TimelineTrackKind.MUSIC -> {
+                                // Full-height visible soundtrack pills proportional to played minutes
+                                safeHours.forEach { hd ->
+                                    if (hd.mediaMs >= 60_000L) {
+                                        val frac = (hd.mediaMs.toFloat() / (45f * 60_000f)).coerceIn(0.32f, 1f)
+                                        val isSel = inspected?.hour == hd.hour
+                                        val cellLeft = hd.hour * cellW + 1.dp.toPx()
+                                        val pillW = (cellW - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
+                                        drawRoundRect(
+                                            color = if (isSel) colors.ink else colors.accent.copy(alpha = 0.35f + 0.55f * frac),
+                                            topLeft = Offset(cellLeft, curY + 2.dp.toPx()),
+                                            size = Size(pillW, th - 4.dp.toPx()),
+                                            cornerRadius = pillCorner
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        curY += th + gapPx
+                    }
+
+                    // Active Playhead + Top Scrubber Knob across ALL tracks
+                    val activeH = inspected?.hour
+                    if (activeH != null) {
+                        val cx = activeH * cellW + cellW * 0.5f
+                        val playheadColor = if (isScrubbing || selectedHour >= 0) colors.ink else colors.accent
+                        // Soft column highlight across all tracks
+                        drawRect(
+                            color = playheadColor.copy(alpha = if (isScrubbing) 0.14f else 0.08f),
+                            topLeft = Offset(activeH * cellW, topPx),
+                            size = Size(cellW, size.height - topPx)
+                        )
+                        // Crisp vertical playhead needle
+                        drawLine(
+                            color = playheadColor.copy(alpha = if (isScrubbing) 0.95f else 0.72f),
+                            start = Offset(cx, 8.dp.toPx()),
+                            end = Offset(cx, size.height),
+                            strokeWidth = if (isScrubbing) 2.dp.toPx() else 1.5.dp.toPx()
+                        )
+                        // Visible scrubber knob at top
+                        drawCircle(
+                            color = playheadColor,
+                            radius = if (isScrubbing) 5.5.dp.toPx() else 4.dp.toPx(),
+                            center = Offset(cx, 5.5.dp.toPx())
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Monospace axis ticks aligned with track lanes
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = labelColWidth + 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                listOf("00", "06", "12", "18", "24").forEach { tick ->
+                    Text(
+                        text = tick,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = PlexMonoFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = colors.faint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(KagamiSpace.sm))
+
+            // Rich Zero-Jump Hour Inspector Well (fixed 2 rows, real AppBadgeIcon + TrackCoverArt)
+            TimelineHourInspectorWell(
+                hour = inspected,
+                recordingMode = recordingMode
+            )
+        } else {
+            // === MODE 1: CHRONOLOGICAL DAY STORY ===
+            DayChronologyFeed(
+                items = chronology,
+                recordingMode = recordingMode,
+                expanded = showAllChronology,
+                onToggleExpanded = { showAllChronology = !showAllChronology }
+            )
+        }
+    }
+}
+
+private enum class TimelineTrackKind { SLEEP, PLACES, SCREEN, MUSIC }
+
+private data class TimelineTrackSpec(
+    val label: String,
+    val height: androidx.compose.ui.unit.Dp,
+    val kind: TimelineTrackKind
+)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMergedHourRuns(
+    hours: List<DayTimelineHour>,
+    predicate: (DayTimelineHour) -> Boolean,
+    cellW: Float,
+    topY: Float,
+    height: Float,
+    corner: CornerRadius,
+    color: Color,
+    edgeColor: Color
+) {
+    var runStart = -1
+    for (i in 0..24) {
+        val active = i < 24 && predicate(hours[i])
+        if (active && runStart < 0) {
+            runStart = i
+        } else if (!active && runStart >= 0) {
+            val left = runStart * cellW + 1.dp.toPx()
+            val width = ((i - runStart) * cellW - 2.dp.toPx()).coerceAtLeast(3.dp.toPx())
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, topY),
+                size = Size(width, height),
+                cornerRadius = corner
+            )
+            // Crisp start cap accent
+            drawRoundRect(
+                color = edgeColor,
+                topLeft = Offset(left, topY),
+                size = Size(2.5.dp.toPx().coerceAtMost(width), height),
+                cornerRadius = corner
+            )
+            runStart = -1
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMergedPlaceRuns(
+    hours: List<DayTimelineHour>,
+    cellW: Float,
+    topY: Float,
+    height: Float,
+    corner: CornerRadius,
+    homeColor: Color,
+    awayColor: Color,
+    tripColor: Color
+) {
+    fun keyFor(h: DayTimelineHour): Pair<String, Color>? = when {
+        h.isTrip -> "trip" to tripColor
+        h.placeCategory == "home" -> "home" to homeColor
+        h.placeLabel != null -> "place:${h.placeLabel}" to awayColor
+        else -> null
+    }
+
+    var runStart = -1
+    var runKey: String? = null
+    var runColor: Color = homeColor
+    for (i in 0..24) {
+        val cur = if (i < 24) keyFor(hours[i]) else null
+        if (cur != null && cur.first == runKey) continue
+        if (runKey != null && runStart >= 0) {
+            val left = runStart * cellW + 1.dp.toPx()
+            val width = ((i - runStart) * cellW - 2.dp.toPx()).coerceAtLeast(3.dp.toPx())
+            drawRoundRect(
+                color = runColor,
+                topLeft = Offset(left, topY),
+                size = Size(width, height),
+                cornerRadius = corner
+            )
+        }
+        if (cur != null) {
+            runStart = i
+            runKey = cur.first
+            runColor = cur.second
+        } else {
+            runStart = -1
+            runKey = null
+        }
+    }
+}
+
+@Composable
+private fun TimelineModeSwitch(
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    Row(
+        modifier = Modifier
+            .clip(kagamiCompactShape())
+            .background(colors.background)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        listOf("шкала", "хронология").forEachIndexed { idx, label ->
+            val active = selectedIndex == idx
+            Box(
+                modifier = Modifier
+                    .clip(kagamiCompactShape())
+                    .background(if (active) colors.panelRaised else Color.Transparent)
+                    .clickable { onSelect(idx) }
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
                 Text(
-                    text = tick,
+                    text = label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = PlexMonoFamily,
-                        fontFeatureSettings = "tnum"
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
                     ),
-                    color = colors.faint,
+                    color = if (active) colors.ink else colors.muted,
                     maxLines = 1,
                     softWrap = false
                 )
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(KagamiSpace.sm))
-        KagamiListDivider(verticalPadding = 0.dp)
-        Spacer(Modifier.height(KagamiSpace.sm))
+@Composable
+private fun TimelineHourInspectorWell(
+    hour: DayTimelineHour?,
+    recordingMode: Boolean
+) {
+    val colors = LocalKagamiColors.current
+    KagamiWell {
+        // Row 1: Top app with real icon + quantitative micro-metrics (fixed height 22.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hour != null && !hour.topAppLabel.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (!hour.topAppPkg.isNullOrBlank()) {
+                        AppBadgeIcon(
+                            pkgName = hour.topAppPkg,
+                            fallbackChar = hour.topAppLabel,
+                            size = 15.dp
+                        )
+                    }
+                    val appText = if (hour.topAppDurationMs >= 60_000L) {
+                        "${hour.topAppLabel} · ${TelemetryFormatters.formatDurationCompact(hour.topAppDurationMs)}"
+                    } else {
+                        hour.topAppLabel
+                    }
+                    Text(
+                        text = appText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else if (hour != null && hour.inSleepWindow) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    KagamiGlyphIcon(glyph = KagamiGlyph.MOON, color = colors.accent, size = 14.dp)
+                    Text(
+                        text = "окно сна",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.ink,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                Text(
+                    text = if (hour != null) "без экранной активности" else "ведите пальцем по шкале",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.faint,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-        // Fixed-height footer detail line (20.dp) — zero layout jump
-        Box(
+            if (hour != null) {
+                val stats = buildList {
+                    if (hour.steps > 0) add("${TelemetryFormatters.formatCount(hour.steps)} ш.")
+                    if (hour.notificationsCount > 0) add("${hour.notificationsCount} пуш.")
+                    if (hour.unlocks > 0 && size < 2) add("${hour.unlocks} разбл.")
+                }.joinToString(" · ")
+                if (stats.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stats,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = PlexMonoFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        // Row 2: Music soundtrack with cover art OR place context (fixed height 20.dp)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val trackLabel = if (hour != null) {
+                listOfNotNull(
+                    hour.topTrackArtist?.takeIf { it.isNotBlank() },
+                    hour.topTrackTitle?.takeIf { it.isNotBlank() }
+                ).joinToString(" — ").lowercase(Locale.getDefault())
+            } else ""
+
+            when {
+                hour != null && trackLabel.isNotBlank() -> {
+                    TrackCoverArt(
+                        artist = hour.topTrackArtist,
+                        title = hour.topTrackTitle,
+                        packageName = hour.topTrackPkg,
+                        size = 16.dp
+                    )
+                    Text(
+                        text = trackLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hour.mediaTracksCount > 1) {
+                        Text(
+                            text = formatTracksCountRu(hour.mediaTracksCount),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = colors.accent,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                hour != null && (hour.placeLabel != null || hour.isTrip) -> {
+                    KagamiGlyphIcon(
+                        glyph = if (hour.isTrip) KagamiGlyph.ROUTE else KagamiGlyph.LOCATION,
+                        color = if (hour.isTrip) colors.accent else colors.ok,
+                        size = 14.dp
+                    )
+                    val pText = when {
+                        hour.isTrip && hour.placeLabel != null ->
+                            if (recordingMode) "в пути" else "в пути · ${hour.placeLabel.lowercase(Locale.getDefault())}"
+                        hour.isTrip -> "в пути"
+                        recordingMode && hour.placeCategory != "home" -> "место скрыто (режим записи)"
+                        else -> hour.placeLabel!!.lowercase(Locale.getDefault())
+                    }
+                    Text(
+                        text = pText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "коснитесь или проведите пальцем по дорожкам",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.faint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayChronologyFeed(
+    items: List<DayChronologyItem>,
+    recordingMode: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit
+) {
+    val colors = LocalKagamiColors.current
+    if (items.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = KagamiSpace.md),
             contentAlignment = Alignment.CenterStart
         ) {
-            val footerText = if (inspected != null) {
-                buildTimelineFooterDetail(inspected)
-            } else {
-                "коснитесь или проведите по шкале"
-            }
             Text(
-                text = footerText,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = if (inspected != null) colors.muted else colors.faint,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                text = "пока недостаточно событий для хронологии дня",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.faint
+            )
+        }
+        return
+    }
+
+    val visible = if (expanded || items.size <= 8) items else items.take(8)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        visible.forEachIndexed { index, item ->
+            val isLast = index == visible.lastIndex
+            val dotColor = when (item.kind) {
+                ChronologyKind.SLEEP -> colors.accent.copy(alpha = 0.7f)
+                ChronologyKind.PLACE -> colors.ok
+                ChronologyKind.TRIP -> colors.accent
+                ChronologyKind.CHARGING -> colors.ok
+                ChronologyKind.APP_FOCUS -> colors.ink
+                ChronologyKind.MUSIC -> colors.accent
+            }
+            val displayTitle = if (recordingMode && item.isPrivatePlace) {
+                if (item.kind == ChronologyKind.TRIP) "поездка" else "место"
+            } else {
+                item.title
+            }
+            val displaySub = if (recordingMode && item.isPrivatePlace) null else item.subtitle
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                // Left timestamp
+                Text(
+                    text = TelemetryFormatters.formatTimeHm(item.startMs),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = PlexMonoFamily,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .width(42.dp)
+                        .padding(top = 2.dp)
+                )
+
+                // Center timeline spine (dot + connector)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(16.dp)
+                        .padding(top = 5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    if (!isLast) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .width(1.dp)
+                                .height(if (displaySub != null) 28.dp else 18.dp)
+                                .background(colors.line.copy(alpha = 0.6f))
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                // Leading icon / badge / cover art
+                Box(
+                    modifier = Modifier.padding(top = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when (item.kind) {
+                        ChronologyKind.APP_FOCUS -> {
+                            if (!item.pkgName.isNullOrBlank()) {
+                                AppBadgeIcon(pkgName = item.pkgName, fallbackChar = displayTitle, size = 16.dp)
+                            }
+                        }
+                        ChronologyKind.MUSIC -> {
+                            TrackCoverArt(
+                                artist = item.artist,
+                                title = item.trackTitle,
+                                packageName = item.pkgName,
+                                size = 18.dp
+                            )
+                        }
+                        ChronologyKind.SLEEP -> KagamiGlyphIcon(KagamiGlyph.MOON, colors.accent, 15.dp)
+                        ChronologyKind.PLACE -> KagamiGlyphIcon(KagamiGlyph.LOCATION, colors.ok, 15.dp)
+                        ChronologyKind.TRIP -> KagamiGlyphIcon(KagamiGlyph.ROUTE, colors.accent, 15.dp)
+                        ChronologyKind.CHARGING -> KagamiGlyphIcon(KagamiGlyph.CHARGING, colors.ok, 15.dp)
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // Event content
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = displayTitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.ink,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (item.durationMs >= 60_000L) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = TelemetryFormatters.formatDurationCompact(item.durationMs),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    if (!displaySub.isNullOrBlank()) {
+                        Text(
+                            text = displaySub,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (items.size > 8) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (expanded) "свернуть" else "показать все (${items.size})",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accent,
+                modifier = Modifier
+                    .clip(kagamiCompactShape())
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(vertical = 4.dp, horizontal = 2.dp)
             )
         }
     }
-}
-
-private fun buildTimelineHeaderSummary(h: DayTimelineHour, recordingMode: Boolean): String {
-    val hourStr = String.format(Locale.US, "%02d:00", h.hour)
-    val parts = buildList {
-        add(hourStr)
-        val place = when {
-            h.placeLabel != null -> {
-                if (recordingMode && h.placeCategory != "home") "место" else h.placeLabel
-            }
-            h.isTrip -> "в пути"
-            h.inSleepWindow && h.phoneMs < 5L * 60_000L -> "сон"
-            else -> null
-        }
-        if (place != null) add(place)
-        if (h.phoneMs >= 60_000L) {
-            add("экран ${TelemetryFormatters.formatDurationCompact(h.phoneMs)}")
-        }
-        if (h.pcMs >= 60_000L) {
-            add("пк ${TelemetryFormatters.formatDurationCompact(h.pcMs)}")
-        }
-        if (h.mediaTracksCount > 0) {
-            add(formatTracksCountRu(h.mediaTracksCount))
-        }
-    }
-    return if (parts.size == 1) "$hourStr · тихий час" else parts.joinToString(" · ")
-}
-
-private fun buildTimelineFooterDetail(h: DayTimelineHour): String {
-    val parts = buildList {
-        if (!h.topAppLabel.isNullOrBlank()) {
-            add(h.topAppLabel)
-        }
-        val track = listOfNotNull(
-            h.topTrackArtist?.takeIf { it.isNotBlank() },
-            h.topTrackTitle?.takeIf { it.isNotBlank() }
-        ).joinToString(" — ").lowercase(Locale.getDefault())
-        if (track.isNotBlank()) {
-            add(track)
-        }
-        if (h.steps > 0) {
-            add("${TelemetryFormatters.formatCount(h.steps)} шагов")
-        }
-        if (h.unlocks > 0 && isEmpty()) {
-            add(TelemetryFormatters.formatEntriesRu(h.unlocks))
-        }
-    }
-    return if (parts.isEmpty()) "без активности" else parts.joinToString(" · ")
 }
 
 private fun formatTracksCountRu(count: Int): String {

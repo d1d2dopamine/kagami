@@ -330,7 +330,19 @@ fun HomeScreen(
                 }
             }
 
-            // 2a. Clean 3-column summary card (notifications, battery/SOT, traffic) -> opens DayEnvironmentSheet
+            // 2a. Real multi-track interactive 24-hour day timeline + chronological feed (immediately visible!)
+            item(key = "day_rhythm") {
+                DayTimelineCard(
+                    dateKey = state.selectedDate.toString(),
+                    hours = state.dayTimeline,
+                    chronology = state.dayChronology,
+                    geoTrackingEnabled = geoTrackingEnabled,
+                    mediaTrackingEnabled = mediaTrackingEnabled,
+                    recordingMode = recordingMode
+                )
+            }
+
+            // 2b. Clean 3-column summary card (notifications, battery/SOT, traffic) -> opens DayEnvironmentSheet
             item(key = "day_signals_strip") {
                 DaySignalsStrip(
                     notifications = state.dayNotifications,
@@ -340,21 +352,12 @@ fun HomeScreen(
                 )
             }
 
-            // 2b. PC vs Phone + Simultaneous dual-screen split (appears automatically after hitaru LAN sync)
+            // 2c. PC vs Phone + Simultaneous dual-screen split (appears automatically after hitaru LAN sync)
             val dualSplit = state.dualScreenSplit
             if (dualSplit != null && dualSplit.hasPcData) {
                 item(key = "dual_screen_split") {
                     DualScreenSplitCard(split = dualSplit)
                 }
-            }
-
-            // 4. Unified interactive scrubbable 24-hour day timeline
-            item(key = "day_rhythm") {
-                DayTimelineCard(
-                    dateKey = state.selectedDate.toString(),
-                    hours = state.dayTimeline,
-                    recordingMode = recordingMode
-                )
             }
 
             // 4b. Opt-in offline geozones & trips summary (places + routes + offline Canvas vector map)

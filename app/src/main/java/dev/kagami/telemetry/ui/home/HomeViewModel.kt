@@ -92,6 +92,7 @@ data class DayTimelineHour(
     val inSleepWindow: Boolean = false,
     val unlocks: Int = 0,
     val steps: Int = 0,
+    val notificationsCount: Int = 0,
     val placeLabel: String? = null,
     val placeCategory: String? = null,
     val isTrip: Boolean = false,
@@ -99,7 +100,34 @@ data class DayTimelineHour(
     val mediaTracksCount: Int = 0,
     val topTrackTitle: String? = null,
     val topTrackArtist: String? = null,
-    val topAppLabel: String? = null
+    val topTrackPkg: String? = null,
+    val topAppLabel: String? = null,
+    val topAppPkg: String? = null,
+    val topAppDurationMs: Long = 0L
+)
+
+enum class ChronologyKind {
+    SLEEP,
+    PLACE,
+    TRIP,
+    CHARGING,
+    APP_FOCUS,
+    MUSIC
+}
+
+@Immutable
+data class DayChronologyItem(
+    val id: String,
+    val startMs: Long,
+    val endMs: Long,
+    val kind: ChronologyKind,
+    val title: String,
+    val subtitle: String? = null,
+    val durationMs: Long = 0L,
+    val pkgName: String? = null,
+    val artist: String? = null,
+    val trackTitle: String? = null,
+    val isPrivatePlace: Boolean = false
 )
 
 private val EMPTY_NOTIFICATION_SUMMARY = DailyNotificationSummary(
@@ -135,6 +163,7 @@ data class HomeUiState(
     val dayNotifications: DailyNotificationSummary = EMPTY_NOTIFICATION_SUMMARY,
     val dayCharging: DailyChargingSummary = EMPTY_CHARGING_SUMMARY,
     val dayTimeline: List<DayTimelineHour> = emptyList(),
+    val dayChronology: List<DayChronologyItem> = emptyList(),
     val appCategories: Map<String, AppCategory> = emptyMap(),
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     val scrollWatchlistPackages: Set<String> = emptySet(),
@@ -373,7 +402,15 @@ class HomeViewModel(
             summary = summary,
             effectiveDayRows = effectiveDayRows,
             dualSplit = dualSplit,
-            geoOverview = geoOverview
+            geoOverview = geoOverview,
+            dayNotifications = dayNotifications
+        )
+        val dayChronology = buildDayChronology(
+            summary = summary,
+            effectiveDayRows = effectiveDayRows,
+            geoOverview = geoOverview,
+            dayCharging = dayCharging,
+            pkgLabels = pkgLabels
         )
 
         HomeUiState(
@@ -389,6 +426,7 @@ class HomeViewModel(
             dayNotifications = dayNotifications,
             dayCharging = dayCharging,
             dayTimeline = dayTimeline,
+            dayChronology = dayChronology,
             appCategories = appCategories,
             categoryBreakdown = categoryBreakdown,
             scrollWatchlistPackages = settings.scrollWatchlistPackages,
@@ -525,7 +563,8 @@ class HomeViewModel(
         summary: DaySummarySnapshot,
         effectiveDayRows: List<DayTimelineEventRow>,
         dualSplit: DualScreenDaySplit?,
-        geoOverview: GeoDayOverview
+        geoOverview: GeoDayOverview,
+        dayNotifications: DailyNotificationSummary
     ): List<DayTimelineHour> {
         val zoneId = ZoneId.systemDefault()
         val dayStartMs = summary.dayStartMs
@@ -601,7 +640,7 @@ class HomeViewModel(
         }
 
         // 2. Parse k=60 media sessions per hour
-        data class TrackAcc(val title: String?, val artist: String?, var playedMs: Long)
+        data class TrackAcc(val title: String?, val artist: String?, val pkgName: String?, var playedMs: Long)
         val mediaMsByHour = LongArray(24)
         val tracksByHour = Array(24) { LinkedHashMap<String, TrackAcc>() }
         for (row in effectiveDayRows) {
@@ -624,7 +663,7 @@ class HomeViewModel(
             mediaMsByHour[hour] += played
             val key = "${meta?.artist.orEmpty().lowercase(Locale.ROOT)}|${meta?.title.orEmpty().lowercase(Locale.ROOT)}"
             val map = tracksByHour[hour]
-            val acc = map.getOrPut(key) { TrackAcc(meta?.title, meta?.artist, 0L) }
+            val acc = map.getOrPut(key) { TrackAcc(meta?.title, meta?.artist, row.pkgName, 0L) }
             acc.playedMs += played
         }
 
@@ -643,6 +682,7 @@ class HomeViewModel(
                 fallbackTrack != null -> 1
                 else -> 0
             }
+            val topApp = bucket?.topApps?.firstOrNull()
 
             DayTimelineHour(
                 hour = h,
@@ -652,6 +692,7 @@ class HomeViewModel(
                 inSleepWindow = bucket?.inSleepWindow ?: false,
                 unlocks = bucket?.unlocks ?: 0,
                 steps = bucket?.steps ?: 0,
+                notificationsCount = dayNotifications.hourlyDensity.getOrElse(h) { 0 },
                 placeLabel = hourPlaceLabel[h],
                 placeCategory = hourPlaceCat[h],
                 isTrip = isTrip,
@@ -659,9 +700,249 @@ class HomeViewModel(
                 mediaTracksCount = trackCount,
                 topTrackTitle = topTrack?.title ?: fallbackTrack?.title,
                 topTrackArtist = topTrack?.artist ?: fallbackTrack?.artist,
-                topAppLabel = bucket?.topApps?.firstOrNull()?.label?.lowercase(Locale.getDefault())
+                topTrackPkg = topTrack?.pkgName ?: fallbackTrack?.pkgName,
+                topAppLabel = topApp?.label?.lowercase(Locale.getDefault()),
+                topAppPkg = topApp?.pkgName,
+                topAppDurationMs = topApp?.durationMs ?: 0L
             )
         }
+    }
+
+    private fun buildDayChronology(
+        summary: DaySummarySnapshot,
+        effectiveDayRows: List<DayTimelineEventRow>,
+        geoOverview: GeoDayOverview,
+        dayCharging: DailyChargingSummary,
+        pkgLabels: Map<String, String>
+    ): List<DayChronologyItem> {
+        val items = ArrayList<DayChronologyItem>()
+        val dayStartMs = summary.dayStartMs
+        val dayEndMs = summary.dayEndMs
+        val effectiveEndMs = minOf(dayEndMs, System.currentTimeMillis()).coerceAtLeast(dayStartMs)
+
+        // 1. Sleep estimate
+        summary.attention.sleepEstimate?.let { sleep ->
+            items.add(
+                DayChronologyItem(
+                    id = "sleep_${sleep.startMs}",
+                    startMs = sleep.startMs,
+                    endMs = sleep.endMs,
+                    kind = ChronologyKind.SLEEP,
+                    title = "сон",
+                    subtitle = if (sleep.nightChecksCount > 0) {
+                        dev.kagami.telemetry.ui.components.TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)
+                    } else null,
+                    durationMs = sleep.durationMs
+                )
+            )
+        }
+
+        // 2. Geozone stays (>= 10 min) & trips
+        val zoneTransitions = summary.dayRows
+            .asSequence()
+            .filter { it.kind == EventKind.ZONE_TRANSITION && it.tsMs < effectiveEndMs }
+            .mapNotNull { row -> GeoDayAnalytics.parseTransitionMeta(row.metaJson)?.let { row.tsMs to it } }
+            .sortedBy { it.first }
+            .toList()
+        if (zoneTransitions.isNotEmpty()) {
+            var curLabel: String? = null
+            var curCat: String? = null
+            var curStart = dayStartMs
+            fun emitStay(start: Long, end: Long, label: String, cat: String) {
+                val dur = end - start
+                if (cat == "outside" || dur < 10L * 60_000L) return
+                items.add(
+                    DayChronologyItem(
+                        id = "place_${start}_${label}",
+                        startMs = start,
+                        endMs = end,
+                        kind = ChronologyKind.PLACE,
+                        title = label.lowercase(Locale.getDefault()),
+                        subtitle = if (cat == "home") "дома" else "место",
+                        durationMs = dur,
+                        isPrivatePlace = cat != "home"
+                    )
+                )
+            }
+            for ((ts, meta) in zoneTransitions) {
+                if (ts <= dayStartMs) {
+                    curLabel = meta.label.ifBlank { meta.zoneId }
+                    curCat = meta.category
+                    curStart = dayStartMs
+                    continue
+                }
+                if (curLabel != null && curCat != null && ts > curStart) {
+                    emitStay(curStart, ts, curLabel, curCat)
+                }
+                curLabel = meta.label.ifBlank { meta.zoneId }
+                curCat = meta.category
+                curStart = ts
+            }
+            if (curLabel != null && curCat != null && effectiveEndMs > curStart) {
+                emitStay(curStart, effectiveEndMs, curLabel, curCat)
+            }
+        }
+        for (trip in geoOverview.trips) {
+            if (trip.endMs < dayStartMs || trip.startMs >= dayEndMs) continue
+            val distStr = if (trip.distM >= 1000) {
+                String.format(Locale.US, "%.1f км", trip.distM / 1000.0)
+            } else {
+                "${trip.distM} м"
+            }
+            val sub = buildList {
+                add(distStr)
+                if (trip.steps > 0) add("${dev.kagami.telemetry.ui.components.TelemetryFormatters.formatCount(trip.steps)} шагов")
+            }.joinToString(" · ")
+            items.add(
+                DayChronologyItem(
+                    id = "trip_${trip.startMs}",
+                    startMs = trip.startMs,
+                    endMs = trip.endMs,
+                    kind = ChronologyKind.TRIP,
+                    title = "${trip.fromLabel} → ${trip.toLabel}".lowercase(Locale.getDefault()),
+                    subtitle = sub,
+                    durationMs = trip.durMs,
+                    isPrivatePlace = true
+                )
+            )
+        }
+
+        // 3. Charging sessions (>= 5 min)
+        for (chg in dayCharging.sessions) {
+            if (chg.durationMs < 5L * 60_000L) continue
+            val sub = buildList {
+                add("${chg.startPct}% → ${chg.endPct}%")
+                chg.avgWatts?.let { w -> if (w >= 1f) add(String.format(Locale.US, "%.0f Вт", w)) }
+                chg.peakTempC?.let { t -> add(String.format(Locale.US, "%.0f°C", t)) }
+            }.joinToString(" · ")
+            items.add(
+                DayChronologyItem(
+                    id = "chg_${chg.startMs}",
+                    startMs = chg.startMs,
+                    endMs = chg.endMs,
+                    kind = ChronologyKind.CHARGING,
+                    title = "зарядка",
+                    subtitle = sub,
+                    durationMs = chg.durationMs
+                )
+            )
+        }
+
+        // 4. Merged significant app focus sessions (>= 12 min, gap <= 3 min)
+        data class AppBlock(val pkg: String, val startMs: Long, var endMs: Long, var activeMs: Long)
+        val appBlocks = ArrayList<AppBlock>()
+        for (row in effectiveDayRows) {
+            if (row.kind != EventKind.ACTIVITY_PAUSED) continue
+            val dur = row.valInt ?: 0L
+            val pkg = row.pkgName ?: continue
+            if (dur < 10_000L || dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage(pkg)) continue
+            val segStart = (row.tsMs - dur).coerceAtLeast(dayStartMs)
+            val segEnd = row.tsMs.coerceAtMost(dayEndMs)
+            if (segEnd <= segStart) continue
+            val prev = appBlocks.lastOrNull()
+            if (prev != null && prev.pkg == pkg && segStart - prev.endMs <= 3L * 60_000L) {
+                prev.endMs = maxOf(prev.endMs, segEnd)
+                prev.activeMs += dur
+            } else {
+                appBlocks.add(AppBlock(pkg, segStart, segEnd, dur))
+            }
+        }
+        for (b in appBlocks) {
+            if (b.activeMs < 12L * 60_000L) continue
+            val lbl = (pkgLabels[b.pkg] ?: b.pkg.substringAfterLast('.')).lowercase(Locale.getDefault())
+            items.add(
+                DayChronologyItem(
+                    id = "app_${b.startMs}_${b.pkg}",
+                    startMs = b.startMs,
+                    endMs = b.endMs,
+                    kind = ChronologyKind.APP_FOCUS,
+                    title = lbl,
+                    subtitle = "фокус-сессия",
+                    durationMs = b.activeMs,
+                    pkgName = b.pkg
+                )
+            )
+        }
+
+        // 5. Merged music listening streaks (>= 5 min or >= 2 tracks, gap <= 8 min)
+        data class MusicStreak(
+            val startMs: Long,
+            var endMs: Long,
+            var playedMs: Long,
+            var tracksCount: Int,
+            var topTrackMs: Long,
+            var topArtist: String?,
+            var topTitle: String?,
+            var topPkg: String?
+        )
+        val musicStreaks = ArrayList<MusicStreak>()
+        for (row in effectiveDayRows) {
+            if (row.kind != EventKind.MEDIA_SESSION) continue
+            if (row.tsMs !in dayStartMs until dayEndMs) continue
+            val played = (row.valInt ?: 0L).coerceAtLeast(0L)
+            if (played < 15_000L) continue
+            val meta = MediaSessionAccumulator.parseMeta(row.metaJson)
+            if (MediaNoiseFilter.isNonMusicVoiceOrCall(row.pkgName, meta?.artist, meta?.title, meta?.album)) continue
+            if (MediaContentClassifier.isVideo(
+                    pkgName = row.pkgName,
+                    artist = meta?.artist,
+                    title = meta?.title,
+                    album = meta?.album,
+                    trackDurMs = meta?.trackDurMs,
+                    appLabel = null
+                )
+            ) continue
+            val segStart = (row.tsMs - played).coerceAtLeast(dayStartMs)
+            val segEnd = row.tsMs
+            val prev = musicStreaks.lastOrNull()
+            if (prev != null && segStart - prev.endMs <= 8L * 60_000L) {
+                prev.endMs = maxOf(prev.endMs, segEnd)
+                prev.playedMs += played
+                prev.tracksCount++
+                if (played > prev.topTrackMs) {
+                    prev.topTrackMs = played
+                    prev.topArtist = meta?.artist
+                    prev.topTitle = meta?.title
+                    prev.topPkg = row.pkgName
+                }
+            } else {
+                musicStreaks.add(
+                    MusicStreak(
+                        startMs = segStart,
+                        endMs = segEnd,
+                        playedMs = played,
+                        tracksCount = 1,
+                        topTrackMs = played,
+                        topArtist = meta?.artist,
+                        topTitle = meta?.title,
+                        topPkg = row.pkgName
+                    )
+                )
+            }
+        }
+        for (ms in musicStreaks) {
+            if (ms.playedMs < 5L * 60_000L && ms.tracksCount < 2) continue
+            val topLabel = listOfNotNull(
+                ms.topArtist?.takeIf { it.isNotBlank() },
+                ms.topTitle?.takeIf { it.isNotBlank() }
+            ).joinToString(" — ").lowercase(Locale.getDefault()).ifBlank { null }
+            items.add(
+                DayChronologyItem(
+                    id = "music_${ms.startMs}",
+                    startMs = ms.startMs,
+                    endMs = ms.endMs,
+                    kind = ChronologyKind.MUSIC,
+                    title = if (ms.tracksCount == 1 && topLabel != null) topLabel else "музыка · ${ms.tracksCount} тр.",
+                    subtitle = if (ms.tracksCount > 1) topLabel else null,
+                    durationMs = ms.playedMs,
+                    pkgName = ms.topPkg,
+                    artist = ms.topArtist,
+                    trackTitle = ms.topTitle
+                )
+            )
+        }
+
+        return items.sortedBy { it.startMs }
     }
 
     private fun computeExtraTelemetry(

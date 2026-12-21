@@ -15,6 +15,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.os.BatteryManager
@@ -440,18 +441,30 @@ class DeviceSnapshotCollector(
             ?: return Triple("offline", false, null)
 
         val vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        val type = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-            else -> "other"
+        val physicalWifi = findPhysicalWifiNetwork(cm)
+        val effectiveNetwork: Network
+        val effectiveCaps: NetworkCapabilities
+        val type: String
+        if (physicalWifi != null) {
+            effectiveNetwork = physicalWifi
+            effectiveCaps = runCatching { cm.getNetworkCapabilities(physicalWifi) }.getOrNull() ?: caps
+            type = "wifi"
+        } else {
+            effectiveNetwork = active
+            effectiveCaps = caps
+            type = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                else -> "other"
+            }
         }
 
         val netHash = if (type == "wifi") {
-            val wifiInfo = caps.transportInfo as? WifiInfo
+            val wifiInfo = effectiveCaps.transportInfo as? WifiInfo
             val bssidHash = bssidHasher.hashOrNull(wifiInfo?.bssid)
             bssidHash ?: run {
-                val linkProps = runCatching { cm.getLinkProperties(active) }.getOrNull()
+                val linkProps = runCatching { cm.getLinkProperties(effectiveNetwork) }.getOrNull()
                 bssidHasher.hashNetworkFingerprintOrNull(buildLinkFingerprint(linkProps))
             }
         } else {
@@ -459,6 +472,15 @@ class DeviceSnapshotCollector(
         }
 
         return Triple(type, vpn, netHash)
+    }
+
+    /**
+     * Reads current Wi-Fi network hash (physical Wi-Fi network even when VPN is active)
+     * without touching battery/display/traffic APIs — fast O(1) check for background LAN sync.
+     */
+    fun readCurrentWifiState(): Pair<Boolean, String?> {
+        val (type, _, netHash) = readNetworkState()
+        return (type == "wifi") to netHash
     }
 
     /**
@@ -489,6 +511,30 @@ class DeviceSnapshotCollector(
 
         private val collectMutex = Mutex()
         private val decoder = Json { ignoreUnknownKeys = true }
+
+        /**
+         * Finds an active physical Wi-Fi [Network] (excluding VPN tunnels such as KeqDroid/Happ),
+         * so both Wi-Fi fingerprinting and local RFC1918 LAN sync stay reliable while VPN is ON.
+         */
+        @Suppress("DEPRECATION")
+        fun findPhysicalWifiNetwork(cm: ConnectivityManager): Network? {
+            val active = runCatching { cm.activeNetwork }.getOrNull()
+            if (active != null) {
+                val activeCaps = runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
+                if (activeCaps != null &&
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                ) {
+                    return active
+                }
+            }
+            val networks = runCatching { cm.allNetworks }.getOrNull().orEmpty()
+            return networks.firstOrNull { net ->
+                val c = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: return@firstOrNull false
+                c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
+        }
 
         private val OEM_MAX_BRIGHTNESS_PROPS = listOf(
             "ro.oplus.display.brightness.normal_max_brightness",

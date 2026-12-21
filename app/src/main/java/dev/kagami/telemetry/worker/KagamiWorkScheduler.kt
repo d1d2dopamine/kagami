@@ -32,9 +32,9 @@ object KagamiWorkScheduler {
 
     internal fun buildPeriodicRequest(): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<TelemetrySyncWorker>(
-            repeatInterval = 3L,
-            repeatIntervalTimeUnit = TimeUnit.HOURS,
-            flexTimeInterval = 30L,
+            repeatInterval = 45L,
+            repeatIntervalTimeUnit = TimeUnit.MINUTES,
+            flexTimeInterval = 15L,
             flexTimeIntervalUnit = TimeUnit.MINUTES
         )
             .addTag(TAG_PERIODIC)
@@ -43,9 +43,9 @@ object KagamiWorkScheduler {
 
     internal fun buildChargingRequest(): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<TelemetrySyncWorker>(
-            repeatInterval = 6L,
+            repeatInterval = 3L,
             repeatIntervalTimeUnit = TimeUnit.HOURS,
-            flexTimeInterval = 45L,
+            flexTimeInterval = 30L,
             flexTimeIntervalUnit = TimeUnit.MINUTES
         )
             .addTag(TAG_CHARGING)
@@ -77,9 +77,30 @@ object KagamiWorkScheduler {
             )
             .build()
 
+    /**
+     * Uses [NetworkType.CONNECTED] instead of [NetworkType.UNMETERED] because active Android VPN
+     * clients (e.g. KeqDroid / Happ) often cause WorkManager to treat Wi-Fi as metered and starve
+     * the worker indefinitely. [LanSyncWorker] strictly enforces home Wi-Fi + new-events checks
+     * before sending a single packet.
+     */
     internal fun buildLanSyncPeriodicRequest(): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<LanSyncWorker>(
-            repeatInterval = 4L,
+            repeatInterval = 45L,
+            repeatIntervalTimeUnit = TimeUnit.MINUTES,
+            flexTimeInterval = 15L,
+            flexTimeIntervalUnit = TimeUnit.MINUTES
+        )
+            .addTag(TAG_LAN_SYNC)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .build()
+
+    internal fun buildLanSyncChargingRequest(): PeriodicWorkRequest =
+        PeriodicWorkRequestBuilder<LanSyncWorker>(
+            repeatInterval = 2L,
             repeatIntervalTimeUnit = TimeUnit.HOURS,
             flexTimeInterval = 30L,
             flexTimeIntervalUnit = TimeUnit.MINUTES
@@ -87,22 +108,7 @@ object KagamiWorkScheduler {
             .addTag(TAG_LAN_SYNC)
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.UNMETERED)
-                    .build()
-            )
-            .build()
-
-    internal fun buildLanSyncChargingRequest(): PeriodicWorkRequest =
-        PeriodicWorkRequestBuilder<LanSyncWorker>(
-            repeatInterval = 6L,
-            repeatIntervalTimeUnit = TimeUnit.HOURS,
-            flexTimeInterval = 45L,
-            flexTimeIntervalUnit = TimeUnit.MINUTES
-        )
-            .addTag(TAG_LAN_SYNC)
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.UNMETERED)
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
                     .setRequiresCharging(true)
                     .build()
             )
@@ -138,12 +144,12 @@ object KagamiWorkScheduler {
 
         wm.enqueueUniquePeriodicWork(
             PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             buildPeriodicRequest()
         )
         wm.enqueueUniquePeriodicWork(
             CHARGING_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             buildChargingRequest()
         )
         wm.enqueueUniquePeriodicWork(
@@ -153,12 +159,12 @@ object KagamiWorkScheduler {
         )
         wm.enqueueUniquePeriodicWork(
             LAN_SYNC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             buildLanSyncPeriodicRequest()
         )
         wm.enqueueUniquePeriodicWork(
             LAN_SYNC_CHARGING_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             buildLanSyncChargingRequest()
         )
     }

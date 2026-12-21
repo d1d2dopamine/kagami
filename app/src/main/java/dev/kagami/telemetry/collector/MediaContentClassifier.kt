@@ -248,6 +248,54 @@ object MediaContentClassifier {
         """(?i)^(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/.*)?$"""
     )
 
+    private val UNREAD_PREFIX_REGEX = Regex("""^\(\d+\+?\)\s*""")
+
+    private val VIDEO_SEO_TAIL_REGEX = Regex(
+        """(?i)(?:\s*[-–—|·•:/]\s*|\s+)(?:смотреть\s+(?:фильм|сериал|аниме|мультфильм|видео)?\s*онлайн.*|онлайн\s+бесплатно.*|в\s+хорошем\s+качестве.*|в\s+качестве\s+hd.*|бесплатно\s+в\s+(?:hd|full\s*hd|720|1080).*)$"""
+    )
+
+    private val VIDEO_SITE_SUFFIX_REGEX = Regex(
+        """(?i)\s*[-–—|·•]\s*(?:youtube|brave|google\s+chrome|chrome|firefox|yandex\s+browser|яндекс\s+браузер|opera|edge|lordfilm\S*|hdrezka\S*|rezka\S*|kinogo\S*|filmix\S*|lostfilm\S*|zetflix\S*|kinopoisk\S*|кинопоиск\S*|anilibria\S*|jut\.su|kodik\S*|vk\s*видео|vk\s*video|rutube|twitch)\s*$"""
+    )
+
+    private val VIDEO_GENERIC_ONLY_REGEX = Regex(
+        """(?i)^(?:смотреть\s+онлайн|video|видео|player|плеер|embed|iframe|untitled|about:blank)$"""
+    )
+
+    /**
+     * Cleans noisy SEO suffixes from browser video/series titles (e.g. Brave on streaming sites)
+     * while preserving movie/series name and season/episode markers (e.g. "2 сезон 5 серия", "S02E05").
+     */
+    fun cleanVideoTitle(rawTitle: String?, rawArtist: String? = null): String? {
+        val original = rawTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        var s = UNREAD_PREFIX_REGEX.replace(original, "").trim()
+        // Strip repeated site/browser suffixes and SEO tails (up to 3 passes)
+        repeat(3) {
+            val prev = s
+            s = VIDEO_SEO_TAIL_REGEX.replace(s, "").trim()
+            s = VIDEO_SITE_SUFFIX_REGEX.replace(s, "").trim()
+            s = s.trimEnd('-', '–', '—', '|', '·', '•', ':', ' ')
+            if (s == prev) return@repeat
+        }
+        if (s.isBlank() || VIDEO_GENERIC_ONLY_REGEX.matches(s)) {
+            val fallbackHost = cleanVideoSource(rawArtist)
+            return fallbackHost ?: original
+        }
+        return s.take(140)
+    }
+
+    /**
+     * Normalizes a browser video source/host (e.g. "https://www.hdrezka.ag/series/..." -> "hdrezka.ag").
+     */
+    fun cleanVideoSource(rawArtist: String?): String? {
+        val raw = rawArtist?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!HOSTNAME_LIKE_REGEX.matches(raw)) return raw
+        val noScheme = raw.replace(Regex("""(?i)^https?://"""), "")
+        val host = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            .removePrefix("www.").removePrefix("WWW.").trim()
+        return host.takeIf { it.isNotEmpty() } ?: raw
+    }
+
     fun isBrowserPackage(pkgName: String?, appLabel: String? = null): Boolean {
         val p = pkgName?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (p.isEmpty()) return false

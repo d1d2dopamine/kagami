@@ -288,11 +288,16 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         synchronized(pauseFlushLock) {
             pauseFlushJobs.remove(pkg)?.cancel()
             if (!isPlaying && !isTerminalStop) {
-                // Event-driven delayed flush for pauses >= 30s (longer tolerance for transient buffering)
-                val delayMs = if (isBuffering) {
-                    MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 10_000L
+                // Event-driven delayed flush for pauses (30s for music, 120s for browser/video series)
+                val basePauseMs = if (contentKind == MediaContentKind.VIDEO) {
+                    MediaSessionAccumulator.VIDEO_PAUSE_MERGE_THRESHOLD_MS
                 } else {
-                    MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS + 400L
+                    MediaSessionAccumulator.PAUSE_MERGE_THRESHOLD_MS
+                }
+                val delayMs = if (isBuffering) {
+                    basePauseMs + 10_000L
+                } else {
+                    basePauseMs + 400L
                 }
                 pauseFlushJobs[pkg] = scope.launch {
                     delay(delayMs)
@@ -494,17 +499,32 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     }
 
     private fun extractTrackKey(pkg: String, meta: MediaMetadata?): MediaTrackKey {
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val rawArtist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_AUTHOR)
+        val rawTitle = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
         val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
         val duration = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0L }
+        val isVideo = MediaContentClassifier.isVideo(
+            pkgName = pkg,
+            artist = rawArtist,
+            title = rawTitle,
+            album = album,
+            trackDurMs = duration
+        )
+        val cleanArtist = if (isVideo) MediaContentClassifier.cleanVideoSource(rawArtist) else rawArtist
+        val cleanTitle = if (isVideo) {
+            MediaContentClassifier.cleanVideoTitle(rawTitle, cleanArtist) ?: cleanArtist
+        } else {
+            rawTitle
+        }
         return MediaTrackKey(
             packageName = pkg,
-            artist = artist,
-            title = title,
+            artist = cleanArtist,
+            title = cleanTitle,
             album = album,
             trackDurMs = duration
         )

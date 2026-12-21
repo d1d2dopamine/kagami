@@ -96,6 +96,16 @@ class LanSyncStore(context: Context) {
         )
     }
 
+    /**
+     * Re-aligns local cursor with server-reported checkpoint (e.g. after HTTP 409 recovery)
+     * so any unsent events after the server checkpoint are re-transmitted without loss.
+     */
+    fun alignCursorToServer(serverCheckpointEventId: Long) = update {
+        it.copy(
+            lastSyncedEventId = serverCheckpointEventId.coerceAtLeast(0L)
+        )
+    }
+
     fun recordSyncStatus(status: String, error: String? = null, nowMs: Long = System.currentTimeMillis()) = update {
         it.copy(
             lastSyncAtMs = nowMs,

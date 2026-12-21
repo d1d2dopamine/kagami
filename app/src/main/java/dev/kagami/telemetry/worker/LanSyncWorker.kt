@@ -25,7 +25,7 @@ class LanSyncWorker(
 
         return runCatching {
             val includeVespian = app.prefsStore.settings.value.vespianBridgeEnabled
-            app.lanSyncClient.syncIncremental(includeVespianBridge = includeVespian)
+            app.lanSyncClient.syncIfNeededInBackground(includeVespianBridge = includeVespian)
             Result.success()
         }.getOrElse {
             Result.success()

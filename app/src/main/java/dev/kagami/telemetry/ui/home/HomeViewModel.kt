@@ -505,8 +505,14 @@ class HomeViewModel(
             }
             if (report.usageResult.status == "no_permission") {
                 feedbackFlow.value = "нет доступа к статистике"
-            } else if (showPullIndicator) {
-                feedbackFlow.value = null
+            } else {
+                if (showPullIndicator) {
+                    feedbackFlow.value = null
+                }
+                // Quietly push new events to paired PC when on home Wi-Fi
+                kagamiApp?.triggerQuietLanSyncIfDue(
+                    forceMinGapMs = if (showPullIndicator) 30_000L else 3L * 60_000L
+                )
             }
         } catch (err: Exception) {
             if (showPullIndicator) {

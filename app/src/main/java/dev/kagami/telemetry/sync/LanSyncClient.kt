@@ -1,10 +1,14 @@
 package dev.kagami.telemetry.sync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import dev.kagami.telemetry.BuildConfig
 import dev.kagami.telemetry.bridge.VespianBridgeClient
 import dev.kagami.telemetry.collector.DailyScrollSummary
+import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.HourlyScrollMetrics
 import dev.kagami.telemetry.collector.SummaryAggregator
 import dev.kagami.telemetry.data.archive.CompactEventLine
@@ -16,7 +20,10 @@ import dev.kagami.telemetry.data.export.ExportMoodTagDto
 import dev.kagami.telemetry.data.export.ExportPackageDto
 import dev.kagami.telemetry.data.export.ExportSleepWindowDto
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
+import dev.kagami.telemetry.data.repo.TelemetryRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -71,6 +78,7 @@ private data class IngestManifestHintDto(
 
 @Serializable
 private data class IngestBatchDto(
+    @SerialName("after_event_id") val afterEventId: Long,
     @SerialName("from_event_id") val fromEventId: Long,
     @SerialName("to_event_id") val toEventId: Long,
     val packages: List<ExportPackageDto>,
@@ -109,6 +117,49 @@ class LanSyncClient(
     private val pcActivityStore: PcActivityStore? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val syncMutex = Mutex()
+
+    /**
+     * Checks whether the phone is currently on the remembered home Wi-Fi (or any Wi-Fi if home
+     * network hasn't been saved yet), resilient to active VPN tunnels (KeqDroid, Happ, etc.).
+     */
+    fun isOnHomeWifiForBackgroundSync(): Boolean {
+        val (onWifi, currentHash) = DeviceSnapshotCollector(
+            context.applicationContext,
+            TelemetryRepository(context.applicationContext, database)
+        ).readCurrentWifiState()
+        if (!onWifi) return false
+        val savedHomeHash = prefsStore?.settings?.value?.homeNetworkHash
+        if (!savedHomeHash.isNullOrBlank()) {
+            // If BSSID/link fingerprint is readable, require home Wi-Fi match so we never probe away LANs
+            if (!currentHash.isNullOrBlank() && currentHash != savedHomeHash) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Battery-safe background entry point:
+     * - skips with 0 network packets if not paired or not on home Wi-Fi;
+     * - skips if no new Room events exist since `lastSyncedEventId` (unless >= 4h since last PC pull).
+     */
+    suspend fun syncIfNeededInBackground(includeVespianBridge: Boolean): LanSyncOutcome = withContext(Dispatchers.IO) {
+        val cfg = store.config.value
+        if (!cfg.isPaired) {
+            return@withContext LanSyncOutcome(false, message = "ПК не привязан")
+        }
+        if (!isOnHomeWifiForBackgroundSync()) {
+            return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "вне домашнего Wi-Fi")
+        }
+        val latestId = database.eventDao().latestId() ?: 0L
+        val hasNewEvents = latestId > cfg.lastSyncedEventId
+        val pcRefreshDue = System.currentTimeMillis() - cfg.lastSyncAtMs >= BACKGROUND_PC_REFRESH_INTERVAL_MS
+        if (!hasNewEvents && !pcRefreshDue) {
+            return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "нет новых событий")
+        }
+        syncIncremental(includeVespianBridge = includeVespianBridge)
+    }
 
     suspend fun pairWithInvite(inviteUri: String): LanSyncOutcome = withContext(Dispatchers.IO) {
         val invite = parseInviteUri(inviteUri)
@@ -173,29 +224,54 @@ class LanSyncClient(
     }
 
     suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            syncIncrementalLocked(includeVespianBridge)
+        }
+    }
+
+    private suspend fun syncIncrementalLocked(includeVespianBridge: Boolean): LanSyncOutcome {
         val cfg = store.config.value
         if (!cfg.isPaired) {
-            return@withContext LanSyncOutcome(false, message = "ПК не привязан")
+            return LanSyncOutcome(false, message = "ПК не привязан")
         }
-        val pin = cfg.pinSha256 ?: return@withContext LanSyncOutcome(false, message = "нет TLS-пина")
-        val secret = cfg.deviceSecret ?: return@withContext LanSyncOutcome(false, message = "нет секрета устройства")
+        val pin = cfg.pinSha256 ?: return LanSyncOutcome(false, message = "нет TLS-пина")
+        val secret = cfg.deviceSecret ?: return LanSyncOutcome(false, message = "нет секрета устройства")
 
-        // Prefer live mDNS discovery (handles DHCP IP changes), fall back to saved LAN IP
-        val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
-        val rawHost = discovered?.host ?: cfg.host
-        val rawPort = discovered?.port ?: cfg.port
-        val (host, port) = runCatching {
-            LanAddressGuard.requireAllowedLanEndpoint(rawHost, rawPort)
-        }.getOrElse { err ->
-            store.recordSyncStatus("blocked_host", err.message)
-            return@withContext LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
-        }
-        if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
-            store.updateDiscoveredEndpoint(discovered.host, discovered.port)
-        }
+        // Fast path: probe the saved LAN endpoint first (<= 1.2s) before spending 2.2s on mDNS.
+        // Fall back to live mDNS discovery only if the saved IP is unreachable (e.g. DHCP change).
+        val savedEndpoint = runCatching {
+            LanAddressGuard.requireAllowedLanEndpoint(cfg.host, cfg.port)
+        }.getOrNull()
 
+        val savedReachable = savedEndpoint != null && probeHealth(
+            host = savedEndpoint.first,
+            port = savedEndpoint.second,
+            expectedPinSha256 = pin,
+            expectedServerId = cfg.serverId
+        )
+
+        val resolvedEndpoint: Pair<String, Int> = if (savedReachable && savedEndpoint != null) {
+            savedEndpoint
+        } else {
+            val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
+            val rawHost = discovered?.host ?: cfg.host
+            val rawPort = discovered?.port ?: cfg.port
+            val checked = runCatching {
+                LanAddressGuard.requireAllowedLanEndpoint(rawHost, rawPort)
+            }.getOrElse { err ->
+                store.recordSyncStatus("blocked_host", err.message)
+                return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
+            }
+            if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
+                store.updateDiscoveredEndpoint(discovered.host, discovered.port)
+            }
+            checked
+        }
+        val (host, port) = resolvedEndpoint
+
+        val nowMs = System.currentTimeMillis()
         val aggregator = SummaryAggregator(database)
-        runCatching { aggregator.rebuildAllDaysFromEvents() }
+        runCatching { aggregator.refreshChangedDays(nowMs = nowMs) }
 
         var vespianElement: JsonElement? = null
         if (includeVespianBridge) {
@@ -310,6 +386,7 @@ class LanSyncClient(
         var cursorId = store.config.value.lastSyncedEventId
         var totalPushed = 0
         var batches = 0
+        var conflictRewinds = 0
 
         while (batches < MAX_BATCHES_PER_RUN) {
             val batchEvents = database.eventDao().getEventsAfterId(cursorId, BATCH_SIZE)
@@ -320,6 +397,7 @@ class LanSyncClient(
             val maxTs = batchEvents.maxOfOrNull { it.tsMs } ?: store.config.value.lastSyncedTsMs
 
             val payload = IngestBatchDto(
+                afterEventId = cursorId,
                 fromEventId = fromId,
                 toEventId = toId,
                 packages = packages,
@@ -356,18 +434,30 @@ class LanSyncClient(
                 )
             }.getOrElse { err ->
                 store.recordSyncStatus("offline", err.message)
-                return@withContext LanSyncOutcome(
+                val vpnHint = if (isVpnCurrentlyActive()) " · проверь обход LAN в VPN" else ""
+                return LanSyncOutcome(
                     ok = false,
                     unreachable = true,
                     pushedEvents = totalPushed,
                     ackedEventId = cursorId,
-                    message = "ПК недоступен в Wi-Fi ($host:$port)"
+                    message = "ПК недоступен в Wi-Fi ($host:$port)$vpnHint"
                 )
+            }
+
+            if (resp.first == 409 && conflictRewinds < 1) {
+                val errJson = runCatching { json.parseToJsonElement(resp.second).jsonObject }.getOrNull()
+                val serverCkpt = errJson?.get("server_checkpoint_event_id")?.jsonPrimitive?.content?.toLongOrNull()
+                if (serverCkpt != null && serverCkpt != cursorId) {
+                    conflictRewinds++
+                    store.alignCursorToServer(serverCkpt)
+                    cursorId = serverCkpt
+                    continue
+                }
             }
 
             if (resp.first != 200) {
                 store.recordSyncStatus("http_${resp.first}", resp.second.take(120))
-                return@withContext LanSyncOutcome(
+                return LanSyncOutcome(
                     ok = false,
                     pushedEvents = totalPushed,
                     ackedEventId = cursorId,
@@ -402,7 +492,7 @@ class LanSyncClient(
         } else false
 
         val suffix = if (pcPulled) " · ПК обновлён" else ""
-        LanSyncOutcome(
+        return LanSyncOutcome(
             ok = true,
             pushedEvents = totalPushed,
             ackedEventId = cursorId,
@@ -410,21 +500,65 @@ class LanSyncClient(
         )
     }
 
+    private fun probeHealth(
+        host: String,
+        port: Int,
+        expectedPinSha256: String,
+        expectedServerId: String?
+    ): Boolean {
+        return runCatching {
+            val (code, body) = getPinnedHttps(
+                host = host,
+                port = port,
+                path = "/v1/health",
+                expectedPinSha256 = expectedPinSha256,
+                headers = emptyMap(),
+                connectTimeoutMs = HEALTH_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = HEALTH_READ_TIMEOUT_MS
+            )
+            if (code != 200) return false
+            if (expectedServerId.isNullOrBlank()) return true
+            val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            val sid = parsed?.get("server_id")?.jsonPrimitive?.content
+            sid.isNullOrBlank() || sid == expectedServerId
+        }.getOrDefault(false)
+    }
+
+    private fun isVpnCurrentlyActive(): Boolean {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = runCatching { cm.activeNetwork }.getOrNull() ?: return false
+        val caps = runCatching { cm.getNetworkCapabilities(active) }.getOrNull() ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }
+
+    private fun openLanHttpsConnection(url: URL): HttpsURLConnection {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val wifiNet: Network? = if (cm != null) DeviceSnapshotCollector.findPhysicalWifiNetwork(cm) else null
+        if (wifiNet != null) {
+            val bound = runCatching { wifiNet.openConnection(url) as? HttpsURLConnection }.getOrNull()
+            if (bound != null) return bound
+        }
+        return url.openConnection() as HttpsURLConnection
+    }
+
     private fun getPinnedHttps(
         host: String,
         port: Int,
         path: String,
         expectedPinSha256: String,
-        headers: Map<String, String>
+        headers: Map<String, String>,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS
     ): Pair<Int, String> {
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
+        val conn = openLanHttpsConnection(url).apply {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             requestMethod = "GET"
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -449,7 +583,7 @@ class LanSyncClient(
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
+        val conn = openLanHttpsConnection(url).apply {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             // Certificate identity is cryptographically verified by exact SHA-256 pin above.
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
@@ -479,9 +613,12 @@ class LanSyncClient(
     companion object {
         private const val INVITE_PREFIX = "hitaru-pair-v1://"
         private const val BATCH_SIZE = 1_500
-        private const val MAX_BATCHES_PER_RUN = 12
-        private const val CONNECT_TIMEOUT_MS = 2_500
-        private const val READ_TIMEOUT_MS = 12_000
+        private const val MAX_BATCHES_PER_RUN = 30
+        private const val HEALTH_CONNECT_TIMEOUT_MS = 1_200
+        private const val HEALTH_READ_TIMEOUT_MS = 2_000
+        private const val CONNECT_TIMEOUT_MS = 3_000
+        private const val READ_TIMEOUT_MS = 30_000
+        private const val BACKGROUND_PC_REFRESH_INTERVAL_MS = 4L * 3_600_000L
 
         private val inviteJson = Json { ignoreUnknownKeys = true }
 

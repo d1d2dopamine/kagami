@@ -227,13 +227,13 @@ private fun KagamiRootApp(
         )
     }
 
-    // Only refresh lightweight resume work for the currently active tab;
-    // heavy Profile/System flows are never subscribed until those tabs are opened.
-    DisposableEffect(lifecycleOwner, activeTab) {
+    // Refresh lightweight delta telemetry whenever the app resumes (on any tab) so Today,
+    // Media, Profile and System always reflect fresh data without manual refresh taps.
+    DisposableEffect(lifecycleOwner, showOnboarding) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 PermissionInspector.requestMediaListenerRebindIfGranted(context)
-                if (activeTab == KagamiTab.TODAY && !showOnboarding) {
+                if (!showOnboarding) {
                     homeViewModel.onAppResumed()
                 }
             }

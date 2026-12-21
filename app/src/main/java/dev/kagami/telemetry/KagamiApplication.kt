@@ -97,6 +97,25 @@ class KagamiApplication : Application() {
     private val transitionJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
     private val mediaWriteMutex = Mutex()
+    @Volatile
+    private var lastQuietLanSyncAttemptMs: Long = 0L
+
+    /**
+     * Quietly triggers an incremental LAN sync in the background after an interactive refresh
+     * when the phone is on home Wi-Fi and new events exist (throttled to at most once per 3 min).
+     */
+    internal fun triggerQuietLanSyncIfDue(forceMinGapMs: Long = 3L * 60_000L) {
+        if (!lanSyncStore.config.value.isPaired) return
+        val now = System.currentTimeMillis()
+        if (now - lastQuietLanSyncAttemptMs < forceMinGapMs) return
+        lastQuietLanSyncAttemptMs = now
+        appScope.launch {
+            runCatching {
+                val includeVespian = prefsStore.settings.value.vespianBridgeEnabled
+                lanSyncClient.syncIfNeededInBackground(includeVespianBridge = includeVespian)
+            }
+        }
+    }
 
     // A listener can be destroyed immediately after flushing a track. The application owns
     // pending writes so cancelling listener callbacks cannot cancel a completed session.

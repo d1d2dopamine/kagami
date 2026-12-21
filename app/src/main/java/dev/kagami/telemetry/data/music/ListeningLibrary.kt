@@ -309,12 +309,18 @@ internal fun listeningLibrary(
         }
         if (played == 0L) continue
         total += played
-        val title = meta?.title?.trim().orEmpty()
+        val rawArtist = meta?.artist?.trim().orEmpty()
+        val artist = if (video) MediaContentClassifier.cleanVideoSource(rawArtist).orEmpty() else rawArtist
+        val rawTitle = meta?.title?.trim().orEmpty()
+        val title = if (video) {
+            MediaContentClassifier.cleanVideoTitle(rawTitle, artist).orEmpty()
+        } else {
+            rawTitle
+        }
         if (title.isBlank()) {
             unidentified++
             continue
         }
-        val artist = meta?.artist?.trim().orEmpty()
         val key = listOf(pkg?.pkgName ?: row.pkgId.toString(), artist, title, contentKind.id)
             .joinToString("\u0000").lowercase(Locale.ROOT)
         val song = bySong.getOrPut(key) { Song(title, artist, player, pkg?.pkgName.orEmpty(), contentKind) }

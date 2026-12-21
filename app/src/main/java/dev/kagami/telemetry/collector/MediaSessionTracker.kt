@@ -127,8 +127,19 @@ object MediaSessionLiveRegistry {
 class MediaSessionAccumulator(
     private val minPlayedMs: Long = MIN_PLAYED_DURATION_MS,
     private val minLikedMs: Long = MIN_LIKED_DURATION_MS,
-    private val pauseMergeThresholdMs: Long = PAUSE_MERGE_THRESHOLD_MS
+    private val pauseMergeThresholdMs: Long = PAUSE_MERGE_THRESHOLD_MS,
+    private val videoPauseMergeThresholdMs: Long = VIDEO_PAUSE_MERGE_THRESHOLD_MS
 ) {
+    private fun effectivePauseThresholdMs(track: MediaTrackKey): Long {
+        val isVideo = MediaContentClassifier.isVideo(
+            pkgName = track.packageName,
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+            trackDurMs = track.trackDurMs
+        )
+        return if (isVideo) maxOf(pauseMergeThresholdMs, videoPauseMergeThresholdMs) else pauseMergeThresholdMs
+    }
     private data class TrackState(
         var track: MediaTrackKey,
         var audioOutput: String,
@@ -239,7 +250,8 @@ class MediaSessionAccumulator(
                 sessionsByPkg[packageName] = created
             } else {
                 val pausedAt = current.pausedAtMs
-                if (pausedAt != null && nowMs - pausedAt >= pauseMergeThresholdMs) {
+                val pauseLimitMs = effectivePauseThresholdMs(current.track)
+                if (pausedAt != null && nowMs - pausedAt >= pauseLimitMs) {
                     // Pause exceeded merge window -> finalize old session and start fresh
                     finalizeState(current, pausedAt)?.let { emitted += it }
                     val created = TrackState(
@@ -323,7 +335,8 @@ class MediaSessionAccumulator(
         val toRemove = ArrayList<String>()
         for ((pkg, state) in sessionsByPkg) {
             val pausedAt = state.pausedAtMs
-            if (state.playingSinceMs == null && pausedAt != null && nowMs - pausedAt >= pauseMergeThresholdMs) {
+            val pauseLimitMs = effectivePauseThresholdMs(state.track)
+            if (state.playingSinceMs == null && pausedAt != null && nowMs - pausedAt >= pauseLimitMs) {
                 finalizeState(state, pausedAt)?.let { emitted += it }
                 toRemove += pkg
             }
@@ -391,6 +404,7 @@ class MediaSessionAccumulator(
         const val MIN_PLAYED_DURATION_MS: Long = 8_000L
         const val MIN_LIKED_DURATION_MS: Long = 3_000L
         const val PAUSE_MERGE_THRESHOLD_MS: Long = 30_000L
+        const val VIDEO_PAUSE_MERGE_THRESHOLD_MS: Long = 120_000L
         private const val REPEAT_LOOP_MIN_PREV_POS_MS: Long = 30_000L
         private const val REPEAT_LOOP_MAX_NEW_POS_MS: Long = 12_000L
         private const val REPEAT_LOOP_MIN_DROP_MS: Long = 20_000L

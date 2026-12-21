@@ -165,23 +165,8 @@ fun AnimatedFavoriteHeart(
 fun KagamiAuraHeaderBackdrop(
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalKagamiColors.current
-    val topAlpha = if (colors.monochrome) 0.04f else 0.135f
-    val midAlpha = if (colors.monochrome) 0.01f else 0.03f
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(if (colors.monochrome) 120.dp else 164.dp)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        colors.accent.copy(alpha = topAlpha),
-                        colors.accent.copy(alpha = midAlpha),
-                        Color.Transparent
-                    )
-                )
-            )
-    )
+    // Neutralized: calm surface without decorative radial/vertical aura glow.
+    Box(modifier = modifier.fillMaxWidth())
 }
 
 @Composable
@@ -231,12 +216,7 @@ fun KagamiPill(
     Row(
         modifier = modifier
             .clip(shape)
-            .background(if (selected) colors.ink else colors.panel)
-            .border(
-                width = 0.75.dp,
-                color = if (selected) colors.ink else colors.line.copy(alpha = 0.50f),
-                shape = shape
-            )
+            .background(if (selected) colors.ink else colors.panelRaised)
             .kagamiTactileClick(pressedScale = 0.94f, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

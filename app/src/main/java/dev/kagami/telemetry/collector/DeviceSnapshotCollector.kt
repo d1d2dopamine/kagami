@@ -66,7 +66,9 @@ data class DeviceSnapshotMeta(
     @SerialName("cyc") val batteryCycleCount: Int? = null,
     @SerialName("hz") val displayRefreshHz: Int? = null,
     @SerialName("wifi_mb") val dayWifiMb: Int? = null,
-    @SerialName("cell_mb") val dayCellMb: Int? = null
+    @SerialName("cell_mb") val dayCellMb: Int? = null,
+    @SerialName("chg_uah") val chargeCounterUah: Long? = null,
+    @SerialName("bat_health") val batteryHealth: Int? = null
 )
 
 data class BrightnessReading(
@@ -185,6 +187,12 @@ class DeviceSnapshotCollector(
 
         val powerReading = readBatteryPower(batteryIntent)
         val wattsDeci = powerReading.wattsDeci
+        val chargeCounterUah = runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            bm?.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+                ?.takeIf { it > 0L && it != Long.MIN_VALUE }
+        }.getOrNull()
+        val batteryHealth = batteryIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)?.takeIf { it > 0 }
         val cycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             batteryIntent?.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1)?.takeIf { it >= 0 }
         } else null
@@ -221,7 +229,9 @@ class DeviceSnapshotCollector(
             batteryCycleCount = cycleCount,
             displayRefreshHz = refreshHz,
             dayWifiMb = wifiMb,
-            dayCellMb = cellMb
+            dayCellMb = cellMb,
+            chargeCounterUah = chargeCounterUah,
+            batteryHealth = batteryHealth
         )
     }
 
@@ -244,11 +254,17 @@ class DeviceSnapshotCollector(
         return runCatching {
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
                 ?: return BatteryPowerReading(null, null, null)
-            val currentRaw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            val rawNow = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            val currentRaw = if (rawNow != Int.MIN_VALUE && rawNow != 0) {
+                rawNow
+            } else {
+                bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
+            }
             val voltageMv = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
             val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
                 ?: BatteryManager.BATTERY_STATUS_UNKNOWN
-            val isChargingStatus = status == BatteryManager.BATTERY_STATUS_CHARGING
+            val isChargingStatus = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                (plugged != 0 && status != BatteryManager.BATTERY_STATUS_DISCHARGING)
             val validCurrent = currentRaw.takeIf { it != Int.MIN_VALUE && it != 0 }
             val validVolt = voltageMv.takeIf { it in 2_000..15_000 }
             val wattsDeci = if (validCurrent != null && validVolt != null) {

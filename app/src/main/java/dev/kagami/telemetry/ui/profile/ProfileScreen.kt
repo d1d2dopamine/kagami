@@ -1,10 +1,8 @@
 package dev.kagami.telemetry.ui.profile
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -43,7 +41,6 @@ import dev.kagami.telemetry.ui.components.Badge3DViewerSheet
 import dev.kagami.telemetry.ui.components.BadgeThumbnailTile
 import dev.kagami.telemetry.ui.components.GeoPlacesAndRoutesCard
 import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
-import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
@@ -87,17 +84,14 @@ fun ProfileScreen(
     }
     val unlockedCount = remember(state.badges) { state.badges.count { it.unlocked } }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        KagamiAuraHeaderBackdrop()
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = KagamiSpace.edge,
-                vertical = KagamiSpace.lg
-            ),
-            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-        ) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            horizontal = KagamiSpace.edge,
+            vertical = KagamiSpace.lg
+        ),
+        verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+    ) {
             // 1. Unified Kagami header (exact same typography & height as Today, Music, System)
             item(key = "header") {
                 val trackedLabel = if (portrait != null && portrait.totalTrackedDays > 0) {
@@ -291,7 +285,7 @@ fun ProfileScreen(
                     } else NA_LABEL
                     val freqText = if (mus != null && mus.activeMusicDays > 0) {
                         val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)}, ~$avg/д"
+                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)}, ~$avg в день"
                     } else NA_LABEL
                     val peakText = mus?.peakHour?.let {
                         String.format(Locale.US, "%02d:00", it)
@@ -299,9 +293,9 @@ fun ProfileScreen(
                     val vol = mus?.volumeProfile
                     val volumeText = when {
                         vol != null && vol.avgPct != null && vol.peakPct != null ->
-                            "${vol.avgPct}% (пик ${vol.peakPct}%)"
+                            "ср. ${vol.avgPct}% · макс. ${vol.peakPct}%"
                         state.avgMusicVolumePct != null && state.peakMusicVolumePct != null ->
-                            "${state.avgMusicVolumePct}% (пик ${state.peakMusicVolumePct}%)"
+                            "ср. ${state.avgMusicVolumePct}% · макс. ${state.peakMusicVolumePct}%"
                         state.avgMusicVolumePct != null -> "${state.avgMusicVolumePct}%"
                         else -> NA_LABEL
                     }
@@ -348,12 +342,7 @@ fun ProfileScreen(
                                 Row(
                                     modifier = Modifier
                                         .clip(chipShape)
-                                        .background(colors.background.copy(alpha = 0.65f))
-                                        .border(
-                                            width = 0.75.dp,
-                                            color = if (idx == 0) colors.accent.copy(alpha = 0.65f) else colors.line.copy(alpha = 0.5f),
-                                            shape = chipShape
-                                        )
+                                        .background(if (idx == 0) colors.panelRaised else colors.background)
                                         .clickable(onClick = onOpenMusic)
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -390,42 +379,10 @@ fun ProfileScreen(
                 }
             }
 
-            // 6. Sleep & focus profile metrics inside Mirror Card
-            item(key = "sleep_focus_details") {
-                val chrono = portrait?.chronotype
-                val att = portrait?.attention
-                KagamiMirrorCard {
-                    KagamiSectionHeader(
-                        title = "сон и ритм"
-                    )
-                    Spacer(Modifier.height(KagamiSpace.sm))
-
-                    val bedText = chrono?.medianSleepStartMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
-                    val wakeText = chrono?.medianWakeMin?.let { ProfileInsightsEngine.formatClockMin(it) } ?: NA_LABEL
-                    val avgSleepText = chrono?.avgSleepMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                    val peakActText = chrono?.peakActivityHour?.let { String.format(Locale.US, "%02d:00", it) } ?: NA_LABEL
-                    val avgScreenText = att?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                    val nightShareText = att?.nightSharePct?.let { "$it%" } ?: NA_LABEL
-
-                    KagamiKeyValueRow("засыпание", bedText, valueColor = if (bedText != NA_LABEL) colors.ink else colors.faint)
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("подъём", wakeText, valueColor = if (wakeText != NA_LABEL) colors.ink else colors.faint)
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("средний сон", avgSleepText, valueColor = if (avgSleepText != NA_LABEL) colors.accent else colors.faint)
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("экран / день", avgScreenText, valueColor = if (avgScreenText != NA_LABEL) colors.ink else colors.faint)
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("пик дня", peakActText, valueColor = if (peakActText != NA_LABEL) colors.ink else colors.faint)
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("ночью (00–06)", nightShareText, valueColor = if (nightShareText != NA_LABEL) colors.ink else colors.faint)
-                }
-            }
-
             item(key = "bottom_pad") {
                 Spacer(Modifier.height(KagamiSpace.lg))
             }
         }
-    }
 
     inspectedBadge?.let { badge ->
         Badge3DViewerSheet(

@@ -19,6 +19,7 @@ import dev.kagami.telemetry.data.db.KagamiDatabase
 import dev.kagami.telemetry.data.db.MoodTagEntity
 import dev.kagami.telemetry.data.db.PackageEntity
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
+import dev.kagami.telemetry.data.net.NetworkTrafficStore
 import dev.kagami.telemetry.data.repo.RawTelemetryEvent
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.geo.GeoTripTrackStore
@@ -166,7 +167,8 @@ class BackupTransferManager(
     private val archiver: ColdArchiver,
     private val vespianBridge: VespianBridgeClient? = null,
     private val prefsStore: KagamiPrefsStore? = null,
-    private val geoTripTrackStore: GeoTripTrackStore? = null
+    private val geoTripTrackStore: GeoTripTrackStore? = null,
+    private val networkTrafficStore: NetworkTrafficStore? = null
 ) {
     private val packageDao = database.packageDao()
     private val eventDao = database.eventDao()
@@ -384,6 +386,7 @@ class BackupTransferManager(
             val mediaTracksBytes = MediaTrackExporter.encodeJsonlBytes(mediaTracks)
 
             val vespianBytes = vespianBridge?.readCachedPayloadJson()?.toByteArray(Charsets.UTF_8)
+            val netTrafficBytes = networkTrafficStore?.exportJsonl()?.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
             val includeGeoTracks = uiSettings?.exportGeoTracksEnabled == true && geoTripTrackStore != null
             val exportedTripsCount = if (includeGeoTracks) {
                 geoTripTrackStore!!.writeTripsGzip(tripsGeoTmp)
@@ -398,6 +401,9 @@ class BackupTransferManager(
             fileSha256[ENTRY_MOOD_TAGS] = sha256Hex(moodBytes)
             fileSha256[ENTRY_MEDIA_TRACKS] = sha256Hex(mediaTracksBytes)
             fileSha256[ENTRY_HOT_EVENTS] = sha256Hex(hotEventsTmp)
+            if (netTrafficBytes != null) {
+                fileSha256[ENTRY_NETWORK_TRAFFIC] = sha256Hex(netTrafficBytes)
+            }
             if (exportedTripsCount > 0 && tripsGeoTmp.length() > 0L) {
                 fileSha256[ENTRY_TRIPS_GEO] = sha256Hex(tripsGeoTmp)
             }
@@ -441,6 +447,9 @@ class BackupTransferManager(
             writeZipBytesEntry(zos, ENTRY_HOURLY_SUMMARY, hourlyBytes)
             writeZipBytesEntry(zos, ENTRY_MOOD_TAGS, moodBytes)
             writeZipBytesEntry(zos, ENTRY_MEDIA_TRACKS, mediaTracksBytes)
+            if (netTrafficBytes != null) {
+                writeZipBytesEntry(zos, ENTRY_NETWORK_TRAFFIC, netTrafficBytes)
+            }
             if (vespianBytes != null) {
                 writeZipBytesEntry(zos, ENTRY_VESPIAN_SLEEP, vespianBytes)
             }
@@ -487,6 +496,7 @@ class BackupTransferManager(
             var moodDtos: List<ExportMoodTagDto> = emptyList()
             var hotEventsFile: File? = null
             var tripsGeoFile: File? = null
+            var netTrafficJsonl: String? = null
             val stagedArchives = ArrayList<StagedArchive>()
             val actualChecksums = HashMap<String, String>()
 
@@ -570,6 +580,13 @@ class BackupTransferManager(
                         val (bytes, sha) = readEntryBytesBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)
                         totalBytesRead += bytes.size
                         actualChecksums[name] = sha
+                    }
+
+                    name == ENTRY_NETWORK_TRAFFIC -> {
+                        val (bytes, sha) = readEntryBytesBounded(zis, MAX_TEXT_ENTRY_BYTES, totalBytesRead)
+                        totalBytesRead += bytes.size
+                        actualChecksums[name] = sha
+                        netTrafficJsonl = bytes.toString(Charsets.UTF_8)
                     }
 
                     name == ENTRY_HOT_EVENTS -> {
@@ -801,6 +818,10 @@ class BackupTransferManager(
             val stagedTripsGeo = tripsGeoFile
             if (stagedTripsGeo != null && stagedTripsGeo.length() > 0L) {
                 runCatching { geoTripTrackStore?.importTripsGzip(stagedTripsGeo) }
+            }
+            val stagedNetTraffic = netTrafficJsonl
+            if (!stagedNetTraffic.isNullOrBlank()) {
+                runCatching { networkTrafficStore?.mergeFromJsonl(stagedNetTraffic) }
             }
 
             ImportResult(
@@ -1115,6 +1136,7 @@ class BackupTransferManager(
         private const val ENTRY_VESPIAN_SLEEP = "vespian_sleep.json"
         private const val ENTRY_MOOD_TAGS = "mood_tags.jsonl"
         private const val ENTRY_MEDIA_TRACKS = "media_tracks.jsonl"
+        private const val ENTRY_NETWORK_TRAFFIC = "network_traffic.jsonl"
         private const val ENTRY_HOT_EVENTS = "hot_events.jsonl.gz"
         private const val ENTRY_TRIPS_GEO = "trips_geo.jsonl.gz"
         private const val ENTRY_ARCHIVE_PREFIX = "archive/"

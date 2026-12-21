@@ -47,7 +47,7 @@ internal fun formatPlaylistAddedLabel(
     }
     val dateStr = Instant.ofEpochMilli(addedAtMs).atZone(zone).format(playlistDate)
     return if (approximate) {
-        "в плейлисте с ~$dateStr (по обновлению списка)"
+        "в плейлисте с ~$dateStr"
     } else {
         "в плейлисте с $dateStr"
     }
@@ -176,13 +176,11 @@ fun MusicScreen(
     }
     val defaultSectionSource = if (isVideo) SOURCE_VIDEO else SOURCE_NO_VIDEO
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        KagamiAuraHeaderBackdrop()
-        LazyColumn(
-            state = list,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(KagamiSpace.edge)
-        ) {
+    LazyColumn(
+        state = list,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(KagamiSpace.edge)
+    ) {
         item(key = "header") {
             KagamiScreenHeader(
                 title = "медиа",
@@ -584,7 +582,6 @@ fun MusicScreen(
                 }
             }
         }
-        }
     }
 }
 
@@ -848,14 +845,17 @@ private fun TrackHistory(
                         Text(if (track.isVideo) "просмотров" else "запусков", style = type.labelSmall, color = colors.muted)
                     }
                     track.avgVolumePct?.let { avg ->
-                        val peak = track.peakVolumePct?.takeIf { it > avg }?.let { "/$it%" } ?: "%"
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val volumeLabel = track.peakVolumePct?.takeIf { it > avg }
+                            ?.let { "ср. $avg% · макс. $it%" }
+                            ?: "$avg%"
+                        Column(modifier = Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "$avg$peak",
+                                text = volumeLabel,
                                 style = type.titleMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
                                 color = colors.ink,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text("звук", style = type.labelSmall, color = colors.muted)
                         }
@@ -1023,7 +1023,8 @@ private fun TrackRow(
             starts = track.starts,
             lastMs = track.lastMs,
             volumePct = track.peakVolumePct ?: track.avgVolumePct,
-            order = order
+            order = order,
+            isVideo = track.isVideo
         )
     }
     KagamiListDivider(verticalPadding = 0.dp)
@@ -1087,7 +1088,8 @@ private fun ArtistRankedRow(
             starts = artist.starts,
             lastMs = artist.lastMs,
             volumePct = artist.peakVolumePct ?: artist.avgVolumePct,
-            order = order
+            order = order,
+            isVideo = isVideo
         )
     }
     KagamiListDivider(verticalPadding = 0.dp)
@@ -1099,57 +1101,40 @@ private fun MetricTrailing(
     starts: Int,
     lastMs: Long,
     volumePct: Int? = null,
-    order: TrackOrder
+    order: TrackOrder,
+    isVideo: Boolean = false
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
     val time = TelemetryFormatters.formatDurationCompact(totalMs)
+    val startsLabel = if (isVideo) {
+        number(starts, "просмотр", "просмотра", "просмотров")
+    } else {
+        number(starts, "запуск", "запуска", "запусков")
+    }
     val main = when (order) {
         TrackOrder.TIME -> time
-        TrackOrder.COUNT -> "$starts"
+        TrackOrder.COUNT -> startsLabel
         TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
             .atZone(ZoneId.systemDefault()).format(shortDate)
         TrackOrder.LOUDEST -> volumePct?.let { "$it%" } ?: "—"
     }
+    val secondary = if (order == TrackOrder.TIME) startsLabel else time
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            if (order == TrackOrder.COUNT) {
-                KagamiGlyphIcon(KagamiGlyph.REPEAT, colors.accent, size = 11.dp)
-            }
-            Text(
-                text = main,
-                style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
-                color = colors.ink,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            if (order == TrackOrder.TIME) {
-                KagamiGlyphIcon(KagamiGlyph.REPEAT, colors.faint, size = 10.dp)
-                Text(
-                    text = "$starts",
-                    style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            } else {
-                Text(
-                    text = time,
-                    style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+        Text(
+            text = main,
+            style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+            color = colors.ink,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = secondary,
+            style = type.labelSmall.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+            color = colors.muted,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

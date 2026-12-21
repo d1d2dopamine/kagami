@@ -19,6 +19,7 @@ object EventKind {
 
     const val STEP_DELTA: Int = 30
     const val DEVICE_SNAPSHOT: Int = 40
+    const val CHARGING_TRANSITION: Int = 41
     const val NOTIFICATION_PULSE: Int = 50
 
     const val MEDIA_SESSION: Int = 60
@@ -39,6 +40,7 @@ object EventKind {
         DEVICE_STARTUP -> "Запуск устройства"
         STEP_DELTA -> "Шаги (дельта)"
         DEVICE_SNAPSHOT -> "Срез состояния"
+        CHARGING_TRANSITION -> "Зарядка (переход)"
         NOTIFICATION_PULSE -> "Уведомление (мета)"
         MEDIA_SESSION -> "Медиа-сессия"
         MEDIA_QUEUE_DISCOVERY -> "Трек из очереди плеера"
@@ -62,6 +64,7 @@ object EventKind {
         DEVICE_STARTUP.toString() to "device_startup",
         STEP_DELTA.toString() to "step_delta",
         DEVICE_SNAPSHOT.toString() to "device_snapshot",
+        CHARGING_TRANSITION.toString() to "charging_transition",
         NOTIFICATION_PULSE.toString() to "notification_pulse",
         MEDIA_SESSION.toString() to "media_session",
         MEDIA_QUEUE_DISCOVERY.toString() to "media_queue_discovery",
@@ -77,4 +80,5 @@ object SyncSource {
     const val COLD_ARCHIVER: String = "cold_archiver"
     const val MEDIA_SESSION: String = "media_session"
     const val GEO_TRACKING: String = "geo_tracking"
+    const val NETWORK_TRAFFIC: String = "network_traffic"
 }

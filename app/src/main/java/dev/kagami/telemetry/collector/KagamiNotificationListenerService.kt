@@ -1,5 +1,6 @@
 package dev.kagami.telemetry.collector
 
+import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
@@ -57,14 +58,24 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         // Only when the user explicitly opts into the notification-noise counter do we record
         // the bare packageName + timestamp (debounced per package).
         if (sbn == null || sbn.isOngoing) return
+        val notif = sbn.notification ?: return
+        if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (notif.category in IGNORED_NOTIFICATION_CATEGORIES) return
         val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.notificationCountEnabled) return
         val pkg = sbn.packageName?.takeIf { it.isNotBlank() } ?: return
         if (pkg == packageName || UsageEventsCollector.isSystemNoisePackage(pkg)) return
         val nowMs = System.currentTimeMillis()
-        val prev = lastNotifTsByPkg[pkg] ?: 0L
-        if (nowMs - prev < NOTIF_PULSE_DEBOUNCE_MS) return
-        lastNotifTsByPkg[pkg] = nowMs
+        var accepted = false
+        lastNotifTsByPkg.compute(pkg) { _, prev ->
+            if (prev != null && nowMs - prev < NOTIF_PULSE_DEBOUNCE_MS) {
+                prev
+            } else {
+                accepted = true
+                nowMs
+            }
+        }
+        if (!accepted) return
         scope.launch {
             runCatching {
                 app.repository.insertSingleEvent(
@@ -551,7 +562,13 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         private const val QUEUE_RADIUS: Int = 15
         private const val MAX_QUEUE_HARVEST_ITEMS: Int = 30
         private const val MAX_QUEUE_CACHE_KEYS: Int = 4_000
-        private const val NOTIF_PULSE_DEBOUNCE_MS: Long = 5_000L
+        private const val NOTIF_PULSE_DEBOUNCE_MS: Long = 3_000L
+        private val IGNORED_NOTIFICATION_CATEGORIES = setOf(
+            Notification.CATEGORY_SERVICE,
+            Notification.CATEGORY_PROGRESS,
+            Notification.CATEGORY_SYSTEM,
+            Notification.CATEGORY_TRANSPORT
+        )
         private val LIKED_ACTION_KEYWORDS = listOf(
             "unlike",
             "unfavorite",

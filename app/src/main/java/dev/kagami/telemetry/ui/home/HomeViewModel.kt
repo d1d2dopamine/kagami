@@ -1,15 +1,20 @@
 package dev.kagami.telemetry.ui.home
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.collector.AppCategory
 import dev.kagami.telemetry.collector.AppCategoryClassifier
 import dev.kagami.telemetry.collector.AppDayDeepDive
 import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
 import dev.kagami.telemetry.collector.BaselineComparison
 import dev.kagami.telemetry.collector.CategoryBreakdownRow
+import dev.kagami.telemetry.collector.ChargingSessionAnalyzer
+import dev.kagami.telemetry.collector.DailyChargingSummary
+import dev.kagami.telemetry.collector.DailyNotificationSummary
 import dev.kagami.telemetry.collector.DailyScrollSummary
 import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
 import dev.kagami.telemetry.collector.DayEnvironmentSummary
@@ -17,9 +22,12 @@ import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.DeviceSnapshotMeta
 import dev.kagami.telemetry.collector.HomePresenceAnalyzer
 import dev.kagami.telemetry.collector.HomePresenceSummary
+import dev.kagami.telemetry.collector.MediaContentClassifier
+import dev.kagami.telemetry.collector.MediaNoiseFilter
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
 import dev.kagami.telemetry.collector.MediaSessionLiveRegistry
 import dev.kagami.telemetry.collector.MediaSessionMeta
+import dev.kagami.telemetry.collector.NotificationAnalyzer
 import dev.kagami.telemetry.collector.ScrollBehaviorAnalyzer
 import dev.kagami.telemetry.collector.TelemetrySyncCoordinator
 import dev.kagami.telemetry.data.db.DayTimelineEventRow
@@ -28,6 +36,7 @@ import dev.kagami.telemetry.data.db.PackageEntity
 import dev.kagami.telemetry.data.db.SyncSource
 import dev.kagami.telemetry.data.db.SyncStateEntity
 import dev.kagami.telemetry.data.music.FavoriteTracksStore
+import dev.kagami.telemetry.data.net.DailyNetworkTraffic
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.DaySummarySnapshot
 import dev.kagami.telemetry.data.repo.TelemetryRepository
@@ -47,18 +56,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -67,6 +81,45 @@ data class DayExtraTelemetry(
     val notificationPulses: Int = 0,
     val firstAppLabel: String? = null,
     val lastAppLabel: String? = null
+)
+
+@Immutable
+data class DayTimelineHour(
+    val hour: Int,
+    val phoneMs: Long = 0L,
+    val pcMs: Long = 0L,
+    val overlapMs: Long = 0L,
+    val inSleepWindow: Boolean = false,
+    val unlocks: Int = 0,
+    val steps: Int = 0,
+    val placeLabel: String? = null,
+    val placeCategory: String? = null,
+    val isTrip: Boolean = false,
+    val mediaMs: Long = 0L,
+    val mediaTracksCount: Int = 0,
+    val topTrackTitle: String? = null,
+    val topTrackArtist: String? = null,
+    val topAppLabel: String? = null
+)
+
+private val EMPTY_NOTIFICATION_SUMMARY = DailyNotificationSummary(
+    totalReceived = 0,
+    totalOpenedWithin60s = 0,
+    hourlyDensity = List(24) { 0 },
+    topApps = emptyList(),
+    byPackage = emptyMap()
+)
+
+private val EMPTY_CHARGING_SUMMARY = DailyChargingSummary(
+    sessions = emptyList(),
+    totalChargeMs = 0L,
+    currentSotSinceUnplugMs = 0L,
+    lastUnplugMs = null,
+    isCurrentlyCharging = false,
+    currentBatteryPct = null,
+    peakChargeWatts = null,
+    peakTempC = null,
+    batteryHealthLabel = null
 )
 
 data class HomeUiState(
@@ -78,6 +131,10 @@ data class HomeUiState(
     val dualScreenSplit: DualScreenDaySplit? = null,
     val extraTelemetry: DayExtraTelemetry = DayExtraTelemetry(),
     val dayEnvironment: DayEnvironmentSummary = DayEnvironmentSummary(),
+    val dayNetworkTraffic: DailyNetworkTraffic? = null,
+    val dayNotifications: DailyNotificationSummary = EMPTY_NOTIFICATION_SUMMARY,
+    val dayCharging: DailyChargingSummary = EMPTY_CHARGING_SUMMARY,
+    val dayTimeline: List<DayTimelineHour> = emptyList(),
     val appCategories: Map<String, AppCategory> = emptyMap(),
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     val scrollWatchlistPackages: Set<String> = emptySet(),
@@ -105,6 +162,7 @@ class HomeViewModel(
     private val geoCollector: GeoLocationCollector
 ) : ViewModel() {
 
+    private val kagamiApp: KagamiApplication? = appContext as? KagamiApplication
     private var pinnedTodayDate: LocalDate = LocalDate.now()
     private val selectedDateFlow = MutableStateFlow(pinnedTodayDate)
     private val permissionsFlow = MutableStateFlow(PermissionInspector.audit(appContext))
@@ -121,6 +179,21 @@ class HomeViewModel(
     private val baselineFlow = selectedDateFlow.flatMapLatest { date ->
         repository.observeBaselineComparison(date)
     }
+
+    private val chargingLookbackFlow: Flow<List<DayTimelineEventRow>> = selectedDateFlow.flatMapLatest { date ->
+        val eventDao = kagamiApp?.database?.eventDao()
+        if (eventDao == null) {
+            flowOf(emptyList())
+        } else {
+            val zoneId = ZoneId.systemDefault()
+            val dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val dayEndMs = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+            eventDao.observeTimelineEventsInRange(dayStartMs - 12L * 3_600_000L, dayEndMs)
+        }
+    }
+
+    private val networkTrafficFlow: StateFlow<Map<String, DailyNetworkTraffic>> =
+        kagamiApp?.networkTrafficStore?.dailyTraffic ?: MutableStateFlow(emptyMap())
 
     // Coarse-grained live media flow: avoids recomposing the entire Today screen on every tick
     // while still capturing active playback for real-time YouTube watch/browse classification.
@@ -168,9 +241,11 @@ class HomeViewModel(
 
     private val externalContextFlow = combine(
         pcActivityStore.payload,
-        geoBundleFlow
-    ) { pcPayload, geo ->
-        pcPayload to geo
+        geoBundleFlow,
+        networkTrafficFlow,
+        chargingLookbackFlow
+    ) { pcPayload, geo, trafficMap, chargingLookback ->
+        ExternalContextBundle(pcPayload, geo, trafficMap, chargingLookback)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -179,7 +254,9 @@ class HomeViewModel(
         prefsStore.settings,
         stableLiveMediaFlow,
         externalContextFlow
-    ) { bundle, chrome, settings, stableLive, (pcPayload, geoBundle) ->
+    ) { bundle, chrome, settings, stableLive, ext ->
+        val pcPayload = ext.pcPayload
+        val geoBundle = ext.geoBundle
         val today = LocalDate.now()
         val isToday = chrome.date == today
         val rawSummary = bundle.day
@@ -275,6 +352,30 @@ class HomeViewModel(
             GeoDayOverview()
         }
 
+        val dayNetworkTraffic = ext.dailyTrafficMap[chrome.date.toString()]
+        val dayNotifications = NotificationAnalyzer.analyze(
+            dayRows = summary.dayRows,
+            dayStartMs = summary.dayStartMs,
+            dayEndMs = summary.dayEndMs,
+            labelResolver = { pkg -> pkgLabels[pkg] ?: pkg.substringAfterLast('.') }
+        )
+        val chargingRows = if (ext.chargingLookbackRows.isNotEmpty()) {
+            ext.chargingLookbackRows
+        } else {
+            summary.dayRows
+        }
+        val dayCharging = ChargingSessionAnalyzer.analyze(
+            rows = chargingRows,
+            dayStartMs = summary.dayStartMs,
+            dayEndMs = summary.dayEndMs
+        )
+        val dayTimeline = buildDayTimeline(
+            summary = summary,
+            effectiveDayRows = effectiveDayRows,
+            dualSplit = dualSplit,
+            geoOverview = geoOverview
+        )
+
         HomeUiState(
             selectedDate = chrome.date,
             isToday = isToday,
@@ -284,6 +385,10 @@ class HomeViewModel(
             dualScreenSplit = dualSplit,
             extraTelemetry = extra,
             dayEnvironment = dayEnvironment,
+            dayNetworkTraffic = dayNetworkTraffic,
+            dayNotifications = dayNotifications,
+            dayCharging = dayCharging,
+            dayTimeline = dayTimeline,
             appCategories = appCategories,
             categoryBreakdown = categoryBreakdown,
             scrollWatchlistPackages = settings.scrollWatchlistPackages,
@@ -416,6 +521,149 @@ class HomeViewModel(
         )
     }
 
+    private fun buildDayTimeline(
+        summary: DaySummarySnapshot,
+        effectiveDayRows: List<DayTimelineEventRow>,
+        dualSplit: DualScreenDaySplit,
+        geoOverview: GeoDayOverview
+    ): List<DayTimelineHour> {
+        val zoneId = ZoneId.systemDefault()
+        val dayStartMs = summary.dayStartMs
+        val dayEndMs = summary.dayEndMs
+        val effectiveEndMs = minOf(dayEndMs, System.currentTimeMillis()).coerceAtLeast(dayStartMs)
+
+        // 1. Parse k=70 zone transitions and k=71 trips
+        val transitions = summary.dayRows
+            .asSequence()
+            .filter { it.kind == EventKind.ZONE_TRANSITION && it.tsMs < effectiveEndMs }
+            .mapNotNull { row -> GeoDayAnalytics.parseTransitionMeta(row.metaJson)?.let { row.tsMs to it } }
+            .sortedBy { it.first }
+            .toList()
+
+        val tripIntervals = ArrayList<Pair<Long, Long>>()
+        for (trip in geoOverview.trips) {
+            tripIntervals.add(trip.startMs to trip.endMs)
+        }
+        for (row in summary.dayRows) {
+            if (row.kind == EventKind.TRIP_SUMMARY) {
+                GeoDayAnalytics.parseTripMeta(row.metaJson)?.let { meta ->
+                    tripIntervals.add(meta.startMs to meta.endMs)
+                }
+            }
+        }
+
+        // Compute dominant place per hour from zone transitions
+        val hourPlaceLabel = arrayOfNulls<String>(24)
+        val hourPlaceCat = arrayOfNulls<String>(24)
+        if (transitions.isNotEmpty()) {
+            // Build contiguous zone intervals [start, end, label, category]
+            data class ZoneSpan(val startMs: Long, val endMs: Long, val label: String, val category: String)
+            val spans = ArrayList<ZoneSpan>()
+            var curLabel: String? = null
+            var curCat: String? = null
+            var curStart = dayStartMs
+            for ((ts, meta) in transitions) {
+                if (ts <= dayStartMs) {
+                    curLabel = meta.label.ifBlank { meta.zoneId }
+                    curCat = meta.category
+                    curStart = dayStartMs
+                    continue
+                }
+                if (curLabel != null && curCat != null && ts > curStart) {
+                    spans.add(ZoneSpan(curStart, ts, curLabel, curCat))
+                }
+                curLabel = meta.label.ifBlank { meta.zoneId }
+                curCat = meta.category
+                curStart = ts
+            }
+            if (curLabel != null && curCat != null && effectiveEndMs > curStart) {
+                spans.add(ZoneSpan(curStart, effectiveEndMs, curLabel, curCat))
+            }
+
+            for (h in 0 until 24) {
+                val hStart = dayStartMs + h * 3_600_000L
+                val hEnd = hStart + 3_600_000L
+                var bestDur = 0L
+                var bestLabel: String? = null
+                var bestCat: String? = null
+                for (span in spans) {
+                    if (span.category == "outside") continue
+                    val overlap = (minOf(span.endMs, hEnd) - maxOf(span.startMs, hStart)).coerceAtLeast(0L)
+                    if (overlap > bestDur) {
+                        bestDur = overlap
+                        bestLabel = span.label
+                        bestCat = span.category
+                    }
+                }
+                hourPlaceLabel[h] = bestLabel
+                hourPlaceCat[h] = bestCat
+            }
+        }
+
+        // 2. Parse k=60 media sessions per hour
+        data class TrackAcc(val title: String?, val artist: String?, var playedMs: Long)
+        val mediaMsByHour = LongArray(24)
+        val tracksByHour = Array(24) { LinkedHashMap<String, TrackAcc>() }
+        for (row in effectiveDayRows) {
+            if (row.kind != EventKind.MEDIA_SESSION) continue
+            if (row.tsMs !in dayStartMs until dayEndMs) continue
+            val played = (row.valInt ?: 0L).coerceAtLeast(0L)
+            if (played <= 0L) continue
+            val meta = MediaSessionAccumulator.parseMeta(row.metaJson)
+            if (MediaNoiseFilter.isNonMusicVoiceOrCall(row.pkgName, meta?.artist, meta?.title, meta?.album)) continue
+            if (MediaContentClassifier.isVideo(
+                    pkgName = row.pkgName,
+                    artist = meta?.artist,
+                    title = meta?.title,
+                    album = meta?.album,
+                    trackDurMs = meta?.trackDurMs,
+                    appLabel = null
+                )
+            ) continue
+            val hour = Instant.ofEpochMilli(row.tsMs).atZone(zoneId).hour.coerceIn(0, 23)
+            mediaMsByHour[hour] += played
+            val key = "${meta?.artist.orEmpty().lowercase(Locale.ROOT)}|${meta?.title.orEmpty().lowercase(Locale.ROOT)}"
+            val map = tracksByHour[hour]
+            val acc = map.getOrPut(key) { TrackAcc(meta?.title, meta?.artist, 0L) }
+            acc.playedMs += played
+        }
+
+        val rhythm = summary.hourlyRhythm
+        return (0 until 24).map { h ->
+            val bucket = rhythm.getOrNull(h)
+            val hStart = dayStartMs + h * 3_600_000L
+            val hEnd = hStart + 3_600_000L
+            val isTrip = tripIntervals.any { (s, e) -> e > hStart && s < hEnd }
+            val tracks = tracksByHour[h]
+            val topTrack = tracks.values.maxByOrNull { it.playedMs }
+            val fallbackTrack = bucket?.topTrack
+            val effectiveMediaMs = maxOf(mediaMsByHour[h], bucket?.mediaMs ?: 0L)
+            val trackCount = when {
+                tracks.isNotEmpty() -> tracks.size
+                fallbackTrack != null -> 1
+                else -> 0
+            }
+
+            DayTimelineHour(
+                hour = h,
+                phoneMs = bucket?.activeMs ?: 0L,
+                pcMs = dualSplit.pcHourlyMs.getOrElse(h) { 0L },
+                overlapMs = dualSplit.overlapHourlyMs.getOrElse(h) { 0L },
+                inSleepWindow = bucket?.inSleepWindow ?: false,
+                unlocks = bucket?.unlocks ?: 0,
+                steps = bucket?.steps ?: 0,
+                placeLabel = hourPlaceLabel[h],
+                placeCategory = hourPlaceCat[h],
+                isTrip = isTrip,
+                mediaMs = effectiveMediaMs,
+                mediaTracksCount = trackCount,
+                topTrackTitle = topTrack?.title ?: fallbackTrack?.title,
+                topTrackArtist = topTrack?.artist ?: fallbackTrack?.artist,
+                topAppLabel = bucket?.topApps?.firstOrNull()?.label?.lowercase(Locale.getDefault())
+            )
+        }
+    }
+
     private fun computeExtraTelemetry(
         dayRows: List<DayTimelineEventRow>,
         pkgLabels: Map<String, String>
@@ -525,4 +773,11 @@ private data class GeoHomeBundle(
     val zones: List<GeoZone>,
     val trips: List<dev.kagami.telemetry.geo.StoredGeoTrip>,
     val live: GeoLiveStatus
+)
+
+private data class ExternalContextBundle(
+    val pcPayload: dev.kagami.telemetry.sync.PcActivityPayload?,
+    val geoBundle: GeoHomeBundle,
+    val dailyTrafficMap: Map<String, DailyNetworkTraffic>,
+    val chargingLookbackRows: List<DayTimelineEventRow>
 )

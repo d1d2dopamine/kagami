@@ -602,7 +602,7 @@ fun KagamiKeyValueRow(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
+            modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(KagamiSpace.md))
         Text(
@@ -613,9 +613,9 @@ fun KagamiKeyValueRow(
             ),
             color = valueColor,
             textAlign = TextAlign.End,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -728,14 +728,14 @@ object TelemetryFormatters {
             hours > 0L -> "${hours} ч"
             else -> "${mins} м"
         }
-        return "$sign$body к ср."
+        return "$sign$body к обычному"
     }
 
     fun formatDeltaSteps(deltaSteps: Int): String? {
         val abs = kotlin.math.abs(deltaSteps)
         if (abs < 200) return null
         val sign = if (deltaSteps > 0) "+" else "−"
-        return "$sign${formatCount(abs)} к ср."
+        return "$sign${formatCount(abs)} к обычному"
     }
 
     /**

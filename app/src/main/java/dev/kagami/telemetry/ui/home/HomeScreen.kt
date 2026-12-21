@@ -2,7 +2,6 @@ package dev.kagami.telemetry.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,22 +39,22 @@ import androidx.compose.ui.unit.sp
 import dev.kagami.telemetry.collector.AppCategory
 import dev.kagami.telemetry.collector.AppDayDeepDive
 import dev.kagami.telemetry.collector.CategoryBreakdownRow
-import dev.kagami.telemetry.collector.DailyScrollSummary
+import dev.kagami.telemetry.collector.DailyChargingSummary
+import dev.kagami.telemetry.collector.DailyNotificationSummary
 import dev.kagami.telemetry.collector.VideoPlaybackBreakdown
 import dev.kagami.telemetry.data.db.AppDurationRow
 import dev.kagami.telemetry.data.export.SmartMediaTrackSummary
+import dev.kagami.telemetry.data.net.DailyNetworkTraffic
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
 import dev.kagami.telemetry.ui.components.AppDeepDiveSheet
 import dev.kagami.telemetry.ui.components.DayEnvironmentSheet
-import dev.kagami.telemetry.ui.components.DayRhythmStrip
+import dev.kagami.telemetry.ui.components.DayTimelineCard
 import dev.kagami.telemetry.ui.components.DeviceStatusIconStrip
 import dev.kagami.telemetry.ui.components.DualScreenSplitCard
 import dev.kagami.telemetry.ui.components.GeoPlacesAndRoutesCard
 import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
-import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
-import dev.kagami.telemetry.ui.components.KagamiHairline
 import dev.kagami.telemetry.ui.components.KagamiListDivider
 import dev.kagami.telemetry.ui.components.KagamiMirrorCard
 import dev.kagami.telemetry.ui.components.KagamiPeriodNavigator
@@ -68,6 +67,7 @@ import dev.kagami.telemetry.ui.components.KagamiWell
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import dev.kagami.telemetry.ui.components.TrackCoverArt
+import dev.kagami.telemetry.ui.components.formatTrafficBytesRu
 import dev.kagami.telemetry.ui.components.kagamiTactileClick
 import dev.kagami.telemetry.ui.theme.KagamiSpace
 import dev.kagami.telemetry.ui.theme.LocalKagamiColors
@@ -112,16 +112,14 @@ fun HomeScreen(
         onRefresh = onCollectNow,
         modifier = modifier.fillMaxSize()
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            KagamiAuraHeaderBackdrop()
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    horizontal = KagamiSpace.edge,
-                    vertical = KagamiSpace.lg
-                ),
-                verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-            ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                horizontal = KagamiSpace.edge,
+                vertical = KagamiSpace.lg
+            ),
+            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
             // 1. Unified Kagami header (exact same size & baseline across all 4 tabs; zero greeting slop)
             item(key = "header") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
@@ -212,34 +210,13 @@ fun HomeScreen(
                         } else null
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (state.isToday) "экран сегодня" else "экран за день",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        if (baselineHint != null) {
-                            val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
-                            val isCalmLower = !state.isToday && deltaMs < -10L * 60_000L
-                            Text(
-                                text = baselineHint,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = PlexMonoFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = if (isCalmLower) colors.ok else colors.muted,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Text(
+                        text = if (state.isToday) "экран сегодня" else "экран за день",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
 
                     Spacer(Modifier.height(2.dp))
 
@@ -250,6 +227,23 @@ fun HomeScreen(
                         maxLines = 1,
                         softWrap = false
                     )
+
+                    if (baselineHint != null) {
+                        val deltaMs = state.baseline?.screenTimeDeltaMs(currentScreenMs) ?: 0L
+                        val isCalmLower = !state.isToday && deltaMs < -10L * 60_000L
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = baselineHint,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMonoFamily,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (isCalmLower) colors.ok else colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     val sleep = attention?.sleepEstimate
                     if (sleep != null) {
@@ -310,21 +304,21 @@ fun HomeScreen(
                     ) {
                         QuietFigure(
                             value = TelemetryFormatters.formatCount(attention?.unlockCount ?: 0),
-                            label = "входы",
+                            label = "разблокировки",
                             modifier = Modifier.weight(1f)
                         )
                         QuietFigure(
                             value = if ((attention?.avgSessionMs ?: 0L) > 0L) {
                                 TelemetryFormatters.formatDurationCompact(attention?.avgSessionMs ?: 0L)
                             } else "—",
-                            label = "сессия",
+                            label = "ср. заход",
                             modifier = Modifier.weight(1f)
                         )
                         QuietFigure(
                             value = if ((attention?.switchesPerHour ?: 0.0) > 0.0) {
                                 "${attention?.switchesPerHour}"
                             } else "0",
-                            label = "смены/ч",
+                            label = "перекл./ч",
                             modifier = Modifier.weight(1f)
                         )
                         QuietFigure(
@@ -333,59 +327,17 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-
-                    // Expanded passive telemetry strip — tap to open DayEnvironmentSheet ("среда и железо дня")
-                    val env = state.dayEnvironment
-                    val sensorBits = buildList {
-                        env.latestMediaVolPct?.let { add("звук $it%") }
-                        (env.latestLux ?: env.avgLux)?.let { add("$it lux") }
-                        (env.peakChargeWatts ?: env.avgDischargeWatts)?.let {
-                            add(String.format(Locale.US, "%.1f Вт", it))
-                        }
-                        if (env.totalTrafficMb > 0) add("${env.totalTrafficMb} МБ")
-                        if (env.landscapeMinutes > 0) add("горизонт ${env.landscapeMinutes}м")
-                        if (env.notificationPulses > 0) add("${env.notificationPulses} увед.")
-                    }
-                    if (env.hasAnyData && sensorBits.isNotEmpty()) {
-                        Spacer(Modifier.height(KagamiSpace.md))
-                        KagamiHairline()
-                        Spacer(Modifier.height(KagamiSpace.xs))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(kagamiCompactShape())
-                                .clickable { showEnvironmentSheet = true }
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FlowRow(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                sensorBits.take(4).forEach { bit ->
-                                    Text(
-                                        text = bit,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = PlexMonoFamily,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = colors.muted,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(KagamiSpace.xs))
-                            KagamiGlyphIcon(
-                                glyph = KagamiGlyph.CHEVRON_RIGHT,
-                                color = colors.muted,
-                                size = 15.dp
-                            )
-                        }
-                    }
                 }
+            }
+
+            // 2a. Clean 3-column summary card (notifications, battery/SOT, traffic) -> opens DayEnvironmentSheet
+            item(key = "day_signals_strip") {
+                DaySignalsStrip(
+                    notifications = state.dayNotifications,
+                    charging = state.dayCharging,
+                    traffic = state.dayNetworkTraffic,
+                    onClick = { showEnvironmentSheet = true }
+                )
             }
 
             // 2b. PC vs Phone + Simultaneous dual-screen split (appears automatically after hitaru LAN sync)
@@ -396,22 +348,12 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Quiet opt-in scroll line (neutral numbers only, hidden by default)
-            val dayScroll = state.dayScrollSummary
-            if (scrollTrackingEnabled && dayScroll != null && dayScroll.browseTotalMs > 0L) {
-                item(key = "day_scroll_summary") {
-                    QuietScrollSummaryRow(scroll = dayScroll)
-                }
-            }
-
-            // 4. Scrubbable 24-hour rhythm mirror with PC layer + fixed-height hour inspector
+            // 4. Unified interactive scrubbable 24-hour day timeline
             item(key = "day_rhythm") {
-                DayRhythmStrip(
-                    buckets = summary?.hourlyRhythm.orEmpty(),
-                    isToday = state.isToday,
+                DayTimelineCard(
                     dateKey = state.selectedDate.toString(),
-                    pcHourlyMs = state.dualScreenSplit?.pcHourlyMs.orEmpty(),
-                    overlapHourlyMs = state.dualScreenSplit?.overlapHourlyMs.orEmpty()
+                    hours = state.dayTimeline,
+                    recordingMode = recordingMode
                 )
             }
 
@@ -519,22 +461,32 @@ fun HomeScreen(
                 Spacer(Modifier.height(KagamiSpace.lg))
             }
         }
-        }
     }
 
     inspectedApp?.let { deepDive ->
+        val appTraffic = state.dayNetworkTraffic?.apps?.firstOrNull { it.pkgName == deepDive.pkgName }
+        val appNotifs = state.dayNotifications.byPackage[deepDive.pkgName]
         AppDeepDiveSheet(
             deepDive = deepDive,
             inWatchlist = deepDive.pkgName in state.scrollWatchlistPackages,
             onToggleWatchlist = { onToggleScrollWatchlist(deepDive.pkgName) },
-            onDismiss = { inspectedApp = null }
+            onDismiss = { inspectedApp = null },
+            traffic = appTraffic,
+            notifications = appNotifs
         )
     }
 
     if (showEnvironmentSheet) {
+        val pkgLabels = remember(summary?.topApps) {
+            summary?.topApps?.associate { it.pkgName to (it.label ?: it.pkgName) }.orEmpty()
+        }
         DayEnvironmentSheet(
             env = state.dayEnvironment,
-            onDismiss = { showEnvironmentSheet = false }
+            onDismiss = { showEnvironmentSheet = false },
+            charging = state.dayCharging,
+            network = state.dayNetworkTraffic,
+            notifications = state.dayNotifications,
+            pkgLabels = pkgLabels
         )
     }
 
@@ -686,51 +638,116 @@ private fun TodayMediaShelf(
 }
 
 @Composable
-private fun QuietScrollSummaryRow(scroll: DailyScrollSummary) {
+private fun DaySignalsStrip(
+    notifications: DailyNotificationSummary,
+    charging: DailyChargingSummary,
+    traffic: DailyNetworkTraffic?,
+    onClick: () -> Unit
+) {
     val colors = LocalKagamiColors.current
-    val perAppText = scroll.perApp
-        .filter { it.browseMs > 0L }
-        .take(3)
-        .joinToString(", ") { app ->
-            "${app.label.lowercase(Locale.getDefault())} ${TelemetryFormatters.formatDurationCompact(app.browseMs)}"
-        }
-    Column(
+    val notifValue = "${notifications.totalReceived}"
+    val notifSub = if (notifications.totalReceived > 0) {
+        "откр. ${(notifications.conversionRate * 100f).toInt()}%"
+    } else {
+        "0 за день"
+    }
+
+    val batteryValue = when {
+        charging.currentSotSinceUnplugMs > 0L ->
+            TelemetryFormatters.formatDurationCompact(charging.currentSotSinceUnplugMs)
+        charging.totalChargeMs > 0L ->
+            TelemetryFormatters.formatDurationCompact(charging.totalChargeMs)
+        else -> "—"
+    }
+    val batterySub = when {
+        charging.currentSotSinceUnplugMs > 0L -> "от батареи"
+        charging.totalChargeMs > 0L -> "зарядка"
+        else -> "батарея"
+    }
+
+    val hasTraffic = traffic != null && traffic.totalBytes > 0L
+    val trafficValue = if (hasTraffic && traffic != null) {
+        formatTrafficBytesRu(traffic.totalBytes)
+    } else {
+        "—"
+    }
+    val trafficSub = if (hasTraffic) "Wi-Fi · сеть" else "трафик"
+
+    KagamiMirrorCard(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KagamiSpace.xs),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .clip(kagamiCompactShape())
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "скролл",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.muted,
-                maxLines = 1,
-                softWrap = false
+            SignalColumn(
+                title = "уведомления",
+                value = notifValue,
+                subtitle = notifSub,
+                modifier = Modifier.weight(1f)
             )
-            Text(
-                text = TelemetryFormatters.formatDurationCompact(scroll.browseTotalMs),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = PlexMonoFamily,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = colors.ink,
-                maxLines = 1,
-                softWrap = false
+            SignalColumn(
+                title = "батарея",
+                value = batteryValue,
+                subtitle = batterySub,
+                modifier = Modifier.weight(1f)
             )
-        }
-        if (perAppText.isNotEmpty()) {
-            Text(
-                text = perAppText,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.faint,
-                maxLines = 2
+            SignalColumn(
+                title = "трафик",
+                value = trafficValue,
+                subtitle = trafficSub,
+                modifier = Modifier.weight(1f)
             )
         }
+    }
+}
+
+@Composable
+private fun SignalColumn(
+    title: String,
+    value: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalKagamiColors.current
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.muted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.5.sp,
+                fontFamily = PlexMonoFamily,
+                fontFeatureSettings = "tnum"
+            ),
+            color = colors.ink,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = PlexMonoFamily,
+                fontFeatureSettings = "tnum"
+            ),
+            color = colors.faint,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -754,28 +771,13 @@ private fun AppsUsageSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "приложения",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.ink,
-                maxLines = 1,
-                softWrap = false
-            )
-            if (filteredApps.isNotEmpty()) {
-                Text(
-                    text = "${filteredApps.size}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = colors.faint,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+        Text(
+            text = "приложения",
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.ink,
+            maxLines = 1,
+            softWrap = false
+        )
 
         // Clean category filter shelf (games, video, browser, messenger, tools, etc.)
         if (categoryBreakdown.size >= 2) {
@@ -994,8 +996,7 @@ private fun QuickMoodPanel(
                 Box(
                     modifier = Modifier
                         .clip(shape)
-                        .background(if (active) colors.accent.copy(alpha = 0.22f) else colors.background)
-                        .border(1.dp, if (active) colors.accent else colors.line.copy(alpha = 0.5f), shape)
+                        .background(if (active) colors.accent.copy(alpha = 0.16f) else colors.panelRaised)
                         .clickable {
                             selectedTags = if (active) selectedTags - tag else selectedTags + tag
                         }

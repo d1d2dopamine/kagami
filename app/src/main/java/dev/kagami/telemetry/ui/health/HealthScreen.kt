@@ -3,7 +3,6 @@ package dev.kagami.telemetry.ui.health
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +44,6 @@ import dev.kagami.telemetry.geo.FrequentRouteClusterer
 import dev.kagami.telemetry.geo.GeoCategory
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
 import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
-import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.RememberPlaceSheet
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
@@ -151,16 +149,14 @@ fun HealthScreen(
         return
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        KagamiAuraHeaderBackdrop()
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = KagamiSpace.edge,
-                vertical = KagamiSpace.lg
-            ),
-            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-        ) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            horizontal = KagamiSpace.edge,
+            vertical = KagamiSpace.lg
+        ),
+        verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+    ) {
         // 1. Unified Kagami header (clean, zero "сбор активен" status slop)
         item(key = "header") {
             KagamiScreenHeader(title = "система")
@@ -277,7 +273,7 @@ fun HealthScreen(
                 KagamiListDivider(verticalPadding = 2.dp)
 
                 ToggleSettingRow(
-                    title = "Учёт скролла и витрин",
+                    title = "Ленты и долгий просмотр",
                     subtitle = if (settings.scrollTrackingEnabled) {
                         "${settings.scrollWatchlistPackages.size} приложений, порог ${settings.scrollLongSessionThresholdMin} мин"
                     } else {
@@ -320,7 +316,7 @@ fun HealthScreen(
                     "vespian не установлен"
                 }
                 ToggleSettingRow(
-                    title = "Мост Vespian",
+                    title = "Синхронизация сна (Vespian)",
                     subtitle = vespianSub,
                     checked = settings.vespianBridgeEnabled,
                     onCheckedChange = onSetVespianBridgeEnabled
@@ -728,8 +724,8 @@ fun HealthScreen(
                     )
                     KagamiListDivider(verticalPadding = 0.dp)
                     KagamiKeyValueRow(
-                        label = "чекпоинт",
-                        value = "#${lan.lastSyncedEventId} (${lan.lastSyncStatus})"
+                        label = "статус обмена",
+                        value = "синхронизировано #${lan.lastSyncedEventId} (${lan.lastSyncStatus})"
                     )
                     if (lan.lastSyncAtMs > 0L) {
                         KagamiListDivider(verticalPadding = 0.dp)
@@ -1015,7 +1011,6 @@ fun HealthScreen(
         item(key = "bottom_pad") {
             Spacer(Modifier.height(KagamiSpace.lg))
         }
-        }
     }
 
     if (showRememberPlaceSheet) {
@@ -1163,7 +1158,7 @@ private fun SystemDetailsScreen(
             item(key = "scheduler_diag") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                     KagamiSectionHeader(
-                        title = "планировщик и sync_state"
+                        title = "Фоновый сбор"
                     )
                     TechnicalDiagnosticsPanel(
                         report = state.backgroundHealth,
@@ -1290,12 +1285,7 @@ private fun ScrollWatchlistConfigPanel(
                 Row(
                     modifier = Modifier
                         .clip(shape)
-                        .background(if (selected) colors.accent.copy(alpha = 0.18f) else colors.background)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) colors.accent else colors.line.copy(alpha = 0.5f),
-                            shape = shape
-                        )
+                        .background(if (selected) colors.accent.copy(alpha = 0.18f) else colors.panelRaised)
                         .clickable { onTogglePackage(pkgName) }
                         .padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1439,7 +1429,7 @@ private fun TechnicalDiagnosticsPanel(
             KagamiListDivider(verticalPadding = KagamiSpace.md)
 
             Text(
-                text = "JobScheduler (${report.pendingJobs.size})",
+                text = "Фоновые задачи (${report.pendingJobs.size})",
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.ink,
                 maxLines = 1,
@@ -1463,7 +1453,7 @@ private fun TechnicalDiagnosticsPanel(
         if (syncStates.isNotEmpty()) {
             KagamiListDivider(verticalPadding = KagamiSpace.md)
             Text(
-                text = "sync_state",
+                text = "Состояние источников",
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.ink,
                 maxLines = 1,

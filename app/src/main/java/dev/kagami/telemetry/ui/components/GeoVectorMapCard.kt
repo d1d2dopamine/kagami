@@ -498,7 +498,7 @@ fun GeoVectorMapSheet(
                         color = colors.muted
                     )
                     Text(
-                        text = "100% оффлайн",
+                        text = "оффлайн-карта",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.faint
                     )
@@ -753,7 +753,7 @@ fun RememberPlaceSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "радиус хитбокса",
+                        text = "радиус зоны",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted
                     )

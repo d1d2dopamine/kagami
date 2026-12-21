@@ -21,6 +21,7 @@ import dev.kagami.telemetry.data.db.PackageEntity
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.RawTelemetryEvent
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.geo.GeoTripTrackStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -164,7 +165,8 @@ class BackupTransferManager(
     private val repository: TelemetryRepository,
     private val archiver: ColdArchiver,
     private val vespianBridge: VespianBridgeClient? = null,
-    private val prefsStore: KagamiPrefsStore? = null
+    private val prefsStore: KagamiPrefsStore? = null,
+    private val geoTripTrackStore: GeoTripTrackStore? = null
 ) {
     private val packageDao = database.packageDao()
     private val eventDao = database.eventDao()
@@ -338,6 +340,7 @@ class BackupTransferManager(
         // Stream hot events in bounded pages to avoid OOM on large 90-day databases,
         // while collecting only MEDIA_SESSION rows for media_tracks.jsonl and exact timestamp bounds.
         val hotEventsTmp = File.createTempFile("kagami_hot_events_", ".jsonl.gz", context.cacheDir)
+        val tripsGeoTmp = File.createTempFile("kagami_trips_geo_", ".jsonl.gz", context.cacheDir)
         try {
             var hotEventCount = 0
             var minHotTs: Long? = null
@@ -381,6 +384,12 @@ class BackupTransferManager(
             val mediaTracksBytes = MediaTrackExporter.encodeJsonlBytes(mediaTracks)
 
             val vespianBytes = vespianBridge?.readCachedPayloadJson()?.toByteArray(Charsets.UTF_8)
+            val includeGeoTracks = uiSettings?.exportGeoTracksEnabled == true && geoTripTrackStore != null
+            val exportedTripsCount = if (includeGeoTracks) {
+                geoTripTrackStore!!.writeTripsGzip(tripsGeoTmp)
+            } else {
+                0
+            }
 
             val fileSha256 = linkedMapOf<String, String>()
             fileSha256[ENTRY_PACKAGES] = sha256Hex(packagesBytes)
@@ -389,6 +398,9 @@ class BackupTransferManager(
             fileSha256[ENTRY_MOOD_TAGS] = sha256Hex(moodBytes)
             fileSha256[ENTRY_MEDIA_TRACKS] = sha256Hex(mediaTracksBytes)
             fileSha256[ENTRY_HOT_EVENTS] = sha256Hex(hotEventsTmp)
+            if (exportedTripsCount > 0 && tripsGeoTmp.length() > 0L) {
+                fileSha256[ENTRY_TRIPS_GEO] = sha256Hex(tripsGeoTmp)
+            }
             if (vespianBytes != null) {
                 fileSha256[ENTRY_VESPIAN_SLEEP] = sha256Hex(vespianBytes)
             }
@@ -433,6 +445,9 @@ class BackupTransferManager(
                 writeZipBytesEntry(zos, ENTRY_VESPIAN_SLEEP, vespianBytes)
             }
             writeStoredZipFileEntry(zos, ENTRY_HOT_EVENTS, hotEventsTmp)
+            if (exportedTripsCount > 0 && tripsGeoTmp.length() > 0L) {
+                writeStoredZipFileEntry(zos, ENTRY_TRIPS_GEO, tripsGeoTmp)
+            }
 
             for (archiveFile in archiveFiles) {
                 writeStoredZipFileEntry(zos, "$ENTRY_ARCHIVE_PREFIX${archiveFile.name}", archiveFile)
@@ -456,6 +471,9 @@ class BackupTransferManager(
             if (hotEventsTmp.exists()) {
                 hotEventsTmp.delete()
             }
+            if (tripsGeoTmp.exists()) {
+                tripsGeoTmp.delete()
+            }
         }
     }
 
@@ -468,6 +486,7 @@ class BackupTransferManager(
             var hourlyDtos: List<ExportHourlySummaryDto> = emptyList()
             var moodDtos: List<ExportMoodTagDto> = emptyList()
             var hotEventsFile: File? = null
+            var tripsGeoFile: File? = null
             val stagedArchives = ArrayList<StagedArchive>()
             val actualChecksums = HashMap<String, String>()
 
@@ -559,6 +578,14 @@ class BackupTransferManager(
                         totalBytesRead += written
                         actualChecksums[name] = sha
                         hotEventsFile = target
+                    }
+
+                    name == ENTRY_TRIPS_GEO -> {
+                        val target = File(stagingDir, "trips_geo.jsonl.gz")
+                        val (written, sha) = copyEntryToFileBounded(zis, target, MAX_GZIP_ENTRY_BYTES, totalBytesRead)
+                        totalBytesRead += written
+                        actualChecksums[name] = sha
+                        tripsGeoFile = target
                     }
 
                     ARCHIVE_ENTRY_REGEX.matches(name) -> {
@@ -770,6 +797,10 @@ class BackupTransferManager(
 
             if (importedEvents > 0) {
                 runCatching { SummaryAggregator(database).rebuildAllDaysFromEvents() }
+            }
+            val stagedTripsGeo = tripsGeoFile
+            if (stagedTripsGeo != null && stagedTripsGeo.length() > 0L) {
+                runCatching { geoTripTrackStore?.importTripsGzip(stagedTripsGeo) }
             }
 
             ImportResult(
@@ -1085,6 +1116,7 @@ class BackupTransferManager(
         private const val ENTRY_MOOD_TAGS = "mood_tags.jsonl"
         private const val ENTRY_MEDIA_TRACKS = "media_tracks.jsonl"
         private const val ENTRY_HOT_EVENTS = "hot_events.jsonl.gz"
+        private const val ENTRY_TRIPS_GEO = "trips_geo.jsonl.gz"
         private const val ENTRY_ARCHIVE_PREFIX = "archive/"
 
         private val ARCHIVE_ENTRY_REGEX = Regex("""^archive/events_\d{4}-\d{2}\.jsonl\.gz$""")

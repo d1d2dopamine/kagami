@@ -33,6 +33,13 @@ import dev.kagami.telemetry.data.repo.DaySummarySnapshot
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.diagnostics.PermissionAudit
 import dev.kagami.telemetry.diagnostics.PermissionInspector
+import dev.kagami.telemetry.geo.GeoDayAnalytics
+import dev.kagami.telemetry.geo.GeoDayOverview
+import dev.kagami.telemetry.geo.GeoLiveStatus
+import dev.kagami.telemetry.geo.GeoLocationCollector
+import dev.kagami.telemetry.geo.GeoTripTrackStore
+import dev.kagami.telemetry.geo.GeoZone
+import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.sync.DualScreenAnalyzer
 import dev.kagami.telemetry.sync.DualScreenDaySplit
 import dev.kagami.telemetry.sync.PcActivityStore
@@ -76,6 +83,9 @@ data class HomeUiState(
     val scrollWatchlistPackages: Set<String> = emptySet(),
     val latestSnapshotMeta: DeviceSnapshotMeta? = null,
     val homePresence: HomePresenceSummary? = null,
+    val geoOverview: GeoDayOverview = GeoDayOverview(),
+    val geoZones: List<GeoZone> = emptyList(),
+    val geoLiveStatus: GeoLiveStatus = GeoLiveStatus(),
     val syncStates: List<SyncStateEntity> = emptyList(),
     val permissions: PermissionAudit? = null,
     val isSyncing: Boolean = false,
@@ -89,7 +99,10 @@ class HomeViewModel(
     private val syncCoordinator: TelemetrySyncCoordinator,
     private val prefsStore: KagamiPrefsStore,
     private val favoriteTracksStore: FavoriteTracksStore,
-    private val pcActivityStore: PcActivityStore
+    private val pcActivityStore: PcActivityStore,
+    private val geoZoneStore: GeoZoneStore,
+    private val geoTripTrackStore: GeoTripTrackStore,
+    private val geoCollector: GeoLocationCollector
 ) : ViewModel() {
 
     private var pinnedTodayDate: LocalDate = LocalDate.now()
@@ -145,13 +158,28 @@ class HomeViewModel(
         HomeChrome(date, perms, syncing, feedback)
     }
 
+    private val geoBundleFlow = combine(
+        geoZoneStore.zones,
+        geoTripTrackStore.trips,
+        geoCollector.liveStatus
+    ) { zones, trips, live ->
+        GeoHomeBundle(zones, trips, live)
+    }
+
+    private val externalContextFlow = combine(
+        pcActivityStore.payload,
+        geoBundleFlow
+    ) { pcPayload, geo ->
+        pcPayload to geo
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         telemetryBundleFlow,
         chromeFlow,
         prefsStore.settings,
         stableLiveMediaFlow,
-        pcActivityStore.payload
-    ) { bundle, chrome, settings, stableLive, pcPayload ->
+        externalContextFlow
+    ) { bundle, chrome, settings, stableLive, (pcPayload, geoBundle) ->
         val today = LocalDate.now()
         val isToday = chrome.date == today
         val rawSummary = bundle.day
@@ -235,6 +263,18 @@ class HomeViewModel(
             summary.topApps.map { app -> (appCategories[app.pkgName] ?: AppCategory.OTHER) to app.totalMs }
         )
 
+        val geoOverview = if (settings.geoTrackingEnabled) {
+            GeoDayAnalytics.buildOverview(
+                rows = summary.dayRows,
+                rangeStartMs = summary.dayStartMs,
+                rangeEndMs = summary.dayEndMs,
+                allStoredTrips = geoBundle.trips,
+                liveStatus = if (isToday) geoBundle.live else null
+            )
+        } else {
+            GeoDayOverview()
+        }
+
         HomeUiState(
             selectedDate = chrome.date,
             isToday = isToday,
@@ -249,6 +289,9 @@ class HomeViewModel(
             scrollWatchlistPackages = settings.scrollWatchlistPackages,
             latestSnapshotMeta = DeviceSnapshotCollector.parseMeta(summary.latestDeviceSnapshot?.metaJson),
             homePresence = homePresence,
+            geoOverview = geoOverview,
+            geoZones = geoBundle.zones,
+            geoLiveStatus = geoBundle.live,
             syncStates = bundle.syncs,
             permissions = chrome.permissions,
             isSyncing = chrome.isSyncing,
@@ -427,7 +470,10 @@ class HomeViewModel(
         private val coordinator: TelemetrySyncCoordinator,
         private val prefsStore: KagamiPrefsStore,
         private val favoriteTracksStore: FavoriteTracksStore,
-        private val pcActivityStore: PcActivityStore
+        private val pcActivityStore: PcActivityStore,
+        private val geoZoneStore: GeoZoneStore,
+        private val geoTripTrackStore: GeoTripTrackStore,
+        private val geoCollector: GeoLocationCollector
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -437,7 +483,10 @@ class HomeViewModel(
                 coordinator,
                 prefsStore,
                 favoriteTracksStore,
-                pcActivityStore
+                pcActivityStore,
+                geoZoneStore,
+                geoTripTrackStore,
+                geoCollector
             ) as T
         }
     }
@@ -470,4 +519,10 @@ private data class HomeChrome(
     val permissions: PermissionAudit,
     val isSyncing: Boolean,
     val lastFeedback: String?
+)
+
+private data class GeoHomeBundle(
+    val zones: List<GeoZone>,
+    val trips: List<dev.kagami.telemetry.geo.StoredGeoTrip>,
+    val live: GeoLiveStatus
 )

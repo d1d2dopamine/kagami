@@ -7,12 +7,18 @@ import dev.kagami.telemetry.data.db.KagamiDatabase
 import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.ListeningStore
 import dev.kagami.telemetry.data.music.SOURCE_NO_VIDEO
+import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.profile.KagamiBadge
 import dev.kagami.telemetry.data.profile.KagamiBadgeEngine
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
 import dev.kagami.telemetry.data.profile.ProfilePortrait
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.data.repo.WeekOverviewSnapshot
+import dev.kagami.telemetry.geo.GeoDayAnalytics
+import dev.kagami.telemetry.geo.GeoDayOverview
+import dev.kagami.telemetry.geo.GeoTripTrackStore
+import dev.kagami.telemetry.geo.GeoZone
+import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.sync.DualScreenAnalyzer
 import dev.kagami.telemetry.sync.PcActivityStore
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +38,10 @@ data class ProfileUiState(
     val weekOverview: WeekOverviewSnapshot? = null,
     val badges: List<KagamiBadge> = emptyList(),
     val avgMusicVolumePct: Int? = null,
-    val peakMusicVolumePct: Int? = null
+    val peakMusicVolumePct: Int? = null,
+    val weekGeoOverview: GeoDayOverview = GeoDayOverview(),
+    val geoZones: List<GeoZone> = emptyList(),
+    val geoTrackingEnabled: Boolean = false
 )
 
 class ProfileViewModel(
@@ -40,7 +49,10 @@ class ProfileViewModel(
     repository: TelemetryRepository,
     listeningStore: ListeningStore,
     favoriteTracksStore: FavoriteTracksStore,
-    pcActivityStore: PcActivityStore
+    pcActivityStore: PcActivityStore,
+    prefsStore: KagamiPrefsStore,
+    geoZoneStore: GeoZoneStore,
+    geoTripTrackStore: GeoTripTrackStore
 ) : ViewModel() {
 
     private val today = LocalDate.now()
@@ -59,11 +71,20 @@ class ProfileViewModel(
         ProfileBaseBundle(dailies, hourlies, musicLib, week)
     }
 
+    private val geoExtraFlow = combine(
+        prefsStore.settings,
+        geoZoneStore.zones,
+        geoTripTrackStore.trips
+    ) { settings, zones, trips ->
+        Triple(settings.geoTrackingEnabled, zones, trips)
+    }
+
     val uiState: StateFlow<ProfileUiState> = combine(
         baseFlow,
         favoriteTracksStore.importedTracks,
-        pcActivityStore.payload
-    ) { base, imported, pcPayload ->
+        pcActivityStore.payload,
+        geoExtraFlow
+    ) { base, imported, pcPayload, (geoEnabled, zones, trips) ->
         val portrait = ProfileInsightsEngine.build(
             dailies = base.dailies,
             hourlies = base.hourlies,
@@ -101,12 +122,26 @@ class ProfileViewModel(
         val avgVol = tracks.mapNotNull { it.avgVolumePct }.takeIf { it.isNotEmpty() }?.average()?.toInt()
         val peakVol = tracks.mapNotNull { it.peakVolumePct }.maxOrNull()
 
+        val weekGeoOverview = if (geoEnabled) {
+            GeoDayAnalytics.buildOverview(
+                rows = base.week.weekRows,
+                rangeStartMs = base.week.weekStartMs,
+                rangeEndMs = base.week.weekEndMs,
+                allStoredTrips = trips
+            )
+        } else {
+            GeoDayOverview()
+        }
+
         ProfileUiState(
             portrait = portrait,
             weekOverview = base.week,
             badges = badges,
             avgMusicVolumePct = avgVol,
-            peakMusicVolumePct = peakVol
+            peakMusicVolumePct = peakVol,
+            weekGeoOverview = weekGeoOverview,
+            geoZones = zones,
+            geoTrackingEnabled = geoEnabled
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -128,7 +163,10 @@ class ProfileViewModel(
         private val repository: TelemetryRepository,
         private val listeningStore: ListeningStore,
         private val favoriteTracksStore: FavoriteTracksStore,
-        private val pcActivityStore: PcActivityStore
+        private val pcActivityStore: PcActivityStore,
+        private val prefsStore: KagamiPrefsStore,
+        private val geoZoneStore: GeoZoneStore,
+        private val geoTripTrackStore: GeoTripTrackStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -137,7 +175,10 @@ class ProfileViewModel(
                 repository,
                 listeningStore,
                 favoriteTracksStore,
-                pcActivityStore
+                pcActivityStore,
+                prefsStore,
+                geoZoneStore,
+                geoTripTrackStore
             ) as T
         }
     }

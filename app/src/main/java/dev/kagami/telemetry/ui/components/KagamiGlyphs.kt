@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
@@ -26,8 +27,11 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Palette
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Speaker
@@ -115,7 +120,12 @@ enum class KagamiGlyph {
     PLAY,
     GAMEPAD,
     GLOBE,
-    CHAT_BUBBLE
+    CHAT_BUBBLE,
+    LOCATION,
+    MY_LOCATION,
+    MAP,
+    ROUTE,
+    DELETE
 }
 
 private val RoundedHomeOutline: ImageVector by lazy {
@@ -320,6 +330,11 @@ private fun KagamiGlyph.resolveVector(filled: Boolean): ImageVector = when (this
     KagamiGlyph.GAMEPAD -> Icons.Rounded.SportsEsports
     KagamiGlyph.GLOBE -> Icons.Rounded.Language
     KagamiGlyph.CHAT_BUBBLE -> if (filled) Icons.Rounded.ChatBubble else Icons.Rounded.ChatBubbleOutline
+    KagamiGlyph.LOCATION -> Icons.Rounded.LocationOn
+    KagamiGlyph.MY_LOCATION -> Icons.Rounded.MyLocation
+    KagamiGlyph.MAP -> Icons.Rounded.Map
+    KagamiGlyph.ROUTE -> Icons.Rounded.Route
+    KagamiGlyph.DELETE -> Icons.Rounded.DeleteOutline
 }
 
 @Composable

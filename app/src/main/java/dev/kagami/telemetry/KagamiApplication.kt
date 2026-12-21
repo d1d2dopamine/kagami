@@ -19,6 +19,9 @@ import dev.kagami.telemetry.data.db.KagamiDatabase
 import dev.kagami.telemetry.data.export.BackupTransferManager
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.geo.GeoLocationCollector
+import dev.kagami.telemetry.geo.GeoTripTrackStore
+import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncStore
 import dev.kagami.telemetry.worker.KagamiWorkScheduler
@@ -54,11 +57,24 @@ class KagamiApplication : Application() {
             pcActivityStore = pcActivityStore
         )
     }
+    val geoZoneStore: GeoZoneStore by lazy { GeoZoneStore(this) }
+    val geoTripTrackStore: GeoTripTrackStore by lazy { GeoTripTrackStore(this) }
+    val geoCollector: GeoLocationCollector by lazy {
+        GeoLocationCollector(this, repository, prefsStore, geoZoneStore, geoTripTrackStore)
+    }
     val backupManager: BackupTransferManager by lazy {
-        BackupTransferManager(this, database, repository, coldArchiver, vespianBridge, prefsStore)
+        BackupTransferManager(
+            this,
+            database,
+            repository,
+            coldArchiver,
+            vespianBridge,
+            prefsStore,
+            geoTripTrackStore
+        )
     }
     val syncCoordinator: TelemetrySyncCoordinator by lazy {
-        TelemetrySyncCoordinator(this, database, repository)
+        TelemetrySyncCoordinator(this, database, repository, geoCollector)
     }
 
     private val mediaWriteMutex = Mutex()
@@ -110,6 +126,11 @@ class KagamiApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { KagamiWorkScheduler.ensureScheduled(this) }
+        runCatching {
+            if (prefsStore.settings.value.geoTrackingEnabled) {
+                KagamiWorkScheduler.ensureGeoScheduled(this)
+            }
+        }
         appScope.launch {
             runCatching {
                 val settings = prefsStore.settings.value

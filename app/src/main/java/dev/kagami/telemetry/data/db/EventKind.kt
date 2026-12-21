@@ -24,6 +24,9 @@ object EventKind {
     const val MEDIA_SESSION: Int = 60
     const val MEDIA_QUEUE_DISCOVERY: Int = 61
 
+    const val ZONE_TRANSITION: Int = 70
+    const val TRIP_SUMMARY: Int = 71
+
     fun labelRu(kind: Int): String = when (kind) {
         ACTIVITY_RESUMED -> "Открыто приложение"
         ACTIVITY_PAUSED -> "Свернуто приложение"
@@ -39,6 +42,8 @@ object EventKind {
         NOTIFICATION_PULSE -> "Уведомление (мета)"
         MEDIA_SESSION -> "Медиа-сессия"
         MEDIA_QUEUE_DISCOVERY -> "Трек из очереди плеера"
+        ZONE_TRANSITION -> "Смена геозоны"
+        TRIP_SUMMARY -> "Завершённый путь"
         else -> "Событие #$kind"
     }
 
@@ -59,7 +64,9 @@ object EventKind {
         DEVICE_SNAPSHOT.toString() to "device_snapshot",
         NOTIFICATION_PULSE.toString() to "notification_pulse",
         MEDIA_SESSION.toString() to "media_session",
-        MEDIA_QUEUE_DISCOVERY.toString() to "media_queue_discovery"
+        MEDIA_QUEUE_DISCOVERY.toString() to "media_queue_discovery",
+        ZONE_TRANSITION.toString() to "zone_transition",
+        TRIP_SUMMARY.toString() to "trip_summary"
     )
 }
 
@@ -69,4 +76,5 @@ object SyncSource {
     const val DEVICE_SNAPSHOT: String = "device_snapshot"
     const val COLD_ARCHIVER: String = "cold_archiver"
     const val MEDIA_SESSION: String = "media_session"
+    const val GEO_TRACKING: String = "geo_tracking"
 }

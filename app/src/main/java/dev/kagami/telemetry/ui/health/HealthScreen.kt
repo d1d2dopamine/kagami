@@ -41,8 +41,12 @@ import dev.kagami.telemetry.data.prefs.SUGGESTED_SCROLL_WATCHLIST_PACKAGES
 import dev.kagami.telemetry.diagnostics.BackgroundHealthReport
 import dev.kagami.telemetry.diagnostics.PendingJobDiagnostic
 import dev.kagami.telemetry.diagnostics.WorkerHealthEntry
+import dev.kagami.telemetry.geo.FrequentRouteClusterer
+import dev.kagami.telemetry.geo.GeoCategory
 import dev.kagami.telemetry.ui.components.AppBadgeIcon
+import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
 import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
+import dev.kagami.telemetry.ui.components.RememberPlaceSheet
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
@@ -87,6 +91,14 @@ fun HealthScreen(
     onSetScrollTrackingEnabled: (Boolean) -> Unit,
     onToggleScrollWatchlistPackage: (String) -> Unit,
     onSetScrollThresholdMin: (Int) -> Unit,
+    onSetGeoTrackingEnabled: (Boolean) -> Unit,
+    onSetExportGeoTracksEnabled: (Boolean) -> Unit,
+    onImportGeoJson: () -> Unit,
+    onExportGeoJson: () -> Unit,
+    onRememberCurrentPlace: (label: String, category: GeoCategory, radiusM: Int, onDone: () -> Unit) -> Unit,
+    onDeleteGeoZone: (String) -> Unit,
+    onRequestFineLocation: () -> Unit,
+    onRequestBackgroundLocation: () -> Unit,
     onSetUpdateMainChannel: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
@@ -121,6 +133,8 @@ fun HealthScreen(
     val profile = state.profile
     val stats = state.dbStats
     var showDetailsPage by rememberSaveable { mutableStateOf(false) }
+    var showRememberPlaceSheet by remember { mutableStateOf(false) }
+    var showGeoMapSheet by remember { mutableStateOf(false) }
 
     if (showDetailsPage) {
         BackHandler(enabled = isActiveTab) { showDetailsPage = false }
@@ -331,6 +345,180 @@ fun HealthScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+                KagamiListDivider(verticalPadding = 2.dp)
+
+                // Offline geozones & paths (opt-in, GPS 100% OFF on home Wi-Fi)
+                val geoLive = state.geoLiveStatus
+                val geoSub = when {
+                    !settings.geoTrackingEnabled -> "выключено"
+                    recordingMode -> "активно, зон: ${state.geoZones.size}"
+                    geoLive.onHomeWifi -> "дома (Wi-Fi), GPS спит"
+                    perms?.fineLocationGranted != true -> "нужен доступ к геолокации"
+                    !geoLive.currentZoneLabel.isNullOrBlank() -> "сейчас: ${geoLive.currentZoneLabel.lowercase(Locale.getDefault())}, зон: ${state.geoZones.size}"
+                    else -> "зон: ${state.geoZones.size}, путей: ${state.geoTrips.size}"
+                }
+                ToggleSettingRow(
+                    title = "Геозоны и пути",
+                    subtitle = geoSub,
+                    checked = settings.geoTrackingEnabled,
+                    onCheckedChange = onSetGeoTrackingEnabled
+                )
+                AnimatedVisibility(visible = settings.geoTrackingEnabled) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = KagamiSpace.xs, bottom = KagamiSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                    ) {
+                        if (perms?.fineLocationGranted != true || perms?.backgroundLocationGranted != true) {
+                            KagamiWell {
+                                Text(
+                                    text = if (perms?.fineLocationGranted != true) {
+                                        "1. Выдайте точную геолокацию. 2. Затем в настройках Android 16 / realme UI выберите «Разрешить в любом режиме» для фоновых переходов."
+                                    } else {
+                                        "Для записи путей с выключенным экраном выберите «Разрешить в любом режиме» в правах геолокации."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted
+                                )
+                                Spacer(Modifier.height(KagamiSpace.sm))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                                ) {
+                                    if (perms?.fineLocationGranted != true) {
+                                        KagamiSecondaryButton(
+                                            label = "Точная гео",
+                                            onClick = onRequestFineLocation,
+                                            leadingGlyph = KagamiGlyph.LOCATION,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        KagamiSecondaryButton(
+                                            label = "Фоновая гео",
+                                            onClick = onRequestBackgroundLocation,
+                                            leadingGlyph = KagamiGlyph.LOCATION,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    KagamiSecondaryButton(
+                                        label = "Настройки",
+                                        onClick = onOpenAppDetails,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        ) {
+                            KagamiSecondaryButton(
+                                label = "Импорт GeoJSON",
+                                onClick = onImportGeoJson,
+                                enabled = !state.geoBusy,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KagamiSecondaryButton(
+                                label = "Экспорт зон",
+                                onClick = onExportGeoJson,
+                                enabled = !state.geoBusy && state.geoZones.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        ) {
+                            KagamiSecondaryButton(
+                                label = "Запомнить место",
+                                onClick = { showRememberPlaceSheet = true },
+                                leadingGlyph = KagamiGlyph.MY_LOCATION,
+                                enabled = !state.geoBusy && !recordingMode,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (state.geoZones.isNotEmpty() || state.geoTrips.isNotEmpty()) {
+                                KagamiSecondaryButton(
+                                    label = "Карта",
+                                    onClick = { showGeoMapSheet = true },
+                                    leadingGlyph = KagamiGlyph.MAP,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        ToggleSettingRow(
+                            title = "Сырые пути в ZIP-экспорт",
+                            subtitle = "Добавляет trips_geo.jsonl.gz при экспорте",
+                            checked = settings.exportGeoTracksEnabled,
+                            onCheckedChange = onSetExportGeoTracksEnabled
+                        )
+
+                        if (!state.geoFeedback.isNullOrBlank() && !recordingMode) {
+                            Text(
+                                text = state.geoFeedback,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.accent,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (state.geoZones.isNotEmpty() && !recordingMode) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                state.geoZones.take(8).forEach { z ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = z.label.lowercase(Locale.getDefault()),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${z.category.labelRu}, приор. ${z.priority}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.faint,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(kagamiCompactShape())
+                                                .clickable { onDeleteGeoZone(z.id) }
+                                                .padding(6.dp)
+                                        ) {
+                                            KagamiGlyphIcon(
+                                                glyph = KagamiGlyph.DELETE,
+                                                color = colors.muted,
+                                                size = 16.dp,
+                                                contentDescription = "Удалить зону"
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.geoZones.size > 8) {
+                                    Text(
+                                        text = "и ещё ${state.geoZones.size - 8} зон",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.faint
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -640,6 +828,23 @@ fun HealthScreen(
                     ok = perms?.notificationAccessGranted == true,
                     onClick = onOpenNotificationSettings
                 )
+                KagamiListDivider(verticalPadding = 0.dp)
+                PermissionLineRow(
+                    title = "Геолокация (оффлайн-зоны)",
+                    subtitle = when {
+                        perms?.fineLocationGranted == true && perms.backgroundLocationGranted -> "всегда"
+                        perms?.fineLocationGranted == true -> "только при работе"
+                        else -> "по желанию"
+                    },
+                    ok = perms?.fineLocationGranted == true && perms.backgroundLocationGranted,
+                    onClick = {
+                        if (perms?.fineLocationGranted != true) {
+                            onRequestFineLocation()
+                        } else {
+                            onRequestBackgroundLocation()
+                        }
+                    }
+                )
                 Spacer(Modifier.height(KagamiSpace.sm))
                 KagamiSecondaryButton(
                     label = "О приложении в системе",
@@ -811,6 +1016,30 @@ fun HealthScreen(
             Spacer(Modifier.height(KagamiSpace.lg))
         }
         }
+    }
+
+    if (showRememberPlaceSheet) {
+        RememberPlaceSheet(
+            busy = state.geoBusy,
+            feedback = state.geoFeedback,
+            onSave = { label, category, radiusM ->
+                onRememberCurrentPlace(label, category, radiusM) {
+                    showRememberPlaceSheet = false
+                }
+            },
+            onDismiss = { showRememberPlaceSheet = false }
+        )
+    }
+
+    if (showGeoMapSheet) {
+        val frequent = remember(state.geoTrips) { FrequentRouteClusterer.summarize(state.geoTrips) }
+        GeoVectorMapSheet(
+            title = "карта геозон и путей",
+            zones = state.geoZones,
+            trips = state.geoTrips,
+            frequentRoutes = frequent,
+            onDismiss = { showGeoMapSheet = false }
+        )
     }
 }
 

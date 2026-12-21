@@ -24,7 +24,9 @@ data class PermissionAudit(
     val batteryOptimizationIgnored: Boolean,
     val activityRecognitionGranted: Boolean,
     val stepCounterHardwarePresent: Boolean,
-    val notificationAccessGranted: Boolean = false
+    val notificationAccessGranted: Boolean = false,
+    val fineLocationGranted: Boolean = false,
+    val backgroundLocationGranted: Boolean = false
 ) {
     val coreReady: Boolean
         get() = usageStatsGranted && batteryOptimizationIgnored
@@ -41,7 +43,9 @@ object PermissionInspector {
             batteryOptimizationIgnored = isIgnoringBatteryOptimizations(context),
             activityRecognitionGranted = hasActivityRecognitionPermission(context),
             stepCounterHardwarePresent = hasStepSensor,
-            notificationAccessGranted = hasNotificationListenerPermission(context)
+            notificationAccessGranted = hasNotificationListenerPermission(context),
+            fineLocationGranted = hasFineLocationPermission(context),
+            backgroundLocationGranted = hasBackgroundLocationPermission(context)
         )
     }
 
@@ -83,6 +87,24 @@ object PermissionInspector {
         return runCatching {
             NotificationManagerCompat.getEnabledListenerPackages(context)
                 .contains(context.packageName)
+        }.getOrDefault(false)
+    }
+
+    fun hasFineLocationPermission(context: Context): Boolean {
+        return runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    fun hasBackgroundLocationPermission(context: Context): Boolean {
+        return runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
     }
 

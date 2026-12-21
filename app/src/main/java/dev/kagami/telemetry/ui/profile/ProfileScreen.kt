@@ -41,6 +41,8 @@ import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
 import dev.kagami.telemetry.data.profile.ProfilePortrait
 import dev.kagami.telemetry.ui.components.Badge3DViewerSheet
 import dev.kagami.telemetry.ui.components.BadgeThumbnailTile
+import dev.kagami.telemetry.ui.components.GeoPlacesAndRoutesCard
+import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
 import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
@@ -78,6 +80,7 @@ fun ProfileScreen(
     var onlyUnlockedBadges by rememberSaveable { mutableStateOf(false) }
     var inspectedBadge by remember { mutableStateOf<KagamiBadge?>(null) }
     var inspectedTopic by remember { mutableStateOf<PortraitTopic?>(null) }
+    var showWeekGeoMap by remember { mutableStateOf(false) }
 
     val visibleBadges = remember(state.badges, onlyUnlockedBadges) {
         if (onlyUnlockedBadges) state.badges.filter { it.unlocked } else state.badges
@@ -241,6 +244,18 @@ fun ProfileScreen(
                     days = weekDays,
                     onSelectDate = onSelectDateFromWeek
                 )
+            }
+
+            // 4b. Week places & frequent routes (only when geo tracking is enabled & has data)
+            if (state.geoTrackingEnabled && state.weekGeoOverview.hasData) {
+                item(key = "week_geo_places") {
+                    GeoPlacesAndRoutesCard(
+                        title = "места и маршруты недели",
+                        overview = state.weekGeoOverview,
+                        zones = state.geoZones,
+                        onOpenMap = { showWeekGeoMap = true }
+                    )
+                }
             }
 
             // 5. Music taste — artist chips + volume stats inside Mirror Card
@@ -424,6 +439,16 @@ fun ProfileScreen(
             topic = topic,
             portrait = portrait,
             onDismiss = { inspectedTopic = null }
+        )
+    }
+
+    if (showWeekGeoMap) {
+        GeoVectorMapSheet(
+            title = "карта и маршруты недели",
+            zones = state.geoZones,
+            trips = state.weekGeoOverview.trips,
+            frequentRoutes = state.weekGeoOverview.frequentRoutes,
+            onDismiss = { showWeekGeoMap = false }
         )
     }
 }

@@ -19,7 +19,9 @@ data class KagamiSettings(
     val scrollLongSessionThresholdMin: Int = DEFAULT_SCROLL_THRESHOLD_MIN,
     val updateMainChannel: Boolean = false,
     val recordingModeEnabled: Boolean = false,
-    val notificationCountEnabled: Boolean = false
+    val notificationCountEnabled: Boolean = false,
+    val geoTrackingEnabled: Boolean = false,
+    val exportGeoTracksEnabled: Boolean = false
 )
 
 const val DEFAULT_PALETTE_ID: String = "lane"
@@ -61,7 +63,9 @@ class KagamiPrefsStore(context: Context) {
             .coerceIn(5, 120),
         updateMainChannel = prefs.getBoolean(KEY_UPDATE_MAIN_CHANNEL, false),
         recordingModeEnabled = prefs.getBoolean(KEY_RECORDING_MODE, false),
-        notificationCountEnabled = prefs.getBoolean(KEY_NOTIF_COUNT, false)
+        notificationCountEnabled = prefs.getBoolean(KEY_NOTIF_COUNT, false),
+        geoTrackingEnabled = prefs.getBoolean(KEY_GEO_TRACKING, false),
+        exportGeoTracksEnabled = prefs.getBoolean(KEY_EXPORT_GEO_TRACKS, false)
     )
 
     fun setPalette(id: String) = update { it.copy(paletteId = id) }
@@ -87,6 +91,8 @@ class KagamiPrefsStore(context: Context) {
     fun setUpdateMainChannel(enabled: Boolean) = update { it.copy(updateMainChannel = enabled) }
     fun setRecordingModeEnabled(enabled: Boolean) = update { it.copy(recordingModeEnabled = enabled) }
     fun setNotificationCountEnabled(enabled: Boolean) = update { it.copy(notificationCountEnabled = enabled) }
+    fun setGeoTrackingEnabled(enabled: Boolean) = update { it.copy(geoTrackingEnabled = enabled) }
+    fun setExportGeoTracksEnabled(enabled: Boolean) = update { it.copy(exportGeoTracksEnabled = enabled) }
     fun setHomeNetworkHash(hash: String?) = update {
         it.copy(homeNetworkHash = hash?.trim()?.takeIf { value -> value.isNotEmpty() })
     }
@@ -133,6 +139,8 @@ class KagamiPrefsStore(context: Context) {
             .putBoolean(KEY_UPDATE_MAIN_CHANNEL, next.updateMainChannel)
             .putBoolean(KEY_RECORDING_MODE, next.recordingModeEnabled)
             .putBoolean(KEY_NOTIF_COUNT, next.notificationCountEnabled)
+            .putBoolean(KEY_GEO_TRACKING, next.geoTrackingEnabled)
+            .putBoolean(KEY_EXPORT_GEO_TRACKS, next.exportGeoTracksEnabled)
             .apply {
                 if (next.homeNetworkHash == null) {
                     remove(KEY_HOME_NETWORK_HASH)
@@ -173,5 +181,7 @@ class KagamiPrefsStore(context: Context) {
         private const val KEY_UPDATE_MAIN_CHANNEL = "update_main_channel"
         private const val KEY_RECORDING_MODE = "recording_mode_enabled"
         private const val KEY_NOTIF_COUNT = "notification_count_enabled"
+        private const val KEY_GEO_TRACKING = "geo_tracking_enabled"
+        private const val KEY_EXPORT_GEO_TRACKS = "export_geo_tracks_enabled"
     }
 }

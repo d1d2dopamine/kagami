@@ -27,6 +27,13 @@ import dev.kagami.telemetry.diagnostics.OemDeviceProfile
 import dev.kagami.telemetry.diagnostics.OemProfileDetector
 import dev.kagami.telemetry.diagnostics.PermissionAudit
 import dev.kagami.telemetry.diagnostics.PermissionInspector
+import dev.kagami.telemetry.geo.GeoCategory
+import dev.kagami.telemetry.geo.GeoLiveStatus
+import dev.kagami.telemetry.geo.GeoLocationCollector
+import dev.kagami.telemetry.geo.GeoTripTrackStore
+import dev.kagami.telemetry.geo.GeoZone
+import dev.kagami.telemetry.geo.GeoZoneStore
+import dev.kagami.telemetry.geo.StoredGeoTrip
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncConfig
 import dev.kagami.telemetry.sync.LanSyncStore
@@ -77,7 +84,12 @@ data class HealthUiState(
     val isRefreshing: Boolean = false,
     val transferBusy: Boolean = false,
     val transferMessage: String? = null,
-    val homeWifiFeedback: String? = null
+    val homeWifiFeedback: String? = null,
+    val geoZones: List<GeoZone> = emptyList(),
+    val geoTrips: List<StoredGeoTrip> = emptyList(),
+    val geoLiveStatus: GeoLiveStatus = GeoLiveStatus(),
+    val geoBusy: Boolean = false,
+    val geoFeedback: String? = null
 )
 
 class HealthViewModel(
@@ -88,7 +100,10 @@ class HealthViewModel(
     private val prefsStore: KagamiPrefsStore,
     private val lanSyncStore: LanSyncStore,
     private val lanSyncClient: LanSyncClient,
-    private val vespianBridge: VespianBridgeClient
+    private val vespianBridge: VespianBridgeClient,
+    private val geoZoneStore: GeoZoneStore,
+    private val geoTripTrackStore: GeoTripTrackStore,
+    private val geoCollector: GeoLocationCollector
 ) : ViewModel() {
 
     private val profile = OemProfileDetector.detect()
@@ -104,6 +119,8 @@ class HealthViewModel(
     private val transferBusyFlow = MutableStateFlow(false)
     private val transferMsgFlow = MutableStateFlow<String?>(null)
     private val homeWifiFeedbackFlow = MutableStateFlow<String?>(null)
+    private val geoBusyFlow = MutableStateFlow(false)
+    private val geoFeedbackFlow = MutableStateFlow<String?>(null)
     private val updateStateFlow = MutableStateFlow(
         UpdateUiState(hasGithubToken = !lanSyncStore.getGithubUpdateToken().isNullOrBlank())
     )
@@ -139,13 +156,30 @@ class HealthViewModel(
         ActionBundle(refreshing, busy, msg, wifiMsg, update)
     }
 
+    private val geoBundleFlow = combine(
+        geoZoneStore.zones,
+        geoTripTrackStore.trips,
+        geoCollector.liveStatus,
+        geoBusyFlow,
+        geoFeedbackFlow
+    ) { zones, trips, live, busy, fb ->
+        GeoHealthBundle(zones, trips, live, busy, fb)
+    }
+
+    private val liveAndGeoFlow = combine(
+        MediaSessionLiveRegistry.state,
+        geoBundleFlow
+    ) { mediaLive, geo ->
+        mediaLive to geo
+    }
+
     val uiState: StateFlow<HealthUiState> = combine(
         diagFlow,
         repository.observeSyncStates(),
         actionFlow,
-        MediaSessionLiveRegistry.state,
+        liveAndGeoFlow,
         lanFlow
-    ) { diag, syncs, actions, mediaLive, lan ->
+    ) { diag, syncs, actions, (mediaLive, geo), lan ->
         HealthUiState(
             profile = profile,
             permissions = diag.perms,
@@ -164,7 +198,12 @@ class HealthViewModel(
             isRefreshing = actions.isRefreshing,
             transferBusy = actions.transferBusy,
             transferMessage = actions.transferMessage,
-            homeWifiFeedback = actions.homeWifiFeedback
+            homeWifiFeedback = actions.homeWifiFeedback,
+            geoZones = geo.zones,
+            geoTrips = geo.trips,
+            geoLiveStatus = geo.live,
+            geoBusy = geo.busy,
+            geoFeedback = geo.feedback
         )
     }.stateIn(
         scope = viewModelScope,
@@ -459,6 +498,109 @@ class HealthViewModel(
         }
     }
 
+    fun setGeoTrackingEnabled(enabled: Boolean) {
+        prefsStore.setGeoTrackingEnabled(enabled)
+        if (enabled) {
+            KagamiWorkScheduler.ensureGeoScheduled(appContext)
+            viewModelScope.launch {
+                val tick = geoCollector.runAdaptiveTick()
+                geoFeedbackFlow.value = when (tick.status) {
+                    "home_wifi" -> "домашний Wi-Fi: GPS спит (0% расхода)"
+                    "no_permission" -> "выдайте доступ к точной геолокации"
+                    "ok" -> tick.liveStatus.currentZoneLabel?.let { "зона: $it" } ?: "геозоны активны"
+                    else -> "геозоны включены"
+                }
+            }
+        } else {
+            KagamiWorkScheduler.cancelGeoTracking(appContext)
+            geoFeedbackFlow.value = "геозоны выключены"
+        }
+    }
+
+    fun importGeoJson(uri: Uri) {
+        if (geoBusyFlow.value) return
+        viewModelScope.launch {
+            geoBusyFlow.value = true
+            geoFeedbackFlow.value = null
+            runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Не удалось прочитать GeoJSON")
+                }
+                val count = withContext(Dispatchers.IO) {
+                    geoZoneStore.importGeoJson(raw, mergeWithExisting = false)
+                }
+                geoFeedbackFlow.value = "импортировано зон: $count"
+            }.onFailure { err ->
+                geoFeedbackFlow.value = "ошибка GeoJSON: ${err.message ?: err::class.java.simpleName}"
+            }
+            geoBusyFlow.value = false
+        }
+    }
+
+    fun exportGeoJson(uri: Uri) {
+        if (geoBusyFlow.value) return
+        viewModelScope.launch {
+            geoBusyFlow.value = true
+            geoFeedbackFlow.value = null
+            runCatching {
+                val content = geoZoneStore.exportGeoJson()
+                withContext(Dispatchers.IO) {
+                    appContext.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                        it.write(content)
+                    } ?: error("Не удалось записать файл")
+                }
+                geoFeedbackFlow.value = "экспортировано зон: ${geoZoneStore.zones.value.size}"
+            }.onFailure { err ->
+                geoFeedbackFlow.value = "ошибка экспорта: ${err.message ?: err::class.java.simpleName}"
+            }
+            geoBusyFlow.value = false
+        }
+    }
+
+    fun rememberCurrentPlace(
+        label: String,
+        category: GeoCategory,
+        radiusM: Int,
+        onDone: () -> Unit = {}
+    ) {
+        if (geoBusyFlow.value) return
+        viewModelScope.launch {
+            geoBusyFlow.value = true
+            geoFeedbackFlow.value = "определяем координаты…"
+            if (!PermissionInspector.hasFineLocationPermission(appContext)) {
+                geoFeedbackFlow.value = "сначала выдайте разрешение на точную геолокацию"
+                geoBusyFlow.value = false
+                return@launch
+            }
+            val fix = geoCollector.captureCurrentFixForZone()
+            if (fix == null) {
+                geoFeedbackFlow.value = "не удалось получить сигнал GPS — попробуйте у окна или на улице"
+                geoBusyFlow.value = false
+                return@launch
+            }
+            val saved = withContext(Dispatchers.IO) {
+                geoZoneStore.upsertCircleZone(
+                    label = label,
+                    category = category,
+                    lat = fix.lat,
+                    lon = fix.lon,
+                    radiusM = radiusM.toDouble()
+                )
+            }
+            geoFeedbackFlow.value = "сохранено: ${saved.label} (${radiusM} м, точн. ±${fix.accuracyM.toInt()} м)"
+            geoBusyFlow.value = false
+            onDone()
+        }
+    }
+
+    fun deleteGeoZone(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            geoZoneStore.deleteZone(id)
+        }
+    }
+
     class Factory(
         private val context: Context,
         private val repository: TelemetryRepository,
@@ -467,7 +609,10 @@ class HealthViewModel(
         private val prefsStore: KagamiPrefsStore,
         private val lanSyncStore: LanSyncStore,
         private val lanSyncClient: LanSyncClient,
-        private val vespianBridge: VespianBridgeClient
+        private val vespianBridge: VespianBridgeClient,
+        private val geoZoneStore: GeoZoneStore,
+        private val geoTripTrackStore: GeoTripTrackStore,
+        private val geoCollector: GeoLocationCollector
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -479,11 +624,22 @@ class HealthViewModel(
                 prefsStore,
                 lanSyncStore,
                 lanSyncClient,
-                vespianBridge
+                vespianBridge,
+                geoZoneStore,
+                geoTripTrackStore,
+                geoCollector
             ) as T
         }
     }
 }
+
+private data class GeoHealthBundle(
+    val zones: List<GeoZone>,
+    val trips: List<StoredGeoTrip>,
+    val live: GeoLiveStatus,
+    val busy: Boolean,
+    val feedback: String?
+)
 
 private data class DiagBundle(
     val perms: PermissionAudit,

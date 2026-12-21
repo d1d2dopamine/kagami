@@ -140,7 +140,10 @@ private fun KagamiRootApp(
             app.syncCoordinator,
             app.prefsStore,
             app.favoriteTracksStore,
-            app.pcActivityStore
+            app.pcActivityStore,
+            app.geoZoneStore,
+            app.geoTripTrackStore,
+            app.geoCollector
         )
     )
     val musicViewModel: MusicViewModel = viewModel(
@@ -152,7 +155,10 @@ private fun KagamiRootApp(
             app.repository,
             app.listeningStore,
             app.favoriteTracksStore,
-            app.pcActivityStore
+            app.pcActivityStore,
+            app.prefsStore,
+            app.geoZoneStore,
+            app.geoTripTrackStore
         )
     )
     val healthViewModel: HealthViewModel = viewModel(
@@ -164,7 +170,10 @@ private fun KagamiRootApp(
             app.prefsStore,
             app.lanSyncStore,
             app.lanSyncClient,
-            app.vespianBridge
+            app.vespianBridge,
+            app.geoZoneStore,
+            app.geoTripTrackStore,
+            app.geoCollector
         )
     )
 
@@ -314,6 +323,7 @@ private fun KagamiRootApp(
                                 moodTagsEnabled = settings.moodTagsEnabled,
                                 mediaTrackingEnabled = settings.mediaTrackingEnabled,
                                 scrollTrackingEnabled = settings.scrollTrackingEnabled,
+                                geoTrackingEnabled = settings.geoTrackingEnabled,
                                 onOpenMusic = {
                                     musicViewModel.openPeriod(
                                         days = 1,
@@ -451,7 +461,10 @@ private fun OnboardingRoute(
             app.prefsStore,
             app.lanSyncStore,
             app.lanSyncClient,
-            app.vespianBridge
+            app.vespianBridge,
+            app.geoZoneStore,
+            app.geoTripTrackStore,
+            app.geoCollector
         )
     )
     val healthState by healthViewModel.uiState.collectAsStateWithLifecycle()
@@ -511,12 +524,30 @@ private fun SystemRoute(
         onPermissionChanged()
         healthViewModel.refresh()
     }
+    val fineLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onPermissionChanged()
+        healthViewModel.refresh()
+    }
+    val backgroundLocationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onPermissionChanged()
+        healthViewModel.refresh()
+    }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> if (uri != null) healthViewModel.exportBackup(uri) }
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) healthViewModel.importBackup(uri) }
+    val importGeoJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) healthViewModel.importGeoJson(uri) }
+    val exportGeoJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/geo+json")
+    ) { uri -> if (uri != null) healthViewModel.exportGeoJson(uri) }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, ev ->
@@ -549,6 +580,29 @@ private fun SystemRoute(
         onSetScrollTrackingEnabled = { healthViewModel.setScrollTrackingEnabled(it) },
         onToggleScrollWatchlistPackage = { app.prefsStore.toggleScrollWatchlistPackage(it) },
         onSetScrollThresholdMin = { app.prefsStore.setScrollLongSessionThresholdMin(it) },
+        onSetGeoTrackingEnabled = { healthViewModel.setGeoTrackingEnabled(it) },
+        onSetExportGeoTracksEnabled = { app.prefsStore.setExportGeoTracksEnabled(it) },
+        onImportGeoJson = {
+            importGeoJsonLauncher.launch(arrayOf("application/geo+json", "application/json", "*/*"))
+        },
+        onExportGeoJson = {
+            exportGeoJsonLauncher.launch("zones.geojson")
+        },
+        onRememberCurrentPlace = { label, category, radiusM, onDone ->
+            healthViewModel.rememberCurrentPlace(label, category, radiusM, onDone)
+        },
+        onDeleteGeoZone = { healthViewModel.deleteGeoZone(it) },
+        onRequestFineLocation = {
+            fineLocationLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        },
+        onRequestBackgroundLocation = {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        },
         onSetUpdateMainChannel = { app.prefsStore.setUpdateMainChannel(it) },
         onCheckUpdates = { healthViewModel.checkForUpdates() },
         onDownloadUpdate = { healthViewModel.downloadAndInstallUpdate() },

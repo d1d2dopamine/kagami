@@ -50,6 +50,8 @@ import dev.kagami.telemetry.ui.components.DayEnvironmentSheet
 import dev.kagami.telemetry.ui.components.DayRhythmStrip
 import dev.kagami.telemetry.ui.components.DeviceStatusIconStrip
 import dev.kagami.telemetry.ui.components.DualScreenSplitCard
+import dev.kagami.telemetry.ui.components.GeoPlacesAndRoutesCard
+import dev.kagami.telemetry.ui.components.GeoVectorMapSheet
 import dev.kagami.telemetry.ui.components.KagamiAuraHeaderBackdrop
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
@@ -85,6 +87,7 @@ fun HomeScreen(
     moodTagsEnabled: Boolean,
     mediaTrackingEnabled: Boolean,
     scrollTrackingEnabled: Boolean,
+    geoTrackingEnabled: Boolean = false,
     onOpenMusic: () -> Unit,
     onOpenVideos: () -> Unit = onOpenMusic,
     onCollectNow: () -> Unit,
@@ -102,6 +105,7 @@ fun HomeScreen(
     var moodComposerOpen by remember { mutableStateOf(false) }
     var inspectedApp by remember(state.selectedDate) { mutableStateOf<AppDayDeepDive?>(null) }
     var showEnvironmentSheet by remember(state.selectedDate) { mutableStateOf(false) }
+    var showGeoMapSheet by remember(state.selectedDate) { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = state.isSyncing,
@@ -411,6 +415,18 @@ fun HomeScreen(
                 )
             }
 
+            // 4b. Opt-in offline geozones & trips summary (places + routes + offline Canvas vector map)
+            if (geoTrackingEnabled && (state.geoOverview.hasData || state.geoZones.isNotEmpty())) {
+                item(key = "day_geo_places") {
+                    GeoPlacesAndRoutesCard(
+                        title = "места и пути",
+                        overview = state.geoOverview,
+                        zones = state.geoZones,
+                        onOpenMap = { showGeoMapSheet = true }
+                    )
+                }
+            }
+
             // 5. Optional day soundtrack — strictly music tracks (no YouTube / browser movies)
             if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_media_opt_in") {
@@ -519,6 +535,16 @@ fun HomeScreen(
         DayEnvironmentSheet(
             env = state.dayEnvironment,
             onDismiss = { showEnvironmentSheet = false }
+        )
+    }
+
+    if (showGeoMapSheet) {
+        GeoVectorMapSheet(
+            title = if (state.isToday) "карта и пути дня" else "пути за ${state.selectedDate}",
+            zones = state.geoZones,
+            trips = state.geoOverview.trips,
+            frequentRoutes = state.geoOverview.frequentRoutes,
+            onDismiss = { showGeoMapSheet = false }
         )
     }
 }

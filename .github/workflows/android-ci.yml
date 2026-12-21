@@ -49,7 +49,7 @@ jobs:
             exit 1
           fi
           ACTIVE_XML=$(python3 -c 'import re, sys; print(re.sub(r"<!--.*?-->", "", open(sys.argv[1], encoding="utf-8").read(), flags=re.S))' "$MERGED_MANIFEST")
-          if echo "$ACTIVE_XML" | grep -qE "FOREGROUND_SERVICE_DATA_SYNC|ACCESS_FINE_LOCATION|ACCESS_BACKGROUND_LOCATION|AccessibilityService"; then
+          if echo "$ACTIVE_XML" | grep -qE "FOREGROUND_SERVICE_DATA_SYNC|FOREGROUND_SERVICE|AccessibilityService"; then
             echo "PRIVACY GATE FAILED: forbidden permission/service found in merged manifest!"
             exit 1
           fi
@@ -57,7 +57,7 @@ jobs:
             echo "PRIVACY GATE FAILED: networkSecurityConfig must be configured when INTERNET is declared!"
             exit 1
           fi
-          echo "Privacy gate passed: LAN-only networkSecurityConfig active, no forbidden FGS/location/accessibility."
+          echo "Privacy gate passed: LAN-only networkSecurityConfig active, no forbidden FGS/accessibility."
 
       - name: Verify frozen Room v1 schema
         run: python3 tools/verify_room_schema.py

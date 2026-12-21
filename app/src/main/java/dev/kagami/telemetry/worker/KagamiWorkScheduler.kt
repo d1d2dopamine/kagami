@@ -20,12 +20,15 @@ object KagamiWorkScheduler {
     const val LAN_SYNC_WORK_NAME: String = "kagami_lan_sync_periodic"
     const val LAN_SYNC_CHARGING_WORK_NAME: String = "kagami_lan_sync_charging"
     const val MANUAL_WORK_NAME: String = "kagami_telemetry_manual"
+    const val GEO_PERIODIC_WORK_NAME: String = "kagami_geo_periodic"
+    const val GEO_ADAPTIVE_WORK_NAME: String = "kagami_geo_adaptive"
 
     const val TAG_PERIODIC: String = "kagami_periodic"
     const val TAG_CHARGING: String = "kagami_charging"
     const val TAG_COLD_ARCHIVE: String = "kagami_cold_archive"
     const val TAG_LAN_SYNC: String = "kagami_lan_sync"
     const val TAG_MANUAL: String = "kagami_manual"
+    const val TAG_GEO: String = "kagami_geo"
 
     internal fun buildPeriodicRequest(): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<TelemetrySyncWorker>(
@@ -110,6 +113,20 @@ object KagamiWorkScheduler {
             .addTag(TAG_MANUAL)
             .build()
 
+    internal fun buildGeoPeriodicRequest(): PeriodicWorkRequest =
+        PeriodicWorkRequestBuilder<GeoTrackingWorker>(
+            repeatInterval = 15L,
+            repeatIntervalTimeUnit = TimeUnit.MINUTES
+        )
+            .addTag(TAG_GEO)
+            .build()
+
+    internal fun buildGeoAdaptiveRequest(delayMs: Long): OneTimeWorkRequest =
+        OneTimeWorkRequestBuilder<GeoTrackingWorker>()
+            .setInitialDelay(delayMs.coerceIn(60_000L, 10L * 60_000L), TimeUnit.MILLISECONDS)
+            .addTag(TAG_GEO)
+            .build()
+
     /**
      * Ensures all periodic workers are registered without resetting existing schedules.
      * - Regular burst every 3 hours (flex 30m), zero network/charging constraints.
@@ -152,5 +169,33 @@ object KagamiWorkScheduler {
             ExistingWorkPolicy.REPLACE,
             buildManualBurstRequest()
         )
+    }
+
+    fun ensureGeoScheduled(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.enqueueUniquePeriodicWork(
+            GEO_PERIODIC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            buildGeoPeriodicRequest()
+        )
+        wm.enqueueUniqueWork(
+            GEO_ADAPTIVE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<GeoTrackingWorker>().addTag(TAG_GEO).build()
+        )
+    }
+
+    fun scheduleNextAdaptiveGeoTick(context: Context, delayMs: Long) {
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            GEO_ADAPTIVE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            buildGeoAdaptiveRequest(delayMs)
+        )
+    }
+
+    fun cancelGeoTracking(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(GEO_PERIODIC_WORK_NAME)
+        wm.cancelUniqueWork(GEO_ADAPTIVE_WORK_NAME)
     }
 }

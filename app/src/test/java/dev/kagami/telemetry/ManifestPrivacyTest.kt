@@ -114,29 +114,17 @@ class ManifestPrivacyTest {
     }
 
     @Test
-    fun manifest_hasNoPreciseOrBackgroundLocationOrAccessibilityService() {
+    fun manifest_hasNoAccessibilityServiceOrGmsLocation() {
         val manifestFile = locateManifestFile()
-        val (permissions, xmlWithoutComments) = readPermissionsAndServices(manifestFile)
+        val (_, xmlWithoutComments) = readPermissionsAndServices(manifestFile)
 
-        assertFalse(
-            "ACCESS_FINE_LOCATION must NOT be present",
-            "android.permission.ACCESS_FINE_LOCATION" in permissions
-        )
-        assertFalse(
-            "ACCESS_BACKGROUND_LOCATION must NOT be present",
-            "android.permission.ACCESS_BACKGROUND_LOCATION" in permissions
-        )
-        assertFalse(
-            "ACCESS_FINE_LOCATION must NOT appear in active manifest XML",
-            xmlWithoutComments.contains("ACCESS_FINE_LOCATION")
-        )
-        assertFalse(
-            "ACCESS_BACKGROUND_LOCATION must NOT appear in active manifest XML",
-            xmlWithoutComments.contains("ACCESS_BACKGROUND_LOCATION")
-        )
         assertFalse(
             "AccessibilityService must NOT appear in active manifest XML",
             xmlWithoutComments.contains("AccessibilityService")
+        )
+        assertFalse(
+            "Google Play Services must NOT appear in active manifest XML",
+            xmlWithoutComments.contains("com.google.android.gms")
         )
     }
 

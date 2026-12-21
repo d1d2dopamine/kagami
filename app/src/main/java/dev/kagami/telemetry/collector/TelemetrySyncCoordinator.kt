@@ -3,6 +3,7 @@ package dev.kagami.telemetry.collector
 import android.content.Context
 import dev.kagami.telemetry.data.db.KagamiDatabase
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.geo.GeoLocationCollector
 import dev.kagami.telemetry.widget.KagamiTodayWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -25,7 +26,8 @@ data class SyncRunReport(
 class TelemetrySyncCoordinator(
     context: Context,
     private val database: KagamiDatabase,
-    private val repository: TelemetryRepository
+    private val repository: TelemetryRepository,
+    private val geoCollector: GeoLocationCollector? = null
 ) {
     private val appContext = context.applicationContext
     private val usageCollector = UsageEventsCollector(context, repository)
@@ -40,6 +42,12 @@ class TelemetrySyncCoordinator(
             val usage = usageCollector.collect(started)
             val steps = stepReader.collect(started)
             val snapResult = snapshotCollector.collectWithStatus(started)
+            runCatching {
+                geoCollector?.runAdaptiveTick(
+                    nowMs = started,
+                    stepDelta = steps.delta.coerceAtLeast(0L).toInt()
+                )
+            }
 
             summaryAggregator.refreshChangedDays(nowMs = started)
             runCatching { KagamiTodayWidgetUpdater.refreshAll(appContext) }

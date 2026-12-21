@@ -64,21 +64,37 @@ object NotificationAnalyzer {
         val receivedByPkg = HashMap<String, Int>()
         val openedByPkg = HashMap<String, Int>()
         val delaySumByPkg = HashMap<String, Long>()
+        val notifsByPkg = HashMap<String, MutableList<Long>>()
 
         for (notif in notifs) {
             val pkg = notif.pkgName ?: continue
             val hour = Instant.ofEpochMilli(notif.tsMs).atZone(zoneId).hour.coerceIn(0, 23)
             hourly[hour]++
             receivedByPkg[pkg] = (receivedByPkg[pkg] ?: 0) + 1
+            notifsByPkg.getOrPut(pkg) { ArrayList() }.add(notif.tsMs)
+        }
 
-            val resumeTimes = sortedResumes[pkg]
-            if (resumeTimes != null && resumeTimes.isNotEmpty()) {
-                val minTarget = notif.tsMs + 1L
-                val maxTarget = notif.tsMs + OPEN_WINDOW_MS
-                val matchedTs = findFirstAtOrAfter(resumeTimes, minTarget)
-                if (matchedTs != null && matchedTs <= maxTarget) {
-                    openedByPkg[pkg] = (openedByPkg[pkg] ?: 0) + 1
-                    delaySumByPkg[pkg] = (delaySumByPkg[pkg] ?: 0L) + (matchedTs - notif.tsMs)
+        // Match each ACTIVITY_RESUMED at most once to the latest notification within (t_notif, t_notif + 60s]
+        // so a burst of 2-3 notifications followed by a single app open is not double-counted.
+        for ((pkg, notifTimes) in notifsByPkg) {
+            val resumeTimes = sortedResumes[pkg] ?: continue
+            if (resumeTimes.isEmpty()) continue
+            notifTimes.sortDescending()
+            val usedResume = BooleanArray(resumeTimes.size)
+            for (tNotif in notifTimes) {
+                val minTarget = tNotif + 1L
+                val maxTarget = tNotif + OPEN_WINDOW_MS
+                val startIdx = findFirstIndexAtOrAfter(resumeTimes, minTarget)
+                if (startIdx < 0) continue
+                var idx = startIdx
+                while (idx < resumeTimes.size && resumeTimes[idx] <= maxTarget) {
+                    if (!usedResume[idx]) {
+                        usedResume[idx] = true
+                        openedByPkg[pkg] = (openedByPkg[pkg] ?: 0) + 1
+                        delaySumByPkg[pkg] = (delaySumByPkg[pkg] ?: 0L) + (resumeTimes[idx] - tNotif)
+                        break
+                    }
+                    idx++
                 }
             }
         }
@@ -114,7 +130,7 @@ object NotificationAnalyzer {
         )
     }
 
-    private fun findFirstAtOrAfter(sortedTimes: LongArray, target: Long): Long? {
+    private fun findFirstIndexAtOrAfter(sortedTimes: LongArray, target: Long): Int {
         var low = 0
         var high = sortedTimes.size - 1
         var resultIdx = -1
@@ -127,6 +143,6 @@ object NotificationAnalyzer {
                 low = mid + 1
             }
         }
-        return if (resultIdx >= 0) sortedTimes[resultIdx] else null
+        return resultIdx
     }
 }

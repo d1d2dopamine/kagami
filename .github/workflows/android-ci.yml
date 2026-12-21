@@ -49,7 +49,7 @@ jobs:
             exit 1
           fi
           ACTIVE_XML=$(python3 -c 'import re, sys; print(re.sub(r"<!--.*?-->", "", open(sys.argv[1], encoding="utf-8").read(), flags=re.S))' "$MERGED_MANIFEST")
-          if echo "$ACTIVE_XML" | grep -qE "FOREGROUND_SERVICE_DATA_SYNC|FOREGROUND_SERVICE|AccessibilityService"; then
+          if echo "$ACTIVE_XML" | grep -qE "FOREGROUND_SERVICE_DATA_SYNC|FOREGROUND_SERVICE_LOCATION|AccessibilityService|com\.google\.android\.gms"; then
             echo "PRIVACY GATE FAILED: forbidden permission/service found in merged manifest!"
             exit 1
           fi

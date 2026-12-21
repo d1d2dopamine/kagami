@@ -1268,10 +1268,10 @@ private fun DayChronologyFeed(
                                 size = 18.dp
                             )
                         }
-                        ChronologyKind.SLEEP -> KagamiGlyphIcon(KagamiGlyph.MOON, colors.accent, 15.dp)
-                        ChronologyKind.PLACE -> KagamiGlyphIcon(KagamiGlyph.LOCATION, colors.ok, 15.dp)
-                        ChronologyKind.TRIP -> KagamiGlyphIcon(KagamiGlyph.ROUTE, colors.accent, 15.dp)
-                        ChronologyKind.CHARGING -> KagamiGlyphIcon(KagamiGlyph.CHARGING, colors.ok, 15.dp)
+                        ChronologyKind.SLEEP -> KagamiGlyphIcon(glyph = KagamiGlyph.MOON, color = colors.accent, size = 15.dp)
+                        ChronologyKind.PLACE -> KagamiGlyphIcon(glyph = KagamiGlyph.LOCATION, color = colors.ok, size = 15.dp)
+                        ChronologyKind.TRIP -> KagamiGlyphIcon(glyph = KagamiGlyph.ROUTE, color = colors.accent, size = 15.dp)
+                        ChronologyKind.CHARGING -> KagamiGlyphIcon(glyph = KagamiGlyph.CHARGING, color = colors.ok, size = 15.dp)
                     }
                 }
 

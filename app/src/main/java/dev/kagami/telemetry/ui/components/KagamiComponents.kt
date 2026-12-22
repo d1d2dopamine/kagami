@@ -538,8 +538,8 @@ fun KagamiSettingsJumpRow(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.ink,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 2,
+                    softWrap = true,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -547,8 +547,8 @@ fun KagamiSettingsJumpRow(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = 2,
+                        softWrap = true,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

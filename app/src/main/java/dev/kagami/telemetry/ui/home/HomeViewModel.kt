@@ -208,7 +208,9 @@ class HomeViewModel(
             val dao = kagamiApp?.database?.summaryDao()
             if (dao == null) flowOf(emptyMap<LocalDate, Long>())
             else dao.observeDailyRange(end.minusDays(6).toString(), end.toString()).map { rows ->
-                rows.associate { LocalDate.parse(it.dayKey) to it.screenTimeMs }
+                // A sensor-only summary does not establish that the screen was monitored.
+                rows.filter { it.screenTimeMs > 0 || it.screenOnCount > 0 || it.unlockCount > 0 }
+                    .associate { LocalDate.parse(it.dayKey) to it.screenTimeMs }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())

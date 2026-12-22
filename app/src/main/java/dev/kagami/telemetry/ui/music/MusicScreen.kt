@@ -474,7 +474,7 @@ fun MusicScreen(
                                 TrackOrder.TIME to "время",
                                 TrackOrder.COUNT to if (isVideo) "просмотры" else "запуски",
                                 TrackOrder.RECENT to "недавние",
-                                TrackOrder.LOUDEST to "громкость"
+                                TrackOrder.LOUDEST to "звук"
                             ),
                             selected = order,
                             onSelect = onSelectOrder

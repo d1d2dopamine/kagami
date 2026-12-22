@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -109,7 +108,7 @@ fun HomeScreen(
     var expanded by remember(state.selectedDate) { mutableStateOf(false) }
     val ready = summary != null && summary.date == state.selectedDate
     val hasUsage = summary != null && ready && (summary.attention.screenTimeMs > 0L || summary.topApps.isNotEmpty() ||
-        summary.attention.unlockCount > 0 || state.selectedDate in week)
+        summary.attention.unlockCount > 0 || summary.attention.screenOnCount > 0)
     var showGeoMapSheet by remember(state.selectedDate) { mutableStateOf(false) }
 
     PullToRefreshBox(
@@ -126,10 +125,12 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
             item(key = "header") {
-                DayPicker(state.selectedDate, week, onSelectDate)
+                val readings = if (hasUsage && attention != null)
+                    week + (state.selectedDate to attention.screenTimeMs) else week
+                DayPicker(state.selectedDate, readings, onSelectDate)
                 if (recordingMode) Text("Часть данных скрыта", color = colors.muted)
             }
-            if (state.permissions != null && !state.permissions.usageStatsGranted) {
+            if (state.permissions?.usageStatsGranted == false) {
                 item(key = "permission_notice") {
                     KagamiWell {
                         Row(
@@ -229,7 +230,7 @@ fun HomeScreen(
                                 if (attention.avgSessionMs > 0) TelemetryFormatters.formatDuration(attention.avgSessionMs) else "—",
                                 "За один сеанс", Modifier.weight(1f)
                             )
-                            QuietFigure(attention.switchesPerHour.toString(), "Смен приложений в час", Modifier.weight(1f))
+                            QuietFigure("%.1f".format(attention.switchesPerHour), "Смен приложений в час", Modifier.weight(1f))
                         }
                     }
 
@@ -285,7 +286,6 @@ fun HomeScreen(
                     )
                 }
             }
-            // 2b. Clean 3-column summary card (notifications, battery/SOT, traffic) -> opens DayEnvironmentSheet
             item(key = "day_signals_strip") {
                 DaySignalsStrip(
                     notifications = state.dayNotifications,
@@ -303,7 +303,6 @@ fun HomeScreen(
                 }
             }
 
-            // 4b. Opt-in offline geozones & trips summary (places + routes + offline Canvas vector map)
             if (geoTrackingEnabled && (state.geoOverview.hasData || state.geoZones.isNotEmpty())) {
                 item(key = "day_geo_places") {
                     GeoPlacesAndRoutesCard(
@@ -315,7 +314,6 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Optional day soundtrack — strictly music tracks (no YouTube / browser movies)
             if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_media_opt_in") {
                     TodayMediaShelf(
@@ -329,7 +327,6 @@ fun HomeScreen(
                 }
             }
 
-            // 5b. Optional watched videos / films shelf — strictly videos & browser movies
             if (mediaTrackingEnabled && (summary?.smartVideoItems?.isNotEmpty() == true || (summary?.totalVideoPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_video_opt_in") {
                     TodayMediaShelf(
@@ -343,7 +340,6 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Optional mood tags (hidden in Recording Mode to keep personal notes private)
             if (moodTagsEnabled && state.isToday && !recordingMode) {
                 item(key = "mood_opt_in") {
                     KagamiMirrorCard {
@@ -684,7 +680,8 @@ private fun AppsUsageSection(
     var selectedCategory by remember { mutableStateOf<AppCategory?>(null) }
     val filteredApps = remember(apps, appCategories, selectedCategory, categoryBreakdown) {
         val filter = selectedCategory
-        if (filter == null || categoryBreakdown.none { it.category == filter }) apps else apps.filter { appCategories[it.pkgName] == filter }
+        if (filter == null || categoryBreakdown.none { it.category == filter }) apps
+        else apps.filter { appCategories[it.pkgName] == filter }
     }
 
     Column(

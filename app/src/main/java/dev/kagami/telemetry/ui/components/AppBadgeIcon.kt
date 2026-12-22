@@ -42,10 +42,6 @@ private object AppIconCache {
     }
 }
 
-/**
- * Compact app icon badge sized to match the optical height of a single lowercase letter (~15dp).
- * Clipped to a soft rounded square (or crisp square in Angular mode) placed before the lowercase app name.
- */
 @Composable
 fun AppBadgeIcon(
     pkgName: String,
@@ -56,7 +52,7 @@ fun AppBadgeIcon(
     val context = LocalContext.current
     val colors = LocalKagamiColors.current
     val rounded = LocalKagamiRounded.current
-    val shape = if (rounded) RoundedCornerShape(3.5.dp) else RoundedCornerShape(0.dp)
+    val shape = if (rounded) RoundedCornerShape(size * 0.24f) else RoundedCornerShape(0.dp)
 
     var iconBitmap by remember(pkgName) { mutableStateOf(AppIconCache.get(pkgName)) }
 
@@ -105,7 +101,7 @@ private fun loadAppIconBitmap(context: Context, pkgName: String): ImageBitmap? {
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             return drawable.bitmap.asImageBitmap()
         }
-        val px = 48
+        val px = 120
         val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         drawable.setBounds(0, 0, px, px)

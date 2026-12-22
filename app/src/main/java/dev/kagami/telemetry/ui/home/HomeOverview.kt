@@ -58,7 +58,7 @@ internal fun DayPicker(
                     .clickable(role = Role.Button, onClickLabel = "Открыть календарь") { calendar = true },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(label, color = colors.ink, style = MaterialTheme.typography.headlineSmall,
+                Text(label, color = colors.ink, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(8.dp))
                 KagamiGlyphIcon(KagamiGlyph.CALENDAR, colors.muted)
@@ -87,12 +87,15 @@ internal fun DayPicker(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (expanded) {
+                        val stamp = value?.let { "%d:%02d".format(it / 3600000, it / 60000 % 60) } ?: "—"
+                        Text(stamp, color = if (selected) colors.accent else colors.muted,
+                            fontSize = 11.sp, maxLines = 1)
                         Box(Modifier.height(88.dp).width(20.dp), contentAlignment = Alignment.BottomCenter) {
                             if (value != null) {
                                 Box(Modifier.fillMaxWidth().height((86f * value / max).coerceAtLeast(2f).dp)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(if (selected) colors.accent else colors.muted))
-                            } else Text("—", color = colors.muted)
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -144,7 +147,10 @@ internal fun ScreenTimeOverview(state: HomeUiState, showTimeline: Boolean, toggl
             .clickable(role = Role.Button, onClickLabel = if (showTimeline) "Скрыть подробности" else "Открыть ритм суток", onClick = toggle)
             .padding(16.dp)
     ) {
-        Text("Экранное время", color = colors.muted, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Экранное время", Modifier.weight(1f), color = colors.muted, style = MaterialTheme.typography.bodyMedium)
+            KagamiGlyphIcon(if (showTimeline) KagamiGlyph.CLOSE else KagamiGlyph.CHEVRON_DOWN, colors.muted)
+        }
         val minutes = duration / 60000L
         Text(buildAnnotatedString {
             val unit = SpanStyle(fontSize = 25.sp)
@@ -152,8 +158,13 @@ internal fun ScreenTimeOverview(state: HomeUiState, showTimeline: Boolean, toggl
                 append((minutes / 60).toString())
                 withStyle(unit) { append(" ч ") }
             }
-            append((minutes % 60).toString())
-            withStyle(unit) { append(" мин") }
+            if (duration in 1L..59999L) {
+                append((duration / 1000).coerceAtLeast(1).toString())
+                withStyle(unit) { append(" с") }
+            } else {
+                append((minutes % 60).toString())
+                withStyle(unit) { append(" мин") }
+            }
         }, style = MaterialTheme.typography.displayMedium.copy(fontSize = 42.sp, lineHeight = 52.sp),
             color = colors.ink)
         if (average != null && average > 0) {

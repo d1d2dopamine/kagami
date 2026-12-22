@@ -382,4 +382,65 @@ class GeoEngineTest {
         assertEquals(1, overview.trips.size)
         assertEquals(1100, overview.totalDistanceM)
     }
+
+    @Test
+    fun geoStateMachine_rejectsImpossibleGpsTeleportSpikeAndKeepsTripClean() {
+        val town = squarePolygon("town", "Town", GeoCategory.VILLAGE, 10, 50.000, 50.050, 30.000, 30.050)
+        val school = GeoZone("school", "School", GeoCategory.SCHOOL, 100, GeoGeometry.Circle(50.018, 30.010, 80.0))
+        val zones = listOf(town, school)
+
+        val t0 = 1_700_000_000_000L
+        var u = GeoStateMachine.onLocationFix(
+            GeoEngineSnapshot(),
+            GeoFix(50.0180, 30.0100, t0, accuracyM = 12f),
+            zones
+        )
+        assertEquals("school", u.nextState.currentZoneId)
+
+        // Sudden 5 km jump in 10 seconds (~1800 km/h) -> must be rejected as teleport spike!
+        val spike = GeoFix(50.0630, 30.0100, t0 + 10_000L, accuracyM = 15f)
+        assertTrue(GeoStateMachine.isTeleportSpike(u.nextState.lastFixLat, u.nextState.lastFixLon, u.nextState.lastFixTsMs, spike))
+        u = GeoStateMachine.onLocationFix(u.nextState, spike, zones, stepDeltaSinceLastTick = 5)
+        assertEquals("school", u.nextState.currentZoneId)
+        assertEquals(50.0180, u.nextState.lastFixLat!!, 1e-6)
+        assertNull(u.emittedTransition)
+
+        // Accuracy > 60m (e.g. 62m) must also be rejected
+        u = GeoStateMachine.onLocationFix(
+            u.nextState,
+            GeoFix(50.0250, 30.0100, t0 + 60_000L, accuracyM = 62f),
+            zones
+        )
+        assertEquals("school", u.nextState.currentZoneId)
+
+        // Legitimate 60 km/h car move (~1 km in 60s) must be accepted
+        val carMove = GeoFix(50.0270, 30.0100, t0 + 60_000L, accuracyM = 14f)
+        assertFalse(GeoStateMachine.isTeleportSpike(u.nextState.lastFixLat, u.nextState.lastFixLon, u.nextState.lastFixTsMs, carMove))
+        u = GeoStateMachine.onLocationFix(u.nextState, carMove, zones)
+        assertEquals("town", u.nextState.currentZoneId)
+    }
+
+    @Test
+    fun geoZoneStore_mergeZonesPreservingHomeKeepsPinnedHomeWhenRemoteLacksIt() {
+        val localHome = GeoZone("home", "Дом", GeoCategory.HOME, 100, GeoGeometry.Circle(50.010, 30.010, 60.0))
+        val oldShop = GeoZone("old_shop", "Old Shop", GeoCategory.SHOP, 95, GeoGeometry.Circle(50.012, 30.012, 50.0))
+        val newSchool = GeoZone("school_1", "School 1", GeoCategory.SCHOOL, 100, GeoGeometry.Circle(50.018, 30.010, 80.0))
+
+        val merged = dev.kagami.telemetry.geo.GeoZoneStore.mergeZonesPreservingHome(
+            existing = listOf(localHome, oldShop),
+            incoming = listOf(newSchool)
+        )
+        assertEquals(2, merged.size)
+        assertTrue(merged.any { it.id == "school_1" })
+        assertTrue(merged.any { it.id == "home" })
+        assertFalse(merged.any { it.id == "old_shop" })
+
+        val remoteHome = GeoZone("home", "Remote Home", GeoCategory.HOME, 100, GeoGeometry.Circle(50.011, 30.011, 55.0))
+        val replaced = dev.kagami.telemetry.geo.GeoZoneStore.mergeZonesPreservingHome(
+            existing = listOf(localHome),
+            incoming = listOf(newSchool, remoteHome)
+        )
+        assertEquals(2, replaced.size)
+        assertEquals("Remote Home", replaced.first { it.id == "home" }.label)
+    }
 }

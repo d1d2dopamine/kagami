@@ -35,15 +35,19 @@ data class GeoEngineUpdate(
 /**
  * Pure, deterministic state machine for offline geofencing & trip recording:
  * - Home Wi-Fi short-circuit: while on home Wi-Fi, zone = `home`, GPS stays 100% OFF (0% battery).
- * - GPS drift hysteresis: ignores noisy fixes (>65 m), requires 2 consecutive confirming samples
+ * - GPS drift hysteresis & anti-teleport: ignores noisy fixes (>60 m) and physically impossible
+ *   teleport spikes (>140 km/h over >=250 m), requires 2 consecutive confirming samples
  *   unless accuracy <= 35 m, preventing ping-ponging across polygon boundaries.
  * - Trip lifecycle: leaving an anchor zone (or walking >=120 m outside) records points, simplifies
  *   via Douglas-Peucker (~12 m), classifies walk/bike/vehicle speed, and emits `k=70` & `k=71`.
  */
 object GeoStateMachine {
 
-    const val MAX_ACCEPTABLE_ACCURACY_M: Float = 65f
+    const val MAX_ACCEPTABLE_ACCURACY_M: Float = 60f
     const val CONFIDENT_ACCURACY_M: Float = 35f
+    const val MAX_REALISTIC_SPEED_KMH: Double = 140.0
+    const val MIN_TELEPORT_CHECK_DIST_M: Double = 250.0
+    const val MAX_TELEPORT_WINDOW_MS: Long = 1_800_000L          // 30 min
     const val ACTIVE_MOVEMENT_INTERVAL_MS: Long = 75_000L       // 75s (within 60-90s spec)
     const val STATIONARY_INTERVAL_MS: Long = 420_000L           // 7 min (within 5-10 min spec)
     const val MIN_TRIP_DISTANCE_M: Int = 90
@@ -51,6 +55,25 @@ object GeoStateMachine {
     const val DOUGLAS_PEUCKER_TOLERANCE_M: Double = 12.0
     const val MIN_DISPLACEMENT_MOVING_M: Double = 22.0
     const val MAX_ACTIVE_TRIP_POINTS: Int = 600
+
+    /**
+     * Detects physically impossible GPS / cell-tower multipath jumps (>140 km/h over >=250 m
+     * within a 30-minute window) so a single bad fix cannot poison zone dwell times or trips.
+     */
+    fun isTeleportSpike(
+        prevLat: Double?,
+        prevLon: Double?,
+        prevTsMs: Long,
+        fix: GeoFix
+    ): Boolean {
+        if (prevLat == null || prevLon == null || prevTsMs <= 0L) return false
+        val dtMs = fix.tsMs - prevTsMs
+        if (dtMs <= 0L || dtMs > MAX_TELEPORT_WINDOW_MS) return false
+        val distM = GeoMath.haversineMeters(prevLat, prevLon, fix.lat, fix.lon)
+        if (distM < MIN_TELEPORT_CHECK_DIST_M) return false
+        val speedKmh = (distM / 1000.0) / (dtMs.toDouble() / 3_600_000.0)
+        return speedKmh > MAX_REALISTIC_SPEED_KMH
+    }
 
     /**
      * Called when the device is confirmed to be on the user's remembered home Wi-Fi.
@@ -132,8 +155,10 @@ object GeoStateMachine {
         stepDeltaSinceLastTick: Int = 0
     ): GeoEngineUpdate {
         val steps = stepDeltaSinceLastTick.coerceAtLeast(0)
-        // Drop grossly inaccurate fixes to prevent false zone jumps
-        if (fix.accuracyM > MAX_ACCEPTABLE_ACCURACY_M) {
+        // Drop grossly inaccurate fixes (>60m) or physically impossible teleport jumps (>140 km/h)
+        if (fix.accuracyM > MAX_ACCEPTABLE_ACCURACY_M ||
+            isTeleportSpike(state.lastFixLat, state.lastFixLon, state.lastFixTsMs, fix)
+        ) {
             return GeoEngineUpdate(
                 nextState = state.copy(
                     onHomeWifi = false,

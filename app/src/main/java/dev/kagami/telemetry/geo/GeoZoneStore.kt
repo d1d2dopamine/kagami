@@ -50,6 +50,16 @@ class GeoZoneStore(context: Context) {
     }
 
     @Synchronized
+    fun importGeoJsonPreservingHome(rawJson: String): Int {
+        val parsed = GeoJsonCodec.parseFeatureCollection(rawJson)
+        if (parsed.isEmpty()) return 0
+        val finalList = mergeZonesPreservingHome(_zones.value, parsed)
+        persistAtomic(finalList)
+        _zones.value = finalList
+        return finalList.size
+    }
+
+    @Synchronized
     fun upsertCircleZone(
         label: String,
         category: GeoCategory,
@@ -121,5 +131,16 @@ class GeoZoneStore(context: Context) {
     companion object {
         const val GEO_DIR_NAME = "geo"
         const val ZONES_FILE_NAME = "zones.geojson"
+
+        /**
+         * Replaces zones with an incoming GeoJSON set while keeping an existing locally-pinned
+         * `home` zone whenever the incoming set doesn't explicitly define a home zone.
+         */
+        fun mergeZonesPreservingHome(existing: List<GeoZone>, incoming: List<GeoZone>): List<GeoZone> {
+            val incomingHasHome = incoming.any { it.category == GeoCategory.HOME || it.id == ZONE_ID_HOME }
+            if (incomingHasHome) return incoming
+            val existingHomes = existing.filter { it.category == GeoCategory.HOME || it.id == ZONE_ID_HOME }
+            return if (existingHomes.isEmpty()) incoming else incoming + existingHomes
+        }
     }
 }

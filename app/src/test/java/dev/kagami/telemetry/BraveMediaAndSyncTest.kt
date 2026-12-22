@@ -88,4 +88,26 @@ class BraveMediaAndSyncTest {
         assertEquals(NetworkType.CONNECTED, lanChg.workSpec.constraints.requiredNetworkType)
         assertTrue(lanChg.workSpec.constraints.requiresCharging())
     }
+
+    @Test
+    fun buildSyncFavorites_mergesImportedAutoAndManualWithoutDuplicates() {
+        val imported = listOf(
+            dev.kagami.telemetry.data.music.ImportedTrack("Deftones", "Sextape", addedAtMs = 1000L, addedApproximate = false)
+        )
+        val autoKey = dev.kagami.telemetry.data.music.FavoriteTracksStore.canonicalTrackKey("Deftones", "Sextape")!!
+        val manualKey = dev.kagami.telemetry.data.music.FavoriteTracksStore.canonicalTrackKey("Loathe", "Is It Really You?")!!
+        val synced = dev.kagami.telemetry.data.music.FavoriteTracksStore.buildSyncFavorites(
+            manualKeys = setOf(manualKey),
+            autoKeys = setOf(autoKey),
+            imported = imported,
+            addedMeta = mapOf(
+                manualKey to dev.kagami.telemetry.data.music.PlaylistAddedInfo(2000L, false)
+            )
+        )
+        assertEquals(2, synced.size)
+        assertEquals("is it really you?", synced.first().title)
+        assertEquals(2000L, synced.first().addedAtMs)
+        assertEquals("Sextape", synced[1].title)
+        assertEquals("imported", synced[1].source)
+    }
 }

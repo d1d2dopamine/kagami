@@ -19,6 +19,15 @@ data class PlaylistAddedInfo(
     val approximate: Boolean = false
 )
 
+@Serializable
+data class SyncedFavoriteTrack(
+    val artist: String = "",
+    val title: String,
+    val addedAtMs: Long? = null,
+    val approximate: Boolean = false,
+    val source: String = "manual"
+)
+
 /**
  * Persistent local memory of favorite tracks + imported playlists (stored outside Room v1).
  *
@@ -241,6 +250,15 @@ class FavoriteTracksStore(context: Context) {
         return added
     }
 
+    fun exportForSync(): List<SyncedFavoriteTrack> {
+        return buildSyncFavorites(
+            manualKeys = loadManualKeys(),
+            autoKeys = loadAutoKeys(),
+            imported = _importedTracks.value,
+            addedMeta = _addedDates.value
+        )
+    }
+
     @Synchronized
     fun clearImported() {
         persistImported(emptyList())
@@ -370,6 +388,59 @@ class FavoriteTracksStore(context: Context) {
                 primaryArtistTrackKey(t.artist, t.title)?.let { putBest(it, info) }
             }
             return out
+        }
+
+        fun buildSyncFavorites(
+            manualKeys: Set<String>,
+            autoKeys: Set<String>,
+            imported: List<ImportedTrack>,
+            addedMeta: Map<String, PlaylistAddedInfo>
+        ): List<SyncedFavoriteTrack> {
+            val byKey = LinkedHashMap<String, SyncedFavoriteTrack>()
+            for (t in imported) {
+                val key = canonicalTrackKey(t.artist, t.title) ?: continue
+                val info = addedMeta[key]
+                byKey[key] = SyncedFavoriteTrack(
+                    artist = t.artist.trim(),
+                    title = t.title.trim(),
+                    addedAtMs = t.addedAtMs ?: info?.addedAtMs,
+                    approximate = if (t.addedAtMs != null) t.addedApproximate else (info?.approximate ?: false),
+                    source = "imported"
+                )
+            }
+            fun addKeySet(keys: Set<String>, src: String) {
+                for (rawKey in keys) {
+                    val parts = rawKey.split('\u0000')
+                    if (parts.size != 2) continue
+                    val artist = parts[0].trim()
+                    val title = parts[1].trim()
+                    if (title.isEmpty()) continue
+                    val key = canonicalTrackKey(artist, title) ?: continue
+                    val info = addedMeta[key]
+                    val existing = byKey[key]
+                    if (existing == null) {
+                        byKey[key] = SyncedFavoriteTrack(
+                            artist = artist,
+                            title = title,
+                            addedAtMs = info?.addedAtMs,
+                            approximate = info?.approximate ?: false,
+                            source = src
+                        )
+                    } else if (existing.addedAtMs == null && info?.addedAtMs != null) {
+                        byKey[key] = existing.copy(
+                            addedAtMs = info.addedAtMs,
+                            approximate = info.approximate
+                        )
+                    }
+                }
+            }
+            addKeySet(autoKeys, "auto")
+            addKeySet(manualKeys, "manual")
+            return byKey.values.sortedWith(
+                compareByDescending<SyncedFavoriteTrack> { it.addedAtMs ?: Long.MIN_VALUE }
+                    .thenBy { it.artist.lowercase(Locale.ROOT) }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+            )
         }
 
         private fun normalize(raw: String?): String {

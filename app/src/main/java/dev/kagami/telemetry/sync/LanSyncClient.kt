@@ -19,8 +19,13 @@ import dev.kagami.telemetry.data.export.ExportHourlySummaryDto
 import dev.kagami.telemetry.data.export.ExportMoodTagDto
 import dev.kagami.telemetry.data.export.ExportPackageDto
 import dev.kagami.telemetry.data.export.ExportSleepWindowDto
+import dev.kagami.telemetry.data.music.FavoriteTracksStore
+import dev.kagami.telemetry.data.music.SyncedFavoriteTrack
+import dev.kagami.telemetry.data.net.DailyNetworkTraffic
+import dev.kagami.telemetry.data.net.NetworkTrafficStore
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.TelemetryRepository
+import dev.kagami.telemetry.geo.GeoZoneStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,7 +92,9 @@ private data class IngestBatchDto(
     @SerialName("hourly_summaries") val hourlySummaries: List<ExportHourlySummaryDto>,
     @SerialName("mood_tags") val moodTags: List<ExportMoodTagDto>,
     val manifest: IngestManifestHintDto,
-    @SerialName("vespian_sleep") val vespianSleep: JsonElement? = null
+    @SerialName("vespian_sleep") val vespianSleep: JsonElement? = null,
+    @SerialName("network_traffic") val networkTraffic: List<DailyNetworkTraffic> = emptyList(),
+    @SerialName("favorite_tracks") val favoriteTracks: List<SyncedFavoriteTrack> = emptyList()
 )
 
 data class LanSyncOutcome(
@@ -114,7 +121,10 @@ class LanSyncClient(
     private val vespianBridge: VespianBridgeClient,
     private val discovery: LanDiscoveryClient = LanDiscoveryClient(context),
     private val prefsStore: KagamiPrefsStore? = null,
-    private val pcActivityStore: PcActivityStore? = null
+    private val pcActivityStore: PcActivityStore? = null,
+    private val geoZoneStore: GeoZoneStore? = null,
+    private val networkTrafficStore: NetworkTrafficStore? = null,
+    private val favoriteTracksStore: FavoriteTracksStore? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val syncMutex = Mutex()
@@ -382,6 +392,8 @@ class LanSyncClient(
         val moods = database.moodTagDao().getAllOrdered().takeLast(200).map { m ->
             ExportMoodTagDto(m.tsMs, m.tzOffsetMin, m.energy, m.anxiety, m.focus, m.tagsCsv, m.note)
         }
+        val trafficDays = networkTrafficStore?.dailyTraffic?.value?.values?.toList()?.takeLast(14).orEmpty()
+        val favTracks = runCatching { favoriteTracksStore?.exportForSync().orEmpty() }.getOrDefault(emptyList())
 
         var cursorId = store.config.value.lastSyncedEventId
         var totalPushed = 0
@@ -413,7 +425,9 @@ class LanSyncClient(
                     mediaTrackingEnabledSinceMs = mediaEnabledSinceMs.takeIf { mediaEnabled && it > 0L },
                     vespianSleepCompatible = vespianElement != null
                 ),
-                vespianSleep = if (batches == 0) vespianElement else null
+                vespianSleep = if (batches == 0) vespianElement else null,
+                networkTraffic = if (batches == 0) trafficDays else emptyList(),
+                favoriteTracks = if (batches == 0) favTracks else emptyList()
             )
 
             val bodyBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
@@ -492,7 +506,44 @@ class LanSyncClient(
             }.getOrDefault(false)
         } else false
 
-        val suffix = if (pcPulled) " · ПК обновлён" else ""
+        // Reverse LAN pull: auto-update offline geozones if PC serves a newer zones.geojson
+        val gStore = geoZoneStore
+        val geoUpdated = if (gStore != null) {
+            runCatching {
+                val knownSha = store.config.value.lastGeoZonesSha256.orEmpty()
+                val query = if (knownSha.isNotEmpty()) "?sha256=$knownSha" else ""
+                val (code, body) = getPinnedHttps(
+                    host = host,
+                    port = port,
+                    path = "/v1/geo-zones$query",
+                    expectedPinSha256 = pin,
+                    headers = mapOf(
+                        "X-Kagami-Device-Id" to cfg.deviceId,
+                        "X-Kagami-Device-Secret" to secret
+                    )
+                )
+                if (code == 200) {
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val remoteSha = obj["sha256"]?.jsonPrimitive?.content?.trim()?.lowercase().orEmpty()
+                    val rawGeoJson = obj["geojson"]?.jsonPrimitive?.content.orEmpty()
+                    if (remoteSha.length == 64 && rawGeoJson.isNotBlank() &&
+                        sha256Hex(rawGeoJson.toByteArray(Charsets.UTF_8)) == remoteSha
+                    ) {
+                        val imported = gStore.importGeoJsonPreservingHome(rawGeoJson)
+                        if (imported > 0) {
+                            store.updateGeoZonesSha256(remoteSha)
+                            true
+                        } else false
+                    } else false
+                } else false
+            }.getOrDefault(false)
+        } else false
+
+        val suffixes = buildList {
+            if (pcPulled) add("ПК обновлён")
+            if (geoUpdated) add("геозоны обновлены")
+        }
+        val suffix = if (suffixes.isNotEmpty()) " · " + suffixes.joinToString(" · ") else ""
         return LanSyncOutcome(
             ok = true,
             pushedEvents = totalPushed,

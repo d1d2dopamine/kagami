@@ -66,7 +66,10 @@ class KagamiApplication : Application() {
             lanSyncStore,
             vespianBridge,
             prefsStore = prefsStore,
-            pcActivityStore = pcActivityStore
+            pcActivityStore = pcActivityStore,
+            geoZoneStore = geoZoneStore,
+            networkTrafficStore = networkTrafficStore,
+            favoriteTracksStore = favoriteTracksStore
         )
     }
     val geoZoneStore: GeoZoneStore by lazy { GeoZoneStore(this) }

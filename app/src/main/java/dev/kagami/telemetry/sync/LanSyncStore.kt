@@ -17,7 +17,8 @@ data class LanSyncConfig(
     val lastSyncedTsMs: Long = 0L,
     val lastSyncAtMs: Long = 0L,
     val lastSyncStatus: String = "not_paired",
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    val lastGeoZonesSha256: String? = null
 ) {
     val isPaired: Boolean
         get() = !host.isNullOrBlank() &&
@@ -55,7 +56,8 @@ class LanSyncStore(context: Context) {
             lastSyncedTsMs = prefs.getLong(KEY_LAST_TS_MS, 0L),
             lastSyncAtMs = prefs.getLong(KEY_LAST_SYNC_AT, 0L),
             lastSyncStatus = prefs.getString(KEY_LAST_STATUS, "not_paired") ?: "not_paired",
-            lastSyncError = prefs.getString(KEY_LAST_ERROR, null)?.takeIf { it.isNotBlank() }
+            lastSyncError = prefs.getString(KEY_LAST_ERROR, null)?.takeIf { it.isNotBlank() },
+            lastGeoZonesSha256 = prefs.getString(KEY_LAST_GEO_ZONES_SHA256, null)?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -106,6 +108,10 @@ class LanSyncStore(context: Context) {
         )
     }
 
+    fun updateGeoZonesSha256(sha256: String?) = update {
+        it.copy(lastGeoZonesSha256 = sha256?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() })
+    }
+
     fun recordSyncStatus(status: String, error: String? = null, nowMs: Long = System.currentTimeMillis()) = update {
         it.copy(
             lastSyncAtMs = nowMs,
@@ -146,6 +152,7 @@ class LanSyncStore(context: Context) {
             .putLong(KEY_LAST_SYNC_AT, next.lastSyncAtMs)
             .putString(KEY_LAST_STATUS, next.lastSyncStatus)
             .putString(KEY_LAST_ERROR, next.lastSyncError)
+            .putString(KEY_LAST_GEO_ZONES_SHA256, next.lastGeoZonesSha256)
             .apply()
     }
 
@@ -162,6 +169,7 @@ class LanSyncStore(context: Context) {
         private const val KEY_LAST_SYNC_AT = "last_sync_at_ms"
         private const val KEY_LAST_STATUS = "last_sync_status"
         private const val KEY_LAST_ERROR = "last_sync_error"
+        private const val KEY_LAST_GEO_ZONES_SHA256 = "last_geo_zones_sha256"
         private const val KEY_GITHUB_UPDATE_TOKEN = "github_update_token"
     }
 }

@@ -25,6 +25,9 @@ data class MediaSessionMeta(
     @SerialName("vol_step") val volumeStep: Int? = null,
     @SerialName("vol_max") val volumeMax: Int? = null,
     @SerialName("content_type") val contentType: String? = null,
+    // True for mid-session periodic/foreground checkpoints so ListeningLibrary adds
+    // elapsed duration without inflating play/start counts.
+    @SerialName("checkpoint") val isCheckpoint: Boolean = false,
     // Empty for contiguous sessions and legacy events.
     @SerialName("intervals") val intervals: List<PlayedInterval> = emptyList()
 )
@@ -147,6 +150,9 @@ class MediaSessionAccumulator(
         var playingSinceMs: Long? = null,
         var pausedAtMs: Long? = null,
         var lastPlaybackPosMs: Long? = null,
+        var lastPlaybackPosTsMs: Long? = null,
+        var playbackSpeed: Float = 1f,
+        var hasEmittedCheckpoint: Boolean = false,
         var liked: Boolean = false,
         var volumePctSum: Long = 0L,
         var volumeSamples: Int = 0,
@@ -190,11 +196,13 @@ class MediaSessionAccumulator(
         isLiked: Boolean = false,
         volumePct: Int? = null,
         volumeStep: Int? = null,
-        volumeMax: Int? = null
+        volumeMax: Int? = null,
+        playbackSpeed: Float = 1f
     ): List<CompletedMediaSession> {
         val rawClean = trackKey.normalized()
         val emitted = ArrayList<CompletedMediaSession>()
         val existing = sessionsByPkg[packageName]
+        val safeSpeed = playbackSpeed.takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f
 
         // Players like YouTube transiently emit empty metadata during ads/buffering/quality switches;
         // preserve the active track identity rather than splitting or dropping the session.
@@ -211,24 +219,37 @@ class MediaSessionAccumulator(
 
         if (existing != null && !existing.track.sameTrackAs(cleanTrack)) {
             // Track changed: finalize old track first
-            finalizeState(existing, nowMs)?.let { emitted += it }
+            emitted += finalizeStateSessions(existing, nowMs)
             sessionsByPkg.remove(packageName)
         } else if (existing != null && isPlaying && playbackPositionMs != null) {
-            // Detect in-place repeat loop (Repeat-1 on the exact same song without a title change):
-            // playback position jumped back from >= 30s to <= 12s (delta >= 20s).
+            // Detect in-place repeat loop (Repeat-1 on the exact same song without a title change).
+            // Media3/ExoPlayer players (including Lane) do NOT emit per-second position callbacks:
+            // they emit pos=0 on start and pos=0 again when looping! Extrapolate expected position
+            // from lastPlaybackPosMs + elapsed * playbackSpeed AND check wall-clock elapsed.
             val prevPos = existing.lastPlaybackPosMs
+            val prevPosTs = existing.lastPlaybackPosTsMs
             val duration = existing.track.trackDurMs ?: cleanTrack.trackDurMs
             val currentElapsed = existing.accumulatedPlayedMs +
                 (existing.playingSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
-            // A backward seek in the middle of a track is not evidence of a repeat.
-            if (prevPos != null && duration != null && existing.pausedAtMs == null &&
-                prevPos >= duration - minOf(duration / 10, 12_000L) &&
-                prevPos >= REPEAT_LOOP_MIN_PREV_POS_MS &&
+            val extrapolatedPrevPos = if (prevPos != null && prevPosTs != null && nowMs > prevPosTs && existing.pausedAtMs == null) {
+                prevPos + ((nowMs - prevPosTs) * existing.playbackSpeed).toLong()
+            } else {
+                prevPos
+            }
+            // A backward seek in the middle of a track (e.g. 45s -> 5s in a 4m song) is NOT a repeat.
+            val reachedEndByPosition = duration != null && duration >= REPEAT_LOOP_MIN_DURATION_MS &&
+                extrapolatedPrevPos != null &&
+                extrapolatedPrevPos >= duration - minOf(duration / 5, REPEAT_LOOP_END_MARGIN_MS) &&
+                extrapolatedPrevPos >= REPEAT_LOOP_MIN_PREV_POS_MS &&
+                (extrapolatedPrevPos - playbackPositionMs) >= REPEAT_LOOP_MIN_DROP_MS
+            val reachedEndByElapsed = duration != null && duration >= REPEAT_LOOP_MIN_DURATION_MS &&
+                currentElapsed >= maxOf(REPEAT_LOOP_MIN_PREV_POS_MS, (duration * 0.80).toLong())
+            if (existing.pausedAtMs == null &&
                 playbackPositionMs in 0L..REPEAT_LOOP_MAX_NEW_POS_MS &&
-                (prevPos - playbackPositionMs) >= REPEAT_LOOP_MIN_DROP_MS &&
+                (reachedEndByPosition || reachedEndByElapsed) &&
                 currentElapsed >= minPlayedMs
             ) {
-                finalizeState(existing, nowMs)?.let { emitted += it }
+                emitted += finalizeStateSessions(existing, nowMs)
                 sessionsByPkg.remove(packageName)
             }
         }
@@ -244,6 +265,8 @@ class MediaSessionAccumulator(
                     playingSinceMs = nowMs,
                     pausedAtMs = null,
                     lastPlaybackPosMs = playbackPositionMs?.takeIf { it >= 0L },
+                    lastPlaybackPosTsMs = if (playbackPositionMs != null && playbackPositionMs >= 0L) nowMs else null,
+                    playbackSpeed = safeSpeed,
                     liked = isLiked
                 )
                 created.recordVolume(volumePct, volumeStep, volumeMax)
@@ -253,7 +276,7 @@ class MediaSessionAccumulator(
                 val pauseLimitMs = effectivePauseThresholdMs(current.track)
                 if (pausedAt != null && nowMs - pausedAt >= pauseLimitMs) {
                     // Pause exceeded merge window -> finalize old session and start fresh
-                    finalizeState(current, pausedAt)?.let { emitted += it }
+                    emitted += finalizeStateSessions(current, pausedAt)
                     val created = TrackState(
                         track = cleanTrack,
                         audioOutput = audioOutput,
@@ -261,6 +284,8 @@ class MediaSessionAccumulator(
                         playingSinceMs = nowMs,
                         pausedAtMs = null,
                         lastPlaybackPosMs = playbackPositionMs?.takeIf { it >= 0L },
+                        lastPlaybackPosTsMs = if (playbackPositionMs != null && playbackPositionMs >= 0L) nowMs else null,
+                        playbackSpeed = safeSpeed,
                         liked = isLiked
                     )
                     created.recordVolume(volumePct, volumeStep, volumeMax)
@@ -272,10 +297,12 @@ class MediaSessionAccumulator(
                     }
                     current.pausedAtMs = null
                     current.audioOutput = audioOutput
+                    current.playbackSpeed = safeSpeed
                     if (isLiked) current.liked = true
                     current.recordVolume(volumePct, volumeStep, volumeMax)
                     if (playbackPositionMs != null && playbackPositionMs >= 0L) {
                         current.lastPlaybackPosMs = playbackPositionMs
+                        current.lastPlaybackPosTsMs = nowMs
                     }
                     current.track = current.track.copy(
                         artist = cleanTrack.artist ?: current.track.artist,
@@ -288,7 +315,7 @@ class MediaSessionAccumulator(
             if (current != null) {
                 if (isLiked) current.liked = true
                 current.recordVolume(volumePct, volumeStep, volumeMax)
-                finalizeState(current, nowMs)?.let { emitted += it }
+                emitted += finalizeStateSessions(current, nowMs)
                 sessionsByPkg.remove(packageName)
             }
         } else {
@@ -306,6 +333,7 @@ class MediaSessionAccumulator(
                 }
                 if (playbackPositionMs != null && playbackPositionMs >= 0L) {
                     current.lastPlaybackPosMs = playbackPositionMs
+                    current.lastPlaybackPosTsMs = nowMs
                 }
                 if (current.pausedAtMs == null) {
                     current.pausedAtMs = nowMs
@@ -325,8 +353,144 @@ class MediaSessionAccumulator(
 
     @Synchronized
     fun onSessionRemoved(packageName: String, nowMs: Long): CompletedMediaSession? {
-        val state = sessionsByPkg.remove(packageName) ?: return null
-        return finalizeState(state, nowMs)
+        return onSessionRemovedAll(packageName, nowMs).lastOrNull()
+    }
+
+    @Synchronized
+    fun onSessionRemovedAll(packageName: String, nowMs: Long): List<CompletedMediaSession> {
+        val state = sessionsByPkg.remove(packageName) ?: return emptyList()
+        return finalizeStateSessions(state, nowMs)
+    }
+
+    /**
+     * Checkpoints currently active (playing or paused) sessions into completed chunks without
+     * interrupting playback and without double-counting time:
+     * - For Repeat-1 music loops whose elapsed playback exceeded `trackDurMs`, splits full
+     *   completed loops into distinct sessions (`isCheckpoint = false`) so repeat counts stay exact.
+     * - For an in-progress single track or long video, flushes elapsed seconds (`>= minChunkMs`)
+     *   immediately to Room so opening the app or process kills never lose listening time.
+     */
+    @Synchronized
+    fun checkpointPackage(
+        packageName: String,
+        nowMs: Long,
+        minChunkMs: Long = MIN_PLAYED_DURATION_MS,
+        flushPartial: Boolean = true
+    ): List<CompletedMediaSession> {
+        val state = sessionsByPkg[packageName] ?: return emptyList()
+        return checkpointStateLocked(state, nowMs, minChunkMs, flushPartial)
+    }
+
+    @Synchronized
+    fun checkpointActiveSessions(
+        nowMs: Long,
+        minChunkMs: Long = MIN_PLAYED_DURATION_MS,
+        flushPartial: Boolean = true
+    ): List<CompletedMediaSession> {
+        val emitted = ArrayList<CompletedMediaSession>()
+        for (state in sessionsByPkg.values) {
+            emitted += checkpointStateLocked(state, nowMs, minChunkMs, flushPartial)
+        }
+        return emitted
+    }
+
+    private fun checkpointStateLocked(
+        state: TrackState,
+        nowMs: Long,
+        minChunkMs: Long,
+        flushPartial: Boolean
+    ): List<CompletedMediaSession> {
+        val started = state.playingSinceMs
+        val effectiveEndMs = if (started != null) nowMs else (state.pausedAtMs ?: nowMs)
+        var total = state.accumulatedPlayedMs
+        if (started != null && nowMs > started) {
+            total += (nowMs - started)
+        }
+        val requiredMin = minOf(minChunkMs, if (state.liked) minLikedMs else minPlayedMs)
+        if (total < requiredMin) return emptyList()
+
+        val track = state.track.normalized()
+        val contentKind = MediaContentClassifier.classify(
+            pkgName = track.packageName,
+            artist = track.artist,
+            title = track.title,
+            album = track.album,
+            trackDurMs = track.trackDurMs
+        )
+        val trackDur = track.trackDurMs
+        val canSplitMusicLoops = contentKind == MediaContentKind.MUSIC &&
+            trackDur != null &&
+            trackDur in REPEAT_LOOP_MIN_DURATION_MS..MAX_REPEAT_LOOP_TRACK_MS
+
+        val emitted = ArrayList<CompletedMediaSession>()
+
+        if (canSplitMusicLoops && trackDur != null && total >= trackDur) {
+            var remaining = total.coerceAtMost(MAX_SINGLE_SESSION_MS)
+            val loopCount = (remaining / trackDur).toInt().coerceAtMost(MAX_SPLIT_LOOPS)
+            val baseStartMs = effectiveEndMs - remaining
+            for (i in 0 until loopCount) {
+                val loopEndMs = baseStartMs + (i + 1L) * trackDur
+                val chunkIsCheckpoint = (i == 0 && state.hasEmittedCheckpoint)
+                emitted += buildCompletedSession(
+                    state = state,
+                    track = track,
+                    contentKind = contentKind,
+                    endTsMs = loopEndMs,
+                    playedMs = trackDur,
+                    intervals = emptyList(),
+                    isCheckpoint = chunkIsCheckpoint
+                )
+                state.hasEmittedCheckpoint = false
+                remaining -= trackDur
+            }
+            if (flushPartial && remaining >= requiredMin) {
+                emitted += buildCompletedSession(
+                    state = state,
+                    track = track,
+                    contentKind = contentKind,
+                    endTsMs = effectiveEndMs,
+                    playedMs = remaining,
+                    intervals = emptyList(),
+                    isCheckpoint = false
+                )
+                state.hasEmittedCheckpoint = true
+                state.accumulatedPlayedMs = 0L
+                state.intervals.clear()
+                if (started != null) state.playingSinceMs = nowMs
+            } else {
+                // Keep remainder (< trackDur) accumulating into the next loop
+                state.accumulatedPlayedMs = if (started != null) 0L else remaining
+                state.intervals.clear()
+                if (started != null) {
+                    state.playingSinceMs = (nowMs - remaining).coerceAtLeast(0L)
+                }
+            }
+            return emitted
+        }
+
+        if (!flushPartial) return emptyList()
+
+        val cappedTotal = total.coerceAtMost(MAX_SINGLE_SESSION_MS)
+        val intervals = if (state.intervals.isNotEmpty() && total == cappedTotal) {
+            state.intervals + listOfNotNull(started?.takeIf { it < effectiveEndMs }?.let { PlayedInterval(it, effectiveEndMs) })
+        } else emptyList()
+
+        emitted += buildCompletedSession(
+            state = state,
+            track = track,
+            contentKind = contentKind,
+            endTsMs = effectiveEndMs,
+            playedMs = cappedTotal,
+            intervals = intervals,
+            isCheckpoint = state.hasEmittedCheckpoint
+        )
+        state.hasEmittedCheckpoint = true
+        state.accumulatedPlayedMs = 0L
+        state.intervals.clear()
+        if (started != null) {
+            state.playingSinceMs = nowMs
+        }
+        return emitted
     }
 
     @Synchronized
@@ -337,7 +501,7 @@ class MediaSessionAccumulator(
             val pausedAt = state.pausedAtMs
             val pauseLimitMs = effectivePauseThresholdMs(state.track)
             if (state.playingSinceMs == null && pausedAt != null && nowMs - pausedAt >= pauseLimitMs) {
-                finalizeState(state, pausedAt)?.let { emitted += it }
+                emitted += finalizeStateSessions(state, pausedAt)
                 toRemove += pkg
             }
         }
@@ -349,29 +513,30 @@ class MediaSessionAccumulator(
     fun flushAll(nowMs: Long): List<CompletedMediaSession> {
         val emitted = ArrayList<CompletedMediaSession>()
         for ((_, state) in sessionsByPkg) {
-            finalizeState(state, nowMs)?.let { emitted += it }
+            emitted += finalizeStateSessions(state, nowMs)
         }
         sessionsByPkg.clear()
         return emitted
     }
 
-    private fun finalizeState(state: TrackState, endTsMs: Long): CompletedMediaSession? {
+    private fun finalizeStateSessions(state: TrackState, endTsMs: Long): List<CompletedMediaSession> {
         val started = state.playingSinceMs
         var total = state.accumulatedPlayedMs
         if (started != null && endTsMs > started) {
             total += (endTsMs - started)
         }
-        val requiredMin = if (state.liked) minLikedMs else minPlayedMs
-        if (total < requiredMin) return null
+        val requiredMin = if (state.hasEmittedCheckpoint) {
+            MIN_CHECKPOINT_TAIL_MS
+        } else if (state.liked) {
+            minLikedMs
+        } else {
+            minPlayedMs
+        }
+        if (total < requiredMin) return emptyList()
 
         val track = state.track.normalized()
         val cappedTotal = total.coerceAtMost(MAX_SINGLE_SESSION_MS)
-        val intervals = if (state.intervals.isNotEmpty() && total == cappedTotal) {
-            state.intervals + listOfNotNull(started?.takeIf { it < endTsMs }?.let { PlayedInterval(it, endTsMs) })
-        } else emptyList()
-        val avgVol = if (state.volumeSamples > 0) {
-            (state.volumePctSum / state.volumeSamples).toInt().coerceIn(0, 100)
-        } else null
+        val effectiveEndMs = state.pausedAtMs ?: endTsMs
         val contentKind = MediaContentClassifier.classify(
             pkgName = track.packageName,
             artist = track.artist,
@@ -379,10 +544,87 @@ class MediaSessionAccumulator(
             album = track.album,
             trackDurMs = track.trackDurMs
         )
+
+        // If a music track looped multiple times silently without intermediate callbacks,
+        // split into honest per-loop entries so Repeat-1 play counts match real listens.
+        val trackDur = track.trackDurMs
+        if (contentKind == MediaContentKind.MUSIC &&
+            trackDur != null &&
+            trackDur in REPEAT_LOOP_MIN_DURATION_MS..MAX_REPEAT_LOOP_TRACK_MS &&
+            cappedTotal >= (trackDur * 1.85).toLong()
+        ) {
+            val sessions = ArrayList<CompletedMediaSession>()
+            var remaining = cappedTotal
+            val baseStartMs = effectiveEndMs - cappedTotal
+            var cursorEnd = baseStartMs
+            var idx = 0
+            while (remaining >= trackDur && idx < MAX_SPLIT_LOOPS) {
+                cursorEnd += trackDur
+                sessions += buildCompletedSession(
+                    state = state,
+                    track = track,
+                    contentKind = contentKind,
+                    endTsMs = cursorEnd,
+                    playedMs = trackDur,
+                    intervals = emptyList(),
+                    isCheckpoint = (idx == 0 && state.hasEmittedCheckpoint)
+                )
+                remaining -= trackDur
+                idx++
+            }
+            if (remaining >= minPlayedMs) {
+                sessions += buildCompletedSession(
+                    state = state,
+                    track = track,
+                    contentKind = contentKind,
+                    endTsMs = maxOf(effectiveEndMs, cursorEnd + 1L),
+                    playedMs = remaining,
+                    intervals = emptyList(),
+                    isCheckpoint = false
+                )
+            } else if (remaining > 0L && sessions.isNotEmpty()) {
+                val last = sessions.removeAt(sessions.lastIndex)
+                sessions += last.copy(
+                    endTsMs = maxOf(effectiveEndMs, last.endTsMs),
+                    playedMs = last.playedMs + remaining
+                )
+            }
+            return sessions
+        }
+
+        val intervals = if (state.intervals.isNotEmpty() && total == cappedTotal) {
+            state.intervals + listOfNotNull(started?.takeIf { it < endTsMs }?.let { PlayedInterval(it, endTsMs) })
+        } else emptyList()
+
+        return listOf(
+            buildCompletedSession(
+                state = state,
+                track = track,
+                contentKind = contentKind,
+                endTsMs = effectiveEndMs,
+                playedMs = cappedTotal,
+                intervals = intervals,
+                isCheckpoint = state.hasEmittedCheckpoint
+            )
+        )
+    }
+
+    private fun buildCompletedSession(
+        state: TrackState,
+        track: MediaTrackKey,
+        contentKind: MediaContentKind,
+        endTsMs: Long,
+        playedMs: Long,
+        intervals: List<PlayedInterval>,
+        isCheckpoint: Boolean
+    ): CompletedMediaSession {
+        val avgVol = if (state.volumeSamples > 0) {
+            (state.volumePctSum / state.volumeSamples).toInt().coerceIn(0, 100)
+        } else null
         return CompletedMediaSession(
             packageName = track.packageName,
-            endTsMs = state.pausedAtMs ?: endTsMs,
-            playedMs = cappedTotal,
+            endTsMs = endTsMs,
+            playedMs = playedMs,
             meta = MediaSessionMeta(
                 artist = track.artist,
                 title = track.title,
@@ -395,6 +637,7 @@ class MediaSessionAccumulator(
                 volumeStep = state.lastVolumeStep,
                 volumeMax = state.lastVolumeMax,
                 contentType = contentKind.id,
+                isCheckpoint = isCheckpoint,
                 intervals = intervals.takeIf { it.size > 1 }.orEmpty()
             )
         )
@@ -403,11 +646,16 @@ class MediaSessionAccumulator(
     companion object {
         const val MIN_PLAYED_DURATION_MS: Long = 8_000L
         const val MIN_LIKED_DURATION_MS: Long = 3_000L
+        private const val MIN_CHECKPOINT_TAIL_MS: Long = 2_000L
         const val PAUSE_MERGE_THRESHOLD_MS: Long = 30_000L
         const val VIDEO_PAUSE_MERGE_THRESHOLD_MS: Long = 120_000L
-        private const val REPEAT_LOOP_MIN_PREV_POS_MS: Long = 30_000L
-        private const val REPEAT_LOOP_MAX_NEW_POS_MS: Long = 12_000L
-        private const val REPEAT_LOOP_MIN_DROP_MS: Long = 20_000L
+        private const val REPEAT_LOOP_MIN_DURATION_MS: Long = 15_000L
+        private const val MAX_REPEAT_LOOP_TRACK_MS: Long = 20L * 60L * 1000L
+        private const val REPEAT_LOOP_MIN_PREV_POS_MS: Long = 25_000L
+        private const val REPEAT_LOOP_MAX_NEW_POS_MS: Long = 15_000L
+        private const val REPEAT_LOOP_MIN_DROP_MS: Long = 15_000L
+        private const val REPEAT_LOOP_END_MARGIN_MS: Long = 18_000L
+        private const val MAX_SPLIT_LOOPS: Int = 200
         private const val MAX_SINGLE_SESSION_MS: Long = 12L * 60L * 60L * 1000L
 
         @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)

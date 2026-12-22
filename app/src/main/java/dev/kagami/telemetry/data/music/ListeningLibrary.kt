@@ -335,7 +335,7 @@ internal fun listeningLibrary(
         song.sessions += ListeningSession(
             endMs = last,
             durationMs = played,
-            startedHere = spans.first().from >= from,
+            startedHere = spans.first().from >= from && meta?.isCheckpoint != true,
             continues = row.tsMs > until,
             volumePct = meta?.volumePct,
             volumePeakPct = meta?.volumePeakPct,

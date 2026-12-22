@@ -47,16 +47,11 @@ class UsageEventsCollector(
         val beginMs = computeQueryWindowStart(lastSyncedTs, nowMs)
 
         return runCatching {
-            // Seed active session from the last unclosed ACTIVITY_RESUMED stored before this window,
-            // so sessions spanning two sync bursts are never lost.
-            val activeSessions = HashMap<String, Long>()
-            val priorBoundary = repository.getLastSessionBoundaryBefore(beginMs)
-            if (priorBoundary != null &&
-                priorBoundary.kind == EventKind.ACTIVITY_RESUMED &&
-                !priorBoundary.pkgName.isNullOrBlank()
-            ) {
-                activeSessions[priorBoundary.pkgName] = priorBoundary.tsMs
-            }
+            // Reconstruct all open app sessions from recent boundaries before this window
+            // (not just LIMIT 1, because Android's delayed ACTIVITY_STOPPED for a previous app
+            // routinely arrives AFTER ACTIVITY_RESUMED of the new foreground app).
+            val priorBoundaries = repository.getRecentSessionBoundariesBefore(beginMs, limit = 60)
+            val activeSessions = reconstructOpenSessions(priorBoundaries)
 
             val usageEvents = usm.queryEvents(beginMs, nowMs)
             val parsed = ArrayList<RawTelemetryEvent>(256)
@@ -73,8 +68,29 @@ class UsageEventsCollector(
                 val ts = event.timeStamp
                 if (ts > maxSeenTs) maxSeenTs = ts
 
-                val mappedKind = mapUsageEventType(event.eventType) ?: continue
                 val pkg = event.packageName?.takeIf { it.isNotBlank() }
+
+                // Handle ACTIVITY_STOPPED strictly as a fallback closer: if ACTIVITY_PAUSED already
+                // closed this package, drop the redundant stopped event instead of writing noisy
+                // valInt=null rows that bloat the DB and break session boundary lookbacks.
+                if (event.eventType == UsageEvents.Event.ACTIVITY_STOPPED) {
+                    val startedAt = if (pkg != null) activeSessions.remove(pkg) else null
+                    val duration = computeClampedDurationMs(startedAt, ts)
+                    if (duration != null) {
+                        if (minBatchTs == null || ts < minBatchTs) minBatchTs = ts
+                        if (maxBatchTs == null || ts > maxBatchTs) maxBatchTs = ts
+                        parsed += RawTelemetryEvent(
+                            tsMs = ts,
+                            tzOffsetMin = TelemetryRepository.currentTzOffsetMin(ts),
+                            kind = EventKind.ACTIVITY_PAUSED,
+                            packageName = pkg,
+                            valInt = duration
+                        )
+                    }
+                    continue
+                }
+
+                val mappedKind = mapUsageEventType(event.eventType) ?: continue
 
                 if (minBatchTs == null || ts < minBatchTs) minBatchTs = ts
                 if (maxBatchTs == null || ts > maxBatchTs) maxBatchTs = ts
@@ -215,10 +231,39 @@ class UsageEventsCollector(
             return if (diff in 1L..MAX_SINGLE_SESSION_MS) diff else null
         }
 
+        /**
+         * Replays recent session boundary rows (passed in descending order from SQL `ORDER BY ts_ms DESC`)
+         * in chronological order to recover every still-open foreground app before `beginMs`,
+         * even when delayed `ACTIVITY_STOPPED` events of previous apps occurred after `ACTIVITY_RESUMED`.
+         */
+        fun reconstructOpenSessions(
+            recentBoundariesDesc: List<dev.kagami.telemetry.data.db.LastOpenSessionRow>
+        ): HashMap<String, Long> {
+            val active = HashMap<String, Long>()
+            for (row in recentBoundariesDesc.asReversed()) {
+                when (row.kind) {
+                    EventKind.ACTIVITY_RESUMED -> {
+                        if (!row.pkgName.isNullOrBlank()) {
+                            active[row.pkgName] = row.tsMs
+                        }
+                    }
+                    EventKind.ACTIVITY_PAUSED -> {
+                        if (!row.pkgName.isNullOrBlank()) {
+                            active.remove(row.pkgName)
+                        }
+                    }
+                    EventKind.SCREEN_NON_INTERACTIVE,
+                    EventKind.KEYGUARD_SHOWN,
+                    EventKind.DEVICE_SHUTDOWN,
+                    EventKind.DEVICE_STARTUP -> active.clear()
+                }
+            }
+            return active
+        }
+
         fun mapUsageEventType(eventType: Int): Int? = when (eventType) {
             UsageEvents.Event.ACTIVITY_RESUMED -> EventKind.ACTIVITY_RESUMED
-            UsageEvents.Event.ACTIVITY_PAUSED,
-            UsageEvents.Event.ACTIVITY_STOPPED -> EventKind.ACTIVITY_PAUSED
+            UsageEvents.Event.ACTIVITY_PAUSED -> EventKind.ACTIVITY_PAUSED
             UsageEvents.Event.SCREEN_INTERACTIVE -> EventKind.SCREEN_INTERACTIVE
             UsageEvents.Event.SCREEN_NON_INTERACTIVE -> EventKind.SCREEN_NON_INTERACTIVE
             UsageEvents.Event.KEYGUARD_SHOWN -> EventKind.KEYGUARD_SHOWN

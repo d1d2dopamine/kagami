@@ -13,6 +13,15 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
+data class AppSessionSpan(
+    val pkgId: Long?,
+    val pkgName: String?,
+    val startMs: Long,
+    val endMs: Long
+) {
+    val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
+}
+
 data class SleepWindowEstimate(
     val startMs: Long,
     val endMs: Long,
@@ -200,6 +209,103 @@ class SummaryAggregator(private val database: KagamiDatabase) {
         private const val MIN_SLEEP_GAP_MS = 150L * 60L * 1000L // 2.5 hours
         private const val BRIEF_CHECK_TOLERANCE_MS = 4L * 60L * 1000L
         private const val MAX_SLEEP_WINDOWS_PER_DAY = 3
+        private const val MAX_RECONSTRUCTED_SESSION_MS = 4L * HOUR_MS
+        private const val DUPLICATE_PAUSED_GUARD_MS = 1_500L
+
+        /**
+         * Extracts all non-noise foreground app sessions overlapping `[dayStartMs, dayEndMs)`:
+         * 1. Uses recorded `ACTIVITY_PAUSED` durations (`valInt > 0`) as primary ground truth.
+         * 2. Deterministically recovers historical sessions whose `valInt` was lost (`null`) on
+         *    `ACTIVITY_PAUSED` or whose screen turned off (`SCREEN_NON_INTERACTIVE` / `KEYGUARD_SHOWN` /
+         *    `DEVICE_SHUTDOWN`) without a synthetic closing `ACTIVITY_PAUSED`, while strictly avoiding
+         *    double-counting whenever a real `valInt > 0` close exists within ±1.5s.
+         */
+        fun resolveAppSessionSpans(
+            dayRows: List<DayTimelineEventRow>,
+            dayStartMs: Long,
+            dayEndMs: Long
+        ): List<AppSessionSpan> {
+            if (dayRows.isEmpty()) return emptyList()
+            val spans = ArrayList<AppSessionSpan>()
+            // key: pkgName -> (resumedTsMs, pkgId)
+            val openByPkg = HashMap<String, Pair<Long, Long?>>()
+
+            fun hasRecordedCloseNearby(index: Int, pkgName: String, tsMs: Long): Boolean {
+                val lo = (index - 6).coerceAtLeast(0)
+                val hi = (index + 6).coerceAtMost(dayRows.lastIndex)
+                for (j in lo..hi) {
+                    val other = dayRows[j]
+                    if (other.kind == EventKind.ACTIVITY_PAUSED &&
+                        other.pkgName == pkgName &&
+                        (other.valInt ?: 0L) > 0L &&
+                        kotlin.math.abs(other.tsMs - tsMs) <= DUPLICATE_PAUSED_GUARD_MS
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+
+            fun addClamped(pkgId: Long?, pkgName: String?, rawStartMs: Long, rawEndMs: Long) {
+                if (UsageEventsCollector.isSystemNoisePackage(pkgName)) return
+                val start = rawStartMs.coerceAtLeast(dayStartMs)
+                val end = rawEndMs.coerceAtMost(dayEndMs)
+                if (end > start) {
+                    spans += AppSessionSpan(pkgId = pkgId, pkgName = pkgName, startMs = start, endMs = end)
+                }
+            }
+
+            for (i in dayRows.indices) {
+                val row = dayRows[i]
+                when (row.kind) {
+                    EventKind.ACTIVITY_RESUMED -> {
+                        val pkg = row.pkgName
+                        if (!pkg.isNullOrBlank()) {
+                            openByPkg[pkg] = row.tsMs to row.pkgId
+                        }
+                    }
+                    EventKind.ACTIVITY_PAUSED -> {
+                        val pkg = row.pkgName
+                        val dur = row.valInt ?: 0L
+                        if (dur > 0L) {
+                            if (pkg != null) openByPkg.remove(pkg)
+                            addClamped(row.pkgId, pkg, row.tsMs - dur, row.tsMs)
+                        } else if (!pkg.isNullOrBlank()) {
+                            val opened = openByPkg.remove(pkg)
+                            if (opened != null) {
+                                val (startedAt, openPkgId) = opened
+                                val recDur = row.tsMs - startedAt
+                                if (recDur in 1L..MAX_RECONSTRUCTED_SESSION_MS &&
+                                    !hasRecordedCloseNearby(i, pkg, row.tsMs)
+                                ) {
+                                    addClamped(row.pkgId ?: openPkgId, pkg, startedAt, row.tsMs)
+                                }
+                            }
+                        }
+                    }
+                    EventKind.SCREEN_NON_INTERACTIVE,
+                    EventKind.KEYGUARD_SHOWN,
+                    EventKind.DEVICE_SHUTDOWN -> {
+                        if (openByPkg.isNotEmpty()) {
+                            val latestEntry = openByPkg.entries.maxByOrNull { it.value.first }
+                            if (latestEntry != null) {
+                                val pkg = latestEntry.key
+                                val (startedAt, openPkgId) = latestEntry.value
+                                val recDur = row.tsMs - startedAt
+                                if (recDur in 1L..MAX_RECONSTRUCTED_SESSION_MS &&
+                                    !hasRecordedCloseNearby(i, pkg, row.tsMs)
+                                ) {
+                                    addClamped(openPkgId, pkg, startedAt, row.tsMs)
+                                }
+                            }
+                            openByPkg.clear()
+                        }
+                    }
+                    EventKind.DEVICE_STARTUP -> openByPkg.clear()
+                }
+            }
+            return spans
+        }
 
         /**
          * Returns all events occurring within `[dayStartMs, dayEndMs)` PLUS any `ACTIVITY_PAUSED`
@@ -354,8 +460,9 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             dayStartMs: Long,
             dayEndMs: Long
         ): AttentionMetrics {
-            var totalScreenMs = 0L
-            var sessionCount = 0
+            val appSpans = resolveAppSessionSpans(dayRows, dayStartMs, dayEndMs)
+            val totalScreenMs = appSpans.sumOf { it.durationMs }
+            val sessionCount = appSpans.size
             var unlocks = 0
             var screenOns = 0
             val resumedPkgs = ArrayList<Long>()
@@ -363,18 +470,6 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             for (row in dayRows) {
                 val inDay = row.tsMs in dayStartMs until dayEndMs
                 when (row.kind) {
-                    EventKind.ACTIVITY_PAUSED -> {
-                        val dur = row.valInt ?: 0L
-                        if (dur > 0L && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
-                            val clampedStart = (row.tsMs - dur).coerceAtLeast(dayStartMs)
-                            val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
-                            val inDayDur = (clampedEnd - clampedStart).coerceAtLeast(0L)
-                            if (inDayDur > 0L) {
-                                totalScreenMs += inDayDur
-                                sessionCount++
-                            }
-                        }
-                    }
                     EventKind.ACTIVITY_RESUMED -> {
                         if (inDay && row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
                             resumedPkgs += row.pkgId
@@ -433,32 +528,31 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             val batterySum = IntArray(24)
             val batteryCount = IntArray(24)
 
+            val appSpans = resolveAppSessionSpans(dayRows, dayStartMs, dayEndMs)
+            for (span in appSpans) {
+                var cursor = span.startMs
+                val clampedEnd = span.endMs
+                while (cursor < clampedEnd) {
+                    val local = Instant.ofEpochMilli(cursor).atZone(zoneId)
+                    val bh = local.hour.coerceIn(0, 23)
+                    val nextBoundary = local.withMinute(0).withSecond(0).withNano(0)
+                        .plusHours(1).toInstant().toEpochMilli()
+                    val sliceEnd = if (nextBoundary > cursor) minOf(clampedEnd, nextBoundary) else clampedEnd
+                    val slice = (sliceEnd - cursor).coerceAtLeast(0L)
+                    screenMs[bh] = (screenMs[bh] + slice).coerceAtMost(HOUR_MS)
+                    if (span.pkgId != null && slice > 0L) {
+                        appSecByHour[bh][span.pkgId] = (appSecByHour[bh][span.pkgId] ?: 0L) + (slice / 1000L)
+                    }
+                    cursor = sliceEnd
+                }
+            }
+
             for (row in dayRows) {
                 val inDay = row.tsMs in dayStartMs until dayEndMs
                 val h = if (inDay) {
                     Instant.ofEpochMilli(row.tsMs).atZone(zoneId).hour.coerceIn(0, 23)
                 } else 0
                 when (row.kind) {
-                    EventKind.ACTIVITY_PAUSED -> {
-                        val dur = row.valInt ?: 0L
-                        if (dur > 0L && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
-                            var cursor = (row.tsMs - dur).coerceAtLeast(dayStartMs)
-                            val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
-                            while (cursor < clampedEnd) {
-                                val local = Instant.ofEpochMilli(cursor).atZone(zoneId)
-                                val bh = local.hour.coerceIn(0, 23)
-                                val nextBoundary = local.withMinute(0).withSecond(0).withNano(0)
-                                    .plusHours(1).toInstant().toEpochMilli()
-                                val sliceEnd = if (nextBoundary > cursor) minOf(clampedEnd, nextBoundary) else clampedEnd
-                                val slice = (sliceEnd - cursor).coerceAtLeast(0L)
-                                screenMs[bh] = (screenMs[bh] + slice).coerceAtMost(HOUR_MS)
-                                if (row.pkgId != null && slice > 0L) {
-                                    appSecByHour[bh][row.pkgId] = (appSecByHour[bh][row.pkgId] ?: 0L) + (slice / 1000L)
-                                }
-                                cursor = sliceEnd
-                            }
-                        }
-                    }
                     EventKind.ACTIVITY_RESUMED -> {
                         if (inDay && row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
                             resumedByHour[h] += row.pkgId
@@ -519,20 +613,18 @@ class SummaryAggregator(private val database: KagamiDatabase) {
             var batSum = 0
             var batCount = 0
 
+            val appSpans = resolveAppSessionSpans(dayRows, dayStartMs, dayEndMs)
+            for (span in appSpans) {
+                val pkgId = span.pkgId ?: continue
+                val inDaySec = span.durationMs / 1000L
+                if (inDaySec > 0L) {
+                    appSec[pkgId] = (appSec[pkgId] ?: 0L) + inDaySec
+                }
+            }
+
             for (row in dayRows) {
                 val inDay = row.tsMs in dayStartMs until dayEndMs
                 when (row.kind) {
-                    EventKind.ACTIVITY_PAUSED -> {
-                        val dur = row.valInt ?: 0L
-                        if (dur > 0L && row.pkgId != null && !UsageEventsCollector.isSystemNoisePackage(row.pkgName)) {
-                            val clampedStart = (row.tsMs - dur).coerceAtLeast(dayStartMs)
-                            val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
-                            val inDaySec = ((clampedEnd - clampedStart).coerceAtLeast(0L)) / 1000L
-                            if (inDaySec > 0L) {
-                                appSec[row.pkgId] = (appSec[row.pkgId] ?: 0L) + inDaySec
-                            }
-                        }
-                    }
                     EventKind.STEP_DELTA -> if (inDay) steps += (row.valInt ?: 0L).coerceAtLeast(0L).toInt()
                     EventKind.NOTIFICATION_PULSE -> if (inDay) {
                         notifications += (row.valInt ?: 1L).coerceAtLeast(1L).toInt()

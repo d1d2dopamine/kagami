@@ -319,7 +319,7 @@ class DeviceSnapshotCollector(
         val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
             ?: sm.getSensorList(Sensor.TYPE_LIGHT).firstOrNull()
             ?: return null
-        return withTimeoutOrNull(1_200L) {
+        return withTimeoutOrNull(700L) {
             suspendCancellableCoroutine { cont ->
                 val listener = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent?) {

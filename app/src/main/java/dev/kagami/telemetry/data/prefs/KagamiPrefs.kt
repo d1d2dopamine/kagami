@@ -216,7 +216,7 @@ class KagamiPrefsStore(context: Context) {
             }
         }
 
-        const val CURRENT_NOISE_FILTER_VERSION = 2
+        const val CURRENT_NOISE_FILTER_VERSION = 3
         private const val MAX_HOME_NETWORK_ALIASES = 6
         private const val PREFS_NAME = "kagami_ui_prefs"
         private const val KEY_PALETTE_ID = "palette_id"

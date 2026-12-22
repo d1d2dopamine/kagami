@@ -109,6 +109,18 @@ interface EventDao {
     )
     suspend fun getLastSessionBoundaryBefore(beforeTsMs: Long): LastOpenSessionRow?
 
+    @Query(
+        """
+        SELECT e.ts_ms, e.kind, p.pkg_name
+        FROM events e
+        LEFT JOIN packages p ON e.pkg_id = p.id
+        WHERE e.ts_ms < :beforeTsMs AND e.kind IN (1, 2, 11, 12, 20, 21)
+        ORDER BY e.ts_ms DESC, e.id DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getRecentSessionBoundariesBefore(beforeTsMs: Long, limit: Int = 60): List<LastOpenSessionRow>
+
     @Query("SELECT COUNT(*) FROM events WHERE kind = :kind AND ts_ms >= :fromTsMs AND ts_ms < :toTsMs")
     suspend fun countKindInRange(kind: Int, fromTsMs: Long, toTsMs: Long): Int
 

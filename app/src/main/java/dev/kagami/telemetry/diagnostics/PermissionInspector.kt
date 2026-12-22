@@ -120,11 +120,12 @@ object PermissionInspector {
     }
 
     /**
-     * Nudges Android to rebind the NotificationListenerService immediately after the user grants access.
+     * Nudges Android to rebind the NotificationListenerService immediately after the user grants
+     * access, after reboot/app update, or if the service dropped in the background.
      */
-    fun requestMediaListenerRebindIfGranted(context: Context) {
+    fun requestMediaListenerRebindIfGranted(context: Context, force: Boolean = false) {
         if (!hasNotificationListenerPermission(context)) return
-        if (MediaSessionLiveRegistry.state.value.listenerConnected) return
+        if (!force && MediaSessionLiveRegistry.state.value.listenerConnected) return
         runCatching {
             val component = ComponentName(context.applicationContext, KagamiNotificationListenerService::class.java)
             NotificationListenerService.requestRebind(component)

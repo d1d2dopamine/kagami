@@ -172,4 +172,117 @@ class BraveMediaAndSyncTest {
             dev.kagami.telemetry.collector.HomePresenceAnalyzer.setAdditionalHomeHashes(emptySet())
         }
     }
+
+    @Test
+    fun mediaSessionAccumulator_detectsRepeatOneWithZeroIntermediateCallbacks() {
+        val acc = MediaSessionAccumulator()
+        val track = MediaTrackKey(
+            packageName = "com.skiy.lane",
+            artist = "earfzilla",
+            title = "purple smoke",
+            album = "after glow",
+            trackDurMs = 135_000L
+        )
+        val t0 = 1_700_000_000_000L
+        // Media3 / ExoPlayer emits pos=0 on start and pos=0 again when looping 135s later.
+        assertTrue(acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0, playbackPositionMs = 0L).isEmpty())
+        val loop1 = acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0 + 135_000L, playbackPositionMs = 0L)
+        assertEquals(1, loop1.size)
+        assertEquals(135_000L, loop1.first().playedMs)
+        assertEquals(false, loop1.first().meta.isCheckpoint)
+
+        // Second loop -> checkpoint mid-song when user opens Kagami (45s into loop #2)
+        val midCheckpoint = acc.checkpointActiveSessions(t0 + 180_000L)
+        assertEquals(1, midCheckpoint.size)
+        assertEquals(45_000L, midCheckpoint.first().playedMs)
+        assertEquals(false, midCheckpoint.first().meta.isCheckpoint)
+
+        // Remainder of loop #2 (90s) finishes -> emitted with isCheckpoint=true so loop #2 isn't counted twice
+        val loop2Tail = acc.onPlaybackUpdate("com.skiy.lane", false, true, track, "bluetooth", t0 + 270_000L, playbackPositionMs = 135_000L)
+        assertEquals(1, loop2Tail.size)
+        assertEquals(90_000L, loop2Tail.first().playedMs)
+        assertEquals(true, loop2Tail.first().meta.isCheckpoint)
+
+        // Verify ListeningLibrary computes exact total (270s) and exact start count (2, not 3!)
+        val players = mapOf(1L to dev.kagami.telemetry.data.db.PackageEntity(1L, "com.skiy.lane", "Lane"))
+        val rows = (loop1 + midCheckpoint + loop2Tail).map { s ->
+            dev.kagami.telemetry.data.db.EventEntity(
+                tsMs = s.endTsMs,
+                tzOffsetMin = 0,
+                kind = dev.kagami.telemetry.data.db.EventKind.MEDIA_SESSION,
+                pkgId = 1L,
+                valInt = s.playedMs,
+                metaJson = MediaSessionAccumulator.encodeMeta(s.meta)
+            )
+        }
+        val lib = dev.kagami.telemetry.data.music.listeningLibrary(
+            hot = rows,
+            cold = emptyList(),
+            players = players,
+            archiveErrors = 0,
+            from = t0 - 1_000L,
+            until = t0 + 3_600_000L,
+            zone = java.time.ZoneOffset.UTC
+        )
+        assertEquals(270_000L, lib.totalMs)
+        assertEquals(2, lib.tracks.single().starts)
+    }
+
+    @Test
+    fun mediaSessionAccumulator_splitsSilentMultiLoopRepeatIntoHonestPlays() {
+        val acc = MediaSessionAccumulator()
+        val track = MediaTrackKey(
+            packageName = "com.skiy.lane",
+            artist = "ONDA ANDAR",
+            title = "credits song",
+            album = null,
+            trackDurMs = 140_000L
+        )
+        val t0 = 1_700_000_000_000L
+        acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0, playbackPositionMs = 0L)
+        // Player looped 5 times (~725s) without sending a single callback, then user opens Kagami
+        val chunks = acc.checkpointPackage("com.skiy.lane", t0 + 725_000L, flushPartial = true)
+        assertEquals(6, chunks.size) // 5 full 140s loops + 25s active partial
+        assertEquals(725_000L, chunks.sumOf { it.playedMs })
+        assertEquals(6, chunks.map { it.endTsMs }.toSet().size)
+        assertTrue(chunks.all { !it.meta.isCheckpoint })
+    }
+
+    @Test
+    fun usageEventsCollector_reconstructOpenSessionsSurvivesDelayedActivityStopped() {
+        // Descending order as returned by SQL `ORDER BY ts_ms DESC, id DESC`:
+        // 1) Chrome resumed at 1000
+        // 2) Rave resumed at 5000
+        // 3) Chrome delayed ACTIVITY_STOPPED (k=2) arrived at 5500 -> Rave MUST still be open!
+        val descRows = listOf(
+            dev.kagami.telemetry.data.db.LastOpenSessionRow(5_500L, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_PAUSED, "com.android.chrome"),
+            dev.kagami.telemetry.data.db.LastOpenSessionRow(5_000L, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_RESUMED, "com.wemesh.android"),
+            dev.kagami.telemetry.data.db.LastOpenSessionRow(1_000L, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_RESUMED, "com.android.chrome")
+        )
+        val open = dev.kagami.telemetry.collector.UsageEventsCollector.reconstructOpenSessions(descRows)
+        assertEquals(mapOf("com.wemesh.android" to 5_000L), open)
+    }
+
+    @Test
+    fun summaryAggregator_recoversLostPausedNullAndScreenOffSessionsWithoutDoubleCount() {
+        val dayStart = 1_700_000_000_000L
+        val dayEnd = dayStart + 24L * 3_600_000L
+        val min = 60_000L
+        val rows = listOf(
+            // Case 1: normal recorded session (10 min YouTube)
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 10 * min, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_RESUMED, 1L, "com.google.android.youtube", null),
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 20 * min, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_PAUSED, 1L, "com.google.android.youtube", 10 * min),
+            // Duplicate ACTIVITY_STOPPED(null) 200ms later MUST NOT double-count
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 20 * min + 200L, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_PAUSED, 1L, "com.google.android.youtube", null),
+            // Case 2: lost valInt=null on PAUSED (30 min Rave) -> MUST recover 30 min
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 30 * min, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_RESUMED, 2L, "com.wemesh.android", null),
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 60 * min, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_PAUSED, 2L, "com.wemesh.android", null),
+            // Case 3: screen turned off without synthetic PAUSED (20 min Lane) -> MUST recover 20 min
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 70 * min, dev.kagami.telemetry.data.db.EventKind.ACTIVITY_RESUMED, 3L, "com.skiy.lane", null),
+            dev.kagami.telemetry.data.db.DayTimelineEventRow(dayStart + 90 * min, dev.kagami.telemetry.data.db.EventKind.SCREEN_NON_INTERACTIVE, null, "android", null)
+        )
+        val spans = dev.kagami.telemetry.collector.SummaryAggregator.resolveAppSessionSpans(rows, dayStart, dayEnd)
+        assertEquals(3, spans.size)
+        assertEquals(60 * min, spans.sumOf { it.durationMs })
+    }
 }

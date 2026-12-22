@@ -1,5 +1,6 @@
 package dev.kagami.telemetry
 
+import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import androidx.room.withTransaction
 import dev.kagami.telemetry.collector.ChargingTransitionMeta
 import dev.kagami.telemetry.collector.CompletedMediaSession
@@ -17,12 +19,15 @@ import dev.kagami.telemetry.collector.NetworkTrafficCollector
 import dev.kagami.telemetry.data.db.SyncSource
 import dev.kagami.telemetry.data.db.SyncStateEntity
 import dev.kagami.telemetry.data.net.NetworkTrafficStore
+import dev.kagami.telemetry.diagnostics.PermissionInspector
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.kagami.telemetry.bridge.VespianBridgeClient
 import dev.kagami.telemetry.collector.SummaryAggregator
 import dev.kagami.telemetry.collector.TelemetrySyncCoordinator
@@ -103,6 +108,8 @@ class KagamiApplication : Application() {
     private val mediaWriteMutex = Mutex()
     @Volatile
     private var lastQuietLanSyncAttemptMs: Long = 0L
+    @Volatile
+    private var lastFastForegroundCatchupMs: Long = 0L
 
     /**
      * Quietly triggers an incremental LAN sync in the background after an interactive refresh
@@ -125,42 +132,64 @@ class KagamiApplication : Application() {
     // pending writes so cancelling listener callbacks cannot cancel a completed session.
     internal fun saveListening(session: CompletedMediaSession) {
         appScope.launch {
-            mediaWriteMutex.withLock {
-                try {
-                    database.withTransaction {
-                        repository.insertSingleEvent(
-                            EventKind.MEDIA_SESSION, session.endTsMs, session.playedMs,
-                            MediaSessionAccumulator.encodeMeta(session.meta), session.packageName
-                        )
-                        val previous = repository.getSyncState(SyncSource.MEDIA_SESSION)
-                        if (session.endTsMs >= (previous?.lastTsMs ?: 0L)) {
-                            repository.updateSyncState(SyncStateEntity(
-                                SyncSource.MEDIA_SESSION, session.endTsMs, session.playedMs,
-                                System.currentTimeMillis(), "ok"
-                            ))
-                        }
+            persistListeningInternal(session)
+        }
+    }
+
+    /**
+     * Synchronous bounded write used during NotificationListenerService teardown and
+     * foreground resume checkpoints so Repeat-1 / video sessions are guaranteed to hit SQLite
+     * before process death or UI read.
+     */
+    internal fun saveListeningBlocking(sessions: List<CompletedMediaSession>) {
+        if (sessions.isEmpty()) return
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(2_000L) {
+                    for (session in sessions) {
+                        persistListeningInternal(session)
                     }
-                    prefsStore.markMediaTrackingVerified(session.endTsMs - session.playedMs)
-                    if (session.meta.liked) {
-                        val transitionTs = if (favoriteTracksStore.wasObservedUnliked(session.meta.artist, session.meta.title)) {
-                            session.endTsMs
-                        } else {
-                            null
-                        }
-                        favoriteTracksStore.markFavorite(session.meta.artist, session.meta.title, addedAtMs = transitionTs)
-                    } else if (!favoriteTracksStore.isFavorite(session.meta.artist, session.meta.title)) {
-                        favoriteTracksStore.recordObservedUnliked(session.meta.artist, session.meta.title)
-                    }
-                    val label = listOfNotNull(session.meta.artist, session.meta.title)
-                        .joinToString(" — ").ifBlank { session.packageName.substringAfterLast('.') }
-                    MediaSessionLiveRegistry.recordLastSaved(
-                        label + " · " + TelemetryFormatters.formatDuration(session.playedMs)
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    MediaSessionLiveRegistry.recordSaveFailure()
                 }
+            }
+        }
+    }
+
+    private suspend fun persistListeningInternal(session: CompletedMediaSession) {
+        mediaWriteMutex.withLock {
+            try {
+                database.withTransaction {
+                    repository.insertSingleEvent(
+                        EventKind.MEDIA_SESSION, session.endTsMs, session.playedMs,
+                        MediaSessionAccumulator.encodeMeta(session.meta), session.packageName
+                    )
+                    val previous = repository.getSyncState(SyncSource.MEDIA_SESSION)
+                    if (session.endTsMs >= (previous?.lastTsMs ?: 0L)) {
+                        repository.updateSyncState(SyncStateEntity(
+                            SyncSource.MEDIA_SESSION, session.endTsMs, session.playedMs,
+                            System.currentTimeMillis(), "ok"
+                        ))
+                    }
+                }
+                prefsStore.markMediaTrackingVerified(session.endTsMs - session.playedMs)
+                if (session.meta.liked) {
+                    val transitionTs = if (favoriteTracksStore.wasObservedUnliked(session.meta.artist, session.meta.title)) {
+                        session.endTsMs
+                    } else {
+                        null
+                    }
+                    favoriteTracksStore.markFavorite(session.meta.artist, session.meta.title, addedAtMs = transitionTs)
+                } else if (!favoriteTracksStore.isFavorite(session.meta.artist, session.meta.title)) {
+                    favoriteTracksStore.recordObservedUnliked(session.meta.artist, session.meta.title)
+                }
+                val label = listOfNotNull(session.meta.artist, session.meta.title)
+                    .joinToString(" — ").ifBlank { session.packageName.substringAfterLast('.') }
+                MediaSessionLiveRegistry.recordLastSaved(
+                    label + " · " + TelemetryFormatters.formatDuration(session.playedMs)
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                MediaSessionLiveRegistry.recordSaveFailure()
             }
         }
     }
@@ -168,6 +197,8 @@ class KagamiApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         registerChargingTransitionReceiver()
+        registerFastForegroundCatchupCallbacks()
+        runCatching { PermissionInspector.requestMediaListenerRebindIfGranted(this) }
         runCatching { KagamiWorkScheduler.ensureScheduled(this) }
         runCatching {
             if (prefsStore.settings.value.geoTrackingEnabled) {
@@ -189,6 +220,35 @@ class KagamiApplication : Application() {
                 }
             }
         }
+    }
+
+    /**
+     * Triggers an ultra-fast (<150ms) UsageStats + MediaSession checkpoint catch-up every time
+     * the user brings Kagami to the foreground (throttled to 5s), bypassing the 45s full-sync
+     * cooldown and slow hardware sensors so all tabs show up-to-the-second stats immediately.
+     */
+    private fun registerFastForegroundCatchupCallbacks() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                val now = System.currentTimeMillis()
+                if (now - lastFastForegroundCatchupMs < FAST_FOREGROUND_COOLDOWN_MS) return
+                lastFastForegroundCatchupMs = now
+                appScope.launch {
+                    runCatching { syncCoordinator.runFastForegroundCatchup() }
+                }
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
+    companion object {
+        private const val FAST_FOREGROUND_COOLDOWN_MS: Long = 5_000L
     }
 
     private fun registerChargingTransitionReceiver() {

@@ -173,6 +173,9 @@ class TelemetryRepository(
     suspend fun getLastSessionBoundaryBefore(beforeTsMs: Long): LastOpenSessionRow? =
         eventDao.getLastSessionBoundaryBefore(beforeTsMs)
 
+    suspend fun getRecentSessionBoundariesBefore(beforeTsMs: Long, limit: Int = 60): List<LastOpenSessionRow> =
+        eventDao.getRecentSessionBoundariesBefore(beforeTsMs, limit)
+
     suspend fun getLatestEventByKind(kind: Int): EventEntity? =
         eventDao.getLatestByKind(kind)
 
@@ -198,11 +201,10 @@ class TelemetryRepository(
 
         val baseFlow = combine(
             eventDao.observeTimelineEventsInRange(lookbackStartMs, dayEndMs + SummaryAggregator.CROSS_MIDNIGHT_TAIL_MS),
-            eventDao.observeAppDurationsInRange(EventKind.ACTIVITY_PAUSED, dayStartMs, dayEndMs),
             moodTagDao.observeInRange(dayStartMs, dayEndMs),
             eventDao.observeLatestByKind(EventKind.DEVICE_SNAPSHOT)
-        ) { lookbackRows, rawApps, moods, latestSnap ->
-            DayBaseBundle(lookbackRows, rawApps, moods, latestSnap)
+        ) { lookbackRows, moods, latestSnap ->
+            DayBaseBundle(lookbackRows, moods, latestSnap)
         }
 
         return combine(
@@ -226,16 +228,10 @@ class TelemetryRepository(
                 .sumOf { (it.valInt ?: 0L).coerceAtLeast(0L).toInt() }
             val pkgById = allPackages.associateBy { it.id }
             val clippedMsByPkg = HashMap<Long, Long>()
-            for (row in dayRows) {
-                if (row.kind != EventKind.ACTIVITY_PAUSED) continue
-                val dur = row.valInt ?: continue
-                val pkgId = row.pkgId ?: continue
-                if (dur <= 0L || UsageEventsCollector.isSystemNoisePackage(row.pkgName)) continue
-                val start = (row.tsMs - dur).coerceAtLeast(dayStartMs)
-                val end = row.tsMs.coerceAtMost(dayEndMs)
-                val slice = (end - start).coerceAtLeast(0L)
-                if (slice > 0L) {
-                    clippedMsByPkg[pkgId] = (clippedMsByPkg[pkgId] ?: 0L) + slice
+            for (span in SummaryAggregator.resolveAppSessionSpans(dayRows, dayStartMs, dayEndMs)) {
+                val pkgId = span.pkgId ?: continue
+                if (span.durationMs > 0L) {
+                    clippedMsByPkg[pkgId] = (clippedMsByPkg[pkgId] ?: 0L) + span.durationMs
                 }
             }
             val filteredApps = clippedMsByPkg.entries
@@ -592,29 +588,27 @@ class TelemetryRepository(
             val hourMs = 60L * 60L * 1000L
             val dayEndMs = dayStartMs + 24L * hourMs
 
+            for (span in SummaryAggregator.resolveAppSessionSpans(rows, dayStartMs, dayEndMs)) {
+                val pkg = span.pkgName
+                var cursor = span.startMs
+                val clampedEnd = span.endMs
+                while (cursor < clampedEnd) {
+                    val h = ((cursor - dayStartMs) / hourMs).toInt().coerceIn(0, 23)
+                    val bucketEnd = dayStartMs + (h + 1L) * hourMs
+                    val sliceEnd = minOf(clampedEnd, bucketEnd)
+                    val slice = (sliceEnd - cursor).coerceAtLeast(0L)
+                    activeMs[h] = (activeMs[h] + slice).coerceAtMost(hourMs)
+                    if (pkg != null && slice > 0L) {
+                        appsByHour[h][pkg] = (appsByHour[h][pkg] ?: 0L) + slice
+                    }
+                    cursor = sliceEnd
+                }
+            }
+
             for (row in rows) {
                 val endMs = row.tsMs.coerceIn(dayStartMs, dayEndMs - 1L)
                 val endHour = ((endMs - dayStartMs) / hourMs).toInt().coerceIn(0, 23)
                 when (row.kind) {
-                    EventKind.ACTIVITY_PAUSED -> {
-                        val dur = row.valInt ?: 0L
-                        val pkg = row.pkgName
-                        if (dur > 0L && !UsageEventsCollector.isSystemNoisePackage(pkg)) {
-                            var cursor = (row.tsMs - dur).coerceAtLeast(dayStartMs)
-                            val clampedEnd = row.tsMs.coerceAtMost(dayEndMs)
-                            while (cursor < clampedEnd) {
-                                val h = ((cursor - dayStartMs) / hourMs).toInt().coerceIn(0, 23)
-                                val bucketEnd = dayStartMs + (h + 1L) * hourMs
-                                val sliceEnd = minOf(clampedEnd, bucketEnd)
-                                val slice = (sliceEnd - cursor).coerceAtLeast(0L)
-                                activeMs[h] = (activeMs[h] + slice).coerceAtMost(hourMs)
-                                if (pkg != null && slice > 0L) {
-                                    appsByHour[h][pkg] = (appsByHour[h][pkg] ?: 0L) + slice
-                                }
-                                cursor = sliceEnd
-                            }
-                        }
-                    }
                     EventKind.KEYGUARD_HIDDEN -> unlocks[endHour]++
                     EventKind.SCREEN_INTERACTIVE -> screenOns[endHour]++
                     EventKind.STEP_DELTA -> {
@@ -694,7 +688,6 @@ class TelemetryRepository(
 
 private data class DayBaseBundle(
     val lookbackRows: List<DayTimelineEventRow>,
-    val rawApps: List<AppDurationRow>,
     val moods: List<MoodTagEntity>,
     val latestSnap: EventEntity?
 )

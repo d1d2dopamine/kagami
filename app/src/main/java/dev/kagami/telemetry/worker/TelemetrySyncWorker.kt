@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.kagami.telemetry.KagamiApplication
+import dev.kagami.telemetry.diagnostics.PermissionInspector
 
 /**
  * Short-burst background telemetry collector.
@@ -17,6 +18,8 @@ class TelemetrySyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? KagamiApplication
             ?: return Result.failure()
+
+        runCatching { PermissionInspector.requestMediaListenerRebindIfGranted(applicationContext) }
 
         return runCatching {
             app.syncCoordinator.runFullSync()

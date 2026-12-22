@@ -210,7 +210,7 @@ class StepCounterReader(
         private const val PREFS_STEP_META = "kagami_step_meta"
         private const val KEY_BOOT_MS = "last_boot_ts_ms"
         private const val KEY_ELAPSED_MS = "last_elapsed_realtime_ms"
-        private const val READ_TIMEOUT_MS = 4_000L
+        private const val READ_TIMEOUT_MS = 1_500L
 
         /**
          * Monotonic reboot detector immune to NTP / wall-clock adjustments:

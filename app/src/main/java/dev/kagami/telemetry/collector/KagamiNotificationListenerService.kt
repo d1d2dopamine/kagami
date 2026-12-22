@@ -9,10 +9,14 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.data.db.EventKind
+import dev.kagami.telemetry.diagnostics.PermissionInspector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,10 +41,13 @@ import java.util.concurrent.ConcurrentHashMap
 class KagamiNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val accumulator = MediaSessionAccumulator()
     private val trackedControllers = ConcurrentHashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private val pauseFlushJobs = ConcurrentHashMap<String, Job>()
     private val pauseFlushLock = Any()
+    private val checkpointJobs = ConcurrentHashMap<String, Job>()
+    private val checkpointLock = Any()
     private val discoveredQueueLru = object : LinkedHashMap<String, Unit>(MAX_QUEUE_CACHE_KEYS + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean {
             return size > MAX_QUEUE_CACHE_KEYS
@@ -52,6 +59,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private var mediaSessionManager: MediaSessionManager? = null
     private var sessionsChangedListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     private var settingsWatchJob: Job? = null
+    private var connectRetryJob: Job? = null
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         // PRIVACY GUARANTEE: notification titles, texts, senders, and extras are NEVER read.
@@ -99,26 +107,53 @@ class KagamiNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        MediaSessionLiveRegistry.setConnected(false)
+        activeInstance = this
+        connectRetryJob?.cancel()
+        connectRetryJob = null
+        attachMediaSessionManagerWithRetry(attempt = 0)
+    }
 
+    private fun attachMediaSessionManagerWithRetry(attempt: Int) {
         val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         mediaSessionManager = manager
-        if (manager == null) return
+        if (manager == null) {
+            MediaSessionLiveRegistry.setConnected(false)
+            return
+        }
 
         val component = ComponentName(this, KagamiNotificationListenerService::class.java)
+        sessionsChangedListener?.let { old ->
+            runCatching { manager.removeOnActiveSessionsChangedListener(old) }
+        }
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             syncControllers(controllers.orEmpty())
         }
         sessionsChangedListener = listener
 
-        runCatching {
-            manager.addOnActiveSessionsChangedListener(listener, component)
+        val attached = runCatching {
+            manager.addOnActiveSessionsChangedListener(listener, component, mainHandler)
             val initial = manager.getActiveSessions(component)
             syncControllers(initial)
-        }.onFailure {
-            teardownMediaSessions()
+        }
+        if (attached.isFailure) {
+            sessionsChangedListener?.let { old ->
+                runCatching { manager.removeOnActiveSessionsChangedListener(old) }
+            }
+            sessionsChangedListener = null
+            MediaSessionLiveRegistry.setConnected(false)
+            if (attempt < CONNECT_RETRY_DELAYS_MS.size) {
+                val backoff = CONNECT_RETRY_DELAYS_MS[attempt]
+                connectRetryJob?.cancel()
+                connectRetryJob = scope.launch {
+                    delay(backoff)
+                    if (activeInstance === this@KagamiNotificationListenerService) {
+                        mainHandler.post { attachMediaSessionManagerWithRetry(attempt + 1) }
+                    }
+                }
+            }
             return
         }
+
         MediaSessionLiveRegistry.setConnected(true)
 
         val app = applicationContext as? KagamiApplication
@@ -127,6 +162,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             settingsWatchJob = scope.launch(Dispatchers.Main.immediate) {
                 app.prefsStore.settings.map { it.mediaTrackingEnabled }.distinctUntilChanged().collect { enabled ->
                     if (!enabled) {
+                        cancelAllCheckpointJobs()
                         val flushed = accumulator.flushAll(System.currentTimeMillis())
                         // Flush already accumulated sessions only if tracking was just turned off;
                         // do not start new recording while disabled.
@@ -134,10 +170,7 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                     } else {
                         app.prefsStore.markMediaTrackingVerified(System.currentTimeMillis())
                         // Seed currently playing controllers immediately when user flips toggle ON
-                        trackedControllers.values.forEach { (controller, _) ->
-                            handleControllerUpdate(controller, System.currentTimeMillis())
-                            harvestQueueIfAvailable(controller)
-                        }
+                        rescanActiveControllersInternal()
                     }
                 }
             }
@@ -145,19 +178,52 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        teardownMediaSessions()
+        if (activeInstance === this) activeInstance = null
+        teardownMediaSessions(blockingFlush = true)
         MediaSessionLiveRegistry.setConnected(false)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
-        teardownMediaSessions()
+        if (activeInstance === this) activeInstance = null
+        teardownMediaSessions(blockingFlush = true)
         MediaSessionLiveRegistry.setConnected(false)
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun syncControllers(activeList: List<MediaController>) {
+    /**
+     * Re-queries active MediaSessions from Android, refreshes all tracked controllers (even if
+     * their callbacks were missed or throttled), and synchronously checkpoints elapsed playback
+     * into Room so the user sees up-to-the-second listening stats immediately on app open.
+     */
+    internal fun refreshAndCheckpointInternal(blocking: Boolean): Int {
+        val nowMs = System.currentTimeMillis()
+        rescanActiveControllersInternal()
+        val app = applicationContext as? KagamiApplication ?: return 0
+        if (!app.prefsStore.settings.value.mediaTrackingEnabled) return 0
+        val checkpoints = accumulator.checkpointActiveSessions(nowMs, flushPartial = true)
+        if (checkpoints.isNotEmpty()) {
+            if (blocking) {
+                app.saveListeningBlocking(checkpoints)
+            } else {
+                checkpoints.forEach { app.saveListening(it) }
+            }
+        }
+        publishLiveSessions()
+        return checkpoints.size
+    }
+
+    private fun rescanActiveControllersInternal() {
+        val manager = mediaSessionManager ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager)
+        if (manager == null) return
+        mediaSessionManager = manager
+        val component = ComponentName(this, KagamiNotificationListenerService::class.java)
+        val activeList = runCatching { manager.getActiveSessions(component) }.getOrNull() ?: return
+        syncControllers(activeList, refreshExisting = true)
+    }
+
+    private fun syncControllers(activeList: List<MediaController>, refreshExisting: Boolean = false) {
         val nowMs = System.currentTimeMillis()
         val activeTokens = activeList.map { it.sessionToken }.toSet()
 
@@ -167,19 +233,28 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             val removed = trackedControllers.remove(token) ?: continue
             val (controller, callback) = removed
             runCatching { controller.unregisterCallback(callback) }
-            synchronized(pauseFlushLock) {
-                pauseFlushJobs.remove(controller.packageName)?.cancel()
-            }
-            val completed = accumulator.onSessionRemoved(controller.packageName, nowMs)
-            if (completed != null) {
-                persistIfEnabled(completed)
+            val pkg = controller.packageName
+            val stillHasSibling = !pkg.isNullOrBlank() &&
+                trackedControllers.values.any { it.first.packageName == pkg }
+            if (!stillHasSibling && !pkg.isNullOrBlank()) {
+                synchronized(pauseFlushLock) {
+                    pauseFlushJobs.remove(pkg)?.cancel()
+                }
+                cancelCheckpointJob(pkg)
+                val completed = accumulator.onSessionRemovedAll(pkg, nowMs)
+                completed.forEach { persistIfEnabled(it) }
             }
         }
 
         // Attach callbacks to newly appeared controllers
         for (controller in activeList) {
             val token = controller.sessionToken
-            if (trackedControllers.containsKey(token)) continue
+            if (trackedControllers.containsKey(token)) {
+                if (refreshExisting) {
+                    handleControllerUpdate(controller, nowMs)
+                }
+                continue
+            }
             val callback = object : MediaController.Callback() {
                 override fun onMetadataChanged(metadata: MediaMetadata?) {
                     handleControllerUpdate(controller, System.currentTimeMillis())
@@ -204,18 +279,30 @@ class KagamiNotificationListenerService : NotificationListenerService() {
                 override fun onSessionDestroyed() {
                     val detached = trackedControllers.remove(token)
                     detached?.let { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
-                    synchronized(pauseFlushLock) {
-                        pauseFlushJobs.remove(controller.packageName)?.cancel()
-                    }
-                    val completed = accumulator.onSessionRemoved(controller.packageName, System.currentTimeMillis())
-                    if (completed != null) {
-                        persistIfEnabled(completed)
+                    val pkg = controller.packageName
+                    val sibling = if (!pkg.isNullOrBlank()) {
+                        trackedControllers.values.firstOrNull { it.first.packageName == pkg }?.first
+                    } else null
+                    if (sibling != null) {
+                        // A newer MediaSession token for the same app is still alive (e.g. tab/player recreate):
+                        // do NOT wipe the active accumulator state!
+                        handleControllerUpdate(sibling, System.currentTimeMillis())
+                    } else if (!pkg.isNullOrBlank()) {
+                        synchronized(pauseFlushLock) {
+                            pauseFlushJobs.remove(pkg)?.cancel()
+                        }
+                        cancelCheckpointJob(pkg)
+                        val completed = accumulator.onSessionRemovedAll(pkg, System.currentTimeMillis())
+                        completed.forEach { persistIfEnabled(it) }
                     }
                     publishLiveSessions()
                 }
             }
-            trackedControllers[token] = controller to callback
-            runCatching { controller.registerCallback(callback) }
+            // Always pass explicit Main Looper handler so registration never silently fails off main thread.
+            val registered = runCatching { controller.registerCallback(callback, mainHandler) }.isSuccess
+            if (registered) {
+                trackedControllers[token] = controller to callback
+            }
             handleControllerUpdate(controller, nowMs)
             harvestQueueIfAvailable(controller)
         }
@@ -235,10 +322,12 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         val isTerminalStop = pbState == PlaybackState.STATE_STOPPED ||
             pbState == PlaybackState.STATE_NONE ||
             pbState == PlaybackState.STATE_ERROR
-        val positionMs = pb?.position?.takeIf { it >= 0L }
+        val positionMs = computeExtrapolatedPositionMs(pb, SystemClock.elapsedRealtime())
+        val playbackSpeed = pb?.playbackSpeed?.takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f
 
         val trackKey = extractTrackKey(pkg, controller.metadata)
         if (MediaNoiseFilter.isNonMusicVoiceOrCall(pkg, trackKey.artist, trackKey.title, trackKey.album)) {
+            cancelCheckpointJob(pkg)
             publishLiveSessions()
             return
         }
@@ -282,7 +371,8 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             isLiked = isLiked,
             volumePct = vol.first,
             volumeStep = vol.second,
-            volumeMax = vol.third
+            volumeMax = vol.third,
+            playbackSpeed = playbackSpeed
         )
 
         synchronized(pauseFlushLock) {
@@ -307,8 +397,79 @@ class KagamiNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        if (isPlaying) {
+            scheduleTrackEndOrCheckpointJob(
+                controller = controller,
+                pkg = pkg,
+                contentKind = contentKind,
+                trackDurMs = trackKey.trackDurMs,
+                currentPositionMs = positionMs,
+                playbackSpeed = playbackSpeed
+            )
+        } else {
+            cancelCheckpointJob(pkg)
+        }
+
         completed.forEach { persistIfEnabled(it) }
         publishLiveSessions()
+    }
+
+    /**
+     * Event-driven, zero-polling single-shot wake-up at the expected end of a song (for Repeat-1
+     * players that don't emit callbacks on loop) or every 3 minutes for long videos/streams.
+     * Cancelled immediately when paused or stopped.
+     */
+    private fun scheduleTrackEndOrCheckpointJob(
+        controller: MediaController,
+        pkg: String,
+        contentKind: MediaContentKind,
+        trackDurMs: Long?,
+        currentPositionMs: Long?,
+        playbackSpeed: Float
+    ) {
+        val delayMs = when {
+            contentKind == MediaContentKind.MUSIC &&
+                trackDurMs != null &&
+                trackDurMs in 15_000L..1_200_000L -> {
+                val pos = (currentPositionMs ?: 0L).coerceIn(0L, trackDurMs)
+                val rawRemaining = (trackDurMs - pos).coerceAtLeast(15_000L)
+                val scaled = (rawRemaining / playbackSpeed.coerceIn(0.5f, 3f)).toLong()
+                (scaled + TRACK_END_GRACE_MS).coerceIn(15_000L, LONG_CHECKPOINT_INTERVAL_MS)
+            }
+            else -> LONG_CHECKPOINT_INTERVAL_MS
+        }
+        synchronized(checkpointLock) {
+            checkpointJobs.remove(pkg)?.cancel()
+            checkpointJobs[pkg] = scope.launch {
+                delay(delayMs)
+                val now = System.currentTimeMillis()
+                val pb = runCatching { controller.playbackState }.getOrNull()
+                if (pb?.state == PlaybackState.STATE_PLAYING) {
+                    handleControllerUpdate(controller, now)
+                    val flushPartial = contentKind == MediaContentKind.VIDEO || trackDurMs == null
+                    val flushed = accumulator.checkpointPackage(
+                        packageName = pkg,
+                        nowMs = now,
+                        flushPartial = flushPartial
+                    )
+                    flushed.forEach { persistIfEnabled(it) }
+                    publishLiveSessions()
+                }
+            }
+        }
+    }
+
+    private fun cancelCheckpointJob(pkg: String) {
+        synchronized(checkpointLock) {
+            checkpointJobs.remove(pkg)?.cancel()
+        }
+    }
+
+    private fun cancelAllCheckpointJobs() {
+        synchronized(checkpointLock) {
+            checkpointJobs.values.forEach { it.cancel() }
+            checkpointJobs.clear()
+        }
     }
 
     /**
@@ -553,13 +714,16 @@ class KagamiNotificationListenerService : NotificationListenerService() {
         app.saveListening(session)
     }
 
-    private fun teardownMediaSessions() {
+    private fun teardownMediaSessions(blockingFlush: Boolean = false) {
+        connectRetryJob?.cancel()
+        connectRetryJob = null
         settingsWatchJob?.cancel()
         settingsWatchJob = null
         synchronized(pauseFlushLock) {
             pauseFlushJobs.values.forEach { it.cancel() }
             pauseFlushJobs.clear()
         }
+        cancelAllCheckpointJobs()
 
         sessionsChangedListener?.let { listener ->
             runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(listener) }
@@ -573,16 +737,56 @@ class KagamiNotificationListenerService : NotificationListenerService() {
 
         val flushed = accumulator.flushAll(System.currentTimeMillis())
         val app = applicationContext as? KagamiApplication
-        if (app != null && app.prefsStore.settings.value.mediaTrackingEnabled) {
-            flushed.forEach { app.saveListening(it) }
+        if (app != null && app.prefsStore.settings.value.mediaTrackingEnabled && flushed.isNotEmpty()) {
+            if (blockingFlush) {
+                app.saveListeningBlocking(flushed)
+            } else {
+                flushed.forEach { app.saveListening(it) }
+            }
         }
     }
 
     companion object {
+        @Volatile
+        private var activeInstance: KagamiNotificationListenerService? = null
+
         private const val QUEUE_RADIUS: Int = 15
         private const val MAX_QUEUE_HARVEST_ITEMS: Int = 30
         private const val MAX_QUEUE_CACHE_KEYS: Int = 4_000
         private const val NOTIF_PULSE_DEBOUNCE_MS: Long = 3_000L
+        private const val TRACK_END_GRACE_MS: Long = 2_000L
+        private const val LONG_CHECKPOINT_INTERVAL_MS: Long = 3L * 60L * 1000L
+        private val CONNECT_RETRY_DELAYS_MS: LongArray = longArrayOf(1_500L, 4_000L, 10_000L)
+
+        /**
+         * Called on foreground resume and WorkManager ticks:
+         * - If listener is connected: re-scans active MediaControllers and flushes elapsed playback
+         *   to Room immediately (zero lost hours on Repeat-1 or long videos).
+         * - If listener dropped (e.g. ColorOS reboot/update): requests Android rebind.
+         */
+        fun refreshAndCheckpointNow(context: Context, blocking: Boolean = true): Int {
+            val inst = activeInstance
+            if (inst != null) {
+                return runCatching { inst.refreshAndCheckpointInternal(blocking) }.getOrDefault(0)
+            }
+            PermissionInspector.requestMediaListenerRebindIfGranted(context, force = true)
+            return 0
+        }
+
+        internal fun computeExtrapolatedPositionMs(
+            pb: PlaybackState?,
+            elapsedRealtimeNowMs: Long
+        ): Long? {
+            if (pb == null) return null
+            val basePos = pb.position
+            if (basePos < 0L) return null
+            if (pb.state != PlaybackState.STATE_PLAYING) return basePos
+            val updateTime = pb.lastPositionUpdateTime
+            if (updateTime <= 0L) return basePos
+            val delta = (elapsedRealtimeNowMs - updateTime).coerceAtLeast(0L)
+            val speed = pb.playbackSpeed.takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f
+            return basePos + (delta * speed).toLong()
+        }
         private val IGNORED_NOTIFICATION_CATEGORIES = setOf(
             Notification.CATEGORY_SERVICE,
             Notification.CATEGORY_PROGRESS,

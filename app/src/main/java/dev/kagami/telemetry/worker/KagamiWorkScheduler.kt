@@ -32,9 +32,9 @@ object KagamiWorkScheduler {
 
     internal fun buildPeriodicRequest(): PeriodicWorkRequest =
         PeriodicWorkRequestBuilder<TelemetrySyncWorker>(
-            repeatInterval = 45L,
+            repeatInterval = 30L,
             repeatIntervalTimeUnit = TimeUnit.MINUTES,
-            flexTimeInterval = 15L,
+            flexTimeInterval = 10L,
             flexTimeIntervalUnit = TimeUnit.MINUTES
         )
             .addTag(TAG_PERIODIC)

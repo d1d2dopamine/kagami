@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -50,10 +55,7 @@ import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.KagamiKeyValueRow
 import dev.kagami.telemetry.ui.components.KagamiListDivider
-import dev.kagami.telemetry.ui.components.KagamiMirrorCard
-import dev.kagami.telemetry.ui.components.KagamiPaletteSwatch
 import dev.kagami.telemetry.ui.components.KagamiPrimaryButton
-import dev.kagami.telemetry.ui.components.KagamiScreenHeader
 import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
 import dev.kagami.telemetry.ui.components.KagamiSectionHeader
 import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
@@ -146,6 +148,10 @@ fun HealthScreen(
     var showRememberPlaceSheet by remember { mutableStateOf(false) }
     var showGeoMapSheet by remember { mutableStateOf(false) }
 
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val menuScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val pageScroll = key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
+
     if (showDetailsPage) {
         BackHandler(enabled = isActiveTab) { showDetailsPage = false }
         SystemDetailsScreen(
@@ -161,7 +167,6 @@ fun HealthScreen(
         return
     }
 
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var pendingZone by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = isActiveTab && page != null) { page = null }
     pendingZone?.let { id ->
@@ -172,431 +177,466 @@ fun HealthScreen(
             onConfirm = { pendingZone = null; onDeleteGeoZone(id) }
         )
     }
-    val menuScroll = androidx.compose.foundation.lazy.rememberLazyListState()
-    val pageScroll = key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
 
-    LazyColumn(
-        state = if (page == null) menuScroll else pageScroll,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            horizontal = KagamiSpace.edge,
-            vertical = KagamiSpace.lg
-        ),
-        verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
-    ) {
-        item(key = "header") {
-            if (page == null) KagamiScreenHeader(title = "Настройки")
-            else KagamiSettingsBack { page = null }
-        }
-        if (page == null) {
-            SettingsPage.entries.forEach { entry ->
-                item(key = entry.name) {
-                    KagamiSettingsJumpRow(entry.icon, entry.title, entry.hint, onClick = { page = entry })
+    Column(modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
+        SettingsHeader(page?.title ?: "Настройки", if (page == null) null else ({ page = null }))
+        LazyColumn(
+            state = if (page == null) menuScroll else pageScroll,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
+        ) {
+            if (page == null) {
+                SettingsPage.entries.forEach { entry ->
+                    item(key = entry.name) {
+                        KagamiSettingsJumpRow(entry.icon, entry.title, entry.hint, onClick = { page = entry })
+                    }
                 }
             }
-        }
 
-        if (page == SettingsPage.THEME) item(key = "appearance") {
-            KagamiMirrorCard(emphasized = true) {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
-                    KagamiSectionHeader(
-                        title = "Внешний вид",
-                        glyph = KagamiGlyph.PALETTE
-                    )
-
+            if (page == SettingsPage.THEME) item(key = "appearance") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Форма элементов", style = MaterialTheme.typography.titleMedium, color = colors.ink)
                     KagamiSegmentedControl(
                         options = listOf(true to "Скруглённые", false to "Угловатые"),
                         selected = settings.roundedCorners,
                         onSelect = onSetRoundedCorners
                     )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        KagamiPalettes.chunked(3).forEach { rowSpecs ->
+                    Spacer(Modifier.height(6.dp))
+                    Text("Цветовая тема", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                    Column(Modifier.fillMaxWidth().selectableGroup()) {
+                        KagamiPalettes.forEach { spec ->
+                            val chosen = settings.paletteId == spec.id
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                    .selectable(selected = chosen, role = Role.RadioButton) { onSelectPalette(spec.id) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                rowSpecs.forEach { spec ->
-                                    KagamiPaletteSwatch(
-                                        spec = spec,
-                                        useGrey = false,
-                                        selected = settings.paletteId == spec.id,
-                                        onClick = { onSelectPalette(spec.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                Box(Modifier.size(24.dp).clip(kagamiCompactShape()).background(spec.dark.accent))
+                                Text(spec.nameRu, Modifier.weight(1f), color = colors.ink,
+                                    style = MaterialTheme.typography.bodyLarge)
+                                if (chosen) KagamiGlyphIcon(KagamiGlyph.CHECK, colors.accent, size = 22.dp)
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 3. Privacy & Recording Mode
-        if (page == SettingsPage.ACCESS) item(key = "privacy_recording") {
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                    KagamiSectionHeader(
-                        title = "Приватность",
-                        glyph = KagamiGlyph.EYE_OFF,
-                        trailing = if (settings.recordingModeEnabled) {
-                            {
-                                Text(
-                                    text = "вкл",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                                    color = colors.accent,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        } else null
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    ToggleSettingRow(
-                        title = "Скрывать личные данные",
-                        subtitle = "Скрывает адрес ПК, сеть, места и метки. Приложения и музыка остаются видны.",
-                        checked = settings.recordingModeEnabled,
-                        onCheckedChange = onSetRecordingModeEnabled
-                    )
-                }
+            if (page == SettingsPage.ACCESS) item(key = "privacy_recording") {
+                ToggleSettingRow(
+                    title = "Скрывать личные данные",
+                    subtitle = "Скрывает адрес ПК, сеть, места и метки. Приложения и музыка остаются видны.",
+                    checked = settings.recordingModeEnabled,
+                    onCheckedChange = onSetRecordingModeEnabled
+                )
             }
-        }
 
-        // 4. Optional modules (clean toggles, uniform monochrome icon)
-        if (page == SettingsPage.SOURCES) item(key = "options") {
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                KagamiSectionHeader(
-                    title = "Сбор данных",
-                    glyph = KagamiGlyph.MODULES
-                )
-                Spacer(Modifier.height(2.dp))
+            if (page == SettingsPage.SOURCES) item(key = "options") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
-                val mediaSub = when {
-                    !settings.mediaTrackingEnabled -> "выключено"
-                    state.mediaLiveState.listenerConnected -> "подключён, ${state.mediaLiveState.activeSessions.size} активных"
-                    perms?.notificationAccessGranted == true -> "ожидание плеера"
-                    else -> "нужен доступ к уведомлениям"
-                }
-                ToggleSettingRow(
-                    title = "Треки и медиа",
-                    subtitle = mediaSub,
-                    checked = settings.mediaTrackingEnabled,
-                    onCheckedChange = onSetMediaTrackingEnabled
-                )
-                if (settings.mediaTrackingEnabled && perms?.notificationAccessGranted != true) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = KagamiSpace.sm),
-                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                    ) {
-                        KagamiSecondaryButton(
-                            label = "Доступ",
-                            onClick = onOpenNotificationSettings,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KagamiSecondaryButton(
-                            label = "Гид",
-                            onClick = { showDetailsPage = true },
-                            modifier = Modifier.weight(1f)
-                        )
+                    val mediaSub = when {
+                        !settings.mediaTrackingEnabled -> "выключено"
+                        state.mediaLiveState.listenerConnected -> "подключён, ${state.mediaLiveState.activeSessions.size} активных"
+                        perms?.notificationAccessGranted == true -> "ожидание плеера"
+                        else -> "нужен доступ к уведомлениям"
                     }
-                }
-                KagamiListDivider(verticalPadding = 2.dp)
-
-                ToggleSettingRow(
-                    title = "Ленты и долгий просмотр",
-                    subtitle = if (settings.scrollTrackingEnabled) {
-                        "${settings.scrollWatchlistPackages.size} приложений, порог ${settings.scrollLongSessionThresholdMin} мин"
-                    } else {
-                        "выключено"
-                    },
-                    checked = settings.scrollTrackingEnabled,
-                    onCheckedChange = onSetScrollTrackingEnabled
-                )
-                AnimatedVisibility(visible = settings.scrollTrackingEnabled) {
-                    ScrollWatchlistConfigPanel(
-                        selectedPackages = settings.scrollWatchlistPackages,
-                        thresholdMin = settings.scrollLongSessionThresholdMin,
-                        knownPackages = state.knownPackages,
-                        onTogglePackage = onToggleScrollWatchlistPackage,
-                        onSetThresholdMin = onSetScrollThresholdMin,
-                        modifier = Modifier.padding(top = KagamiSpace.xs, bottom = KagamiSpace.sm)
+                    ToggleSettingRow(
+                        title = "Треки и медиа",
+                        subtitle = mediaSub,
+                        checked = settings.mediaTrackingEnabled,
+                        onCheckedChange = onSetMediaTrackingEnabled
                     )
-                }
-                KagamiListDivider(verticalPadding = 2.dp)
-
-                ToggleSettingRow(
-                    title = "Метки состояния",
-                    subtitle = if (settings.moodTagsEnabled) "На главной" else "скрыто",
-                    checked = settings.moodTagsEnabled,
-                    onCheckedChange = onSetMoodTagsEnabled
-                )
-                KagamiListDivider(verticalPadding = 2.dp)
-
-                ToggleSettingRow(
-                    title = "Счётчик уведомлений",
-                    subtitle = "Только количество по приложениям, без текста",
-                    checked = settings.notificationCountEnabled,
-                    onCheckedChange = onSetNotificationCountEnabled
-                )
-                KagamiListDivider(verticalPadding = 2.dp)
-
-                val vespianSub = if (state.vespianInstalled) {
-                    "мост сна, ${state.vespianCachedNights} ночей"
-                } else {
-                    "vespian не установлен"
-                }
-                ToggleSettingRow(
-                    title = "Синхронизация сна (Vespian)",
-                    subtitle = vespianSub,
-                    checked = settings.vespianBridgeEnabled,
-                    onCheckedChange = onSetVespianBridgeEnabled
-                )
-                AnimatedVisibility(visible = settings.vespianBridgeEnabled) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = KagamiSpace.sm),
-                        verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)
-                    ) {
-                        KagamiSecondaryButton(
-                            label = "Синхронизировать Vespian",
-                            onClick = onSyncVespianNow,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (!state.vespianFeedback.isNullOrBlank()) {
-                            Text(
-                                text = state.vespianFeedback,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.accent,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                    if (settings.mediaTrackingEnabled && perms?.notificationAccessGranted != true) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = KagamiSpace.sm),
+                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        ) {
+                            KagamiSecondaryButton(
+                                label = "Доступ",
+                                onClick = onOpenNotificationSettings,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KagamiSecondaryButton(
+                                label = "Гид",
+                                onClick = { showDetailsPage = true },
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                }
+                    KagamiListDivider(verticalPadding = 2.dp)
+
+                    ToggleSettingRow(
+                        title = "Ленты и долгий просмотр",
+                        subtitle = if (settings.scrollTrackingEnabled) {
+                            "${settings.scrollWatchlistPackages.size} приложений, порог ${settings.scrollLongSessionThresholdMin} мин"
+                        } else {
+                            "выключено"
+                        },
+                        checked = settings.scrollTrackingEnabled,
+                        onCheckedChange = onSetScrollTrackingEnabled
+                    )
+                    AnimatedVisibility(visible = settings.scrollTrackingEnabled) {
+                        ScrollWatchlistConfigPanel(
+                            selectedPackages = settings.scrollWatchlistPackages,
+                            thresholdMin = settings.scrollLongSessionThresholdMin,
+                            knownPackages = state.knownPackages,
+                            onTogglePackage = onToggleScrollWatchlistPackage,
+                            onSetThresholdMin = onSetScrollThresholdMin,
+                            modifier = Modifier.padding(top = KagamiSpace.xs, bottom = KagamiSpace.sm)
+                        )
+                    }
+                    KagamiListDivider(verticalPadding = 2.dp)
+
+                    ToggleSettingRow(
+                        title = "Метки состояния",
+                        subtitle = if (settings.moodTagsEnabled) "На главной" else "скрыто",
+                        checked = settings.moodTagsEnabled,
+                        onCheckedChange = onSetMoodTagsEnabled
+                    )
+                    KagamiListDivider(verticalPadding = 2.dp)
+
+                    ToggleSettingRow(
+                        title = "Счётчик уведомлений",
+                        subtitle = "Только количество по приложениям, без текста",
+                        checked = settings.notificationCountEnabled,
+                        onCheckedChange = onSetNotificationCountEnabled
+                    )
+                    KagamiListDivider(verticalPadding = 2.dp)
+
+                    val vespianSub = if (state.vespianInstalled) {
+                        "мост сна, ${state.vespianCachedNights} ночей"
+                    } else {
+                        "vespian не установлен"
+                    }
+                    ToggleSettingRow(
+                        title = "Синхронизация сна (Vespian)",
+                        subtitle = vespianSub,
+                        checked = settings.vespianBridgeEnabled,
+                        onCheckedChange = onSetVespianBridgeEnabled
+                    )
+                    AnimatedVisibility(visible = settings.vespianBridgeEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = KagamiSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)
+                        ) {
+                            KagamiSecondaryButton(
+                                label = "Синхронизировать Vespian",
+                                onClick = onSyncVespianNow,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (!state.vespianFeedback.isNullOrBlank()) {
+                                Text(
+                                    text = state.vespianFeedback,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.accent,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
 
-        if (page == SettingsPage.PLACES) item(key = "places") {
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
-                KagamiSectionHeader(title = "Места и маршруты", glyph = KagamiGlyph.MAP)
-                // Offline geozones & paths (opt-in, GPS 100% OFF on home Wi-Fi)
-                val geoLive = state.geoLiveStatus
-                val geoSub = when {
-                    !settings.geoTrackingEnabled -> "выключено"
-                    recordingMode -> "активно, зон: ${state.geoZones.size}"
-                    geoLive.onHomeWifi -> "дома (Wi-Fi), GPS спит"
-                    perms?.fineLocationGranted != true -> "нужен доступ к геолокации"
-                    !geoLive.currentZoneLabel.isNullOrBlank() -> "сейчас: ${geoLive.currentZoneLabel.lowercase(Locale.getDefault())}, зон: ${state.geoZones.size}"
-                    else -> "зон: ${state.geoZones.size}, путей: ${state.geoTrips.size}"
-                }
-                ToggleSettingRow(
-                    title = "Геозоны и пути",
-                    subtitle = geoSub,
-                    checked = settings.geoTrackingEnabled,
-                    onCheckedChange = onSetGeoTrackingEnabled
-                )
-                AnimatedVisibility(visible = settings.geoTrackingEnabled) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = KagamiSpace.xs, bottom = KagamiSpace.sm),
-                        verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                    ) {
-                        if (perms?.fineLocationGranted != true || perms?.backgroundLocationGranted != true) {
-                            KagamiWell {
-                                Text(
-                                    text = if (perms?.fineLocationGranted != true) {
-                                        "1. Выдайте точную геолокацию. 2. Затем в настройках Android 16 / realme UI выберите «Разрешить в любом режиме» для фоновых переходов."
-                                    } else {
-                                        "Для записи путей с выключенным экраном выберите «Разрешить в любом режиме» в правах геолокации."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.muted
-                                )
-                                Spacer(Modifier.height(KagamiSpace.sm))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                                ) {
-                                    if (perms?.fineLocationGranted != true) {
+            if (page == SettingsPage.PLACES) item(key = "places") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Offline geozones & paths (opt-in, GPS 100% OFF on home Wi-Fi)
+                    val geoLive = state.geoLiveStatus
+                    val geoSub = when {
+                        !settings.geoTrackingEnabled -> "выключено"
+                        recordingMode -> "активно, зон: ${state.geoZones.size}"
+                        geoLive.onHomeWifi -> "дома (Wi-Fi), GPS спит"
+                        perms?.fineLocationGranted != true -> "нужен доступ к геолокации"
+                        !geoLive.currentZoneLabel.isNullOrBlank() -> "сейчас: ${geoLive.currentZoneLabel.lowercase(Locale.getDefault())}, зон: ${state.geoZones.size}"
+                        else -> "зон: ${state.geoZones.size}, путей: ${state.geoTrips.size}"
+                    }
+                    ToggleSettingRow(
+                        title = "Геозоны и пути",
+                        subtitle = geoSub,
+                        checked = settings.geoTrackingEnabled,
+                        onCheckedChange = onSetGeoTrackingEnabled
+                    )
+                    AnimatedVisibility(visible = settings.geoTrackingEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = KagamiSpace.xs, bottom = KagamiSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                        ) {
+                            if (perms?.fineLocationGranted != true || perms?.backgroundLocationGranted != true) {
+                                KagamiWell {
+                                    Text(
+                                        text = if (perms?.fineLocationGranted != true) {
+                                            "1. Выдайте точную геолокацию. 2. Затем в настройках Android 16 / realme UI выберите «Разрешить в любом режиме» для фоновых переходов."
+                                        } else {
+                                            "Для записи путей с выключенным экраном выберите «Разрешить в любом режиме» в правах геолокации."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.muted
+                                    )
+                                    Spacer(Modifier.height(KagamiSpace.sm))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                                    ) {
+                                        if (perms?.fineLocationGranted != true) {
+                                            KagamiSecondaryButton(
+                                                label = "Точное место",
+                                                onClick = onRequestFineLocation,
+                                                leadingGlyph = KagamiGlyph.LOCATION,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        } else {
+                                            KagamiSecondaryButton(
+                                                label = "В фоне",
+                                                onClick = onRequestBackgroundLocation,
+                                                leadingGlyph = KagamiGlyph.LOCATION,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                         KagamiSecondaryButton(
-                                            label = "Точное место",
-                                            onClick = onRequestFineLocation,
-                                            leadingGlyph = KagamiGlyph.LOCATION,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else {
-                                        KagamiSecondaryButton(
-                                            label = "В фоне",
-                                            onClick = onRequestBackgroundLocation,
-                                            leadingGlyph = KagamiGlyph.LOCATION,
+                                            label = "Настройки",
+                                            onClick = onOpenAppDetails,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                            ) {
+                                KagamiSecondaryButton(
+                                    label = "Импорт GeoJSON",
+                                    onClick = onImportGeoJson,
+                                    enabled = !state.geoBusy,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KagamiSecondaryButton(
+                                    label = "Экспорт зон",
+                                    onClick = onExportGeoJson,
+                                    enabled = !state.geoBusy && state.geoZones.isNotEmpty(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                            ) {
+                                KagamiSecondaryButton(
+                                    label = "Запомнить место",
+                                    onClick = { showRememberPlaceSheet = true },
+                                    leadingGlyph = KagamiGlyph.MY_LOCATION,
+                                    enabled = !state.geoBusy && !recordingMode,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (state.geoZones.isNotEmpty() || state.geoTrips.isNotEmpty()) {
                                     KagamiSecondaryButton(
-                                        label = "Настройки",
-                                        onClick = onOpenAppDetails,
+                                        label = "Карта",
+                                        onClick = { showGeoMapSheet = true },
+                                        leadingGlyph = KagamiGlyph.MAP,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
-                            KagamiSecondaryButton(
-                                label = "Импорт GeoJSON",
-                                onClick = onImportGeoJson,
-                                enabled = !state.geoBusy,
-                                modifier = Modifier.weight(1f)
+                            ToggleSettingRow(
+                                title = "Добавлять маршруты в архив",
+                                subtitle = "В архив попадут точные координаты поездок.",
+                                checked = settings.exportGeoTracksEnabled,
+                                onCheckedChange = onSetExportGeoTracksEnabled
                             )
-                            KagamiSecondaryButton(
-                                label = "Экспорт зон",
-                                onClick = onExportGeoJson,
-                                enabled = !state.geoBusy && state.geoZones.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
+                            if (!state.geoFeedback.isNullOrBlank() && !recordingMode) {
+                                Text(
+                                    text = state.geoFeedback,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.accent,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (state.geoZones.isNotEmpty() && !recordingMode) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    state.geoZones.take(8).forEach { z ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = z.label.lowercase(Locale.getDefault()),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.ink,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${z.category.labelRu}, приор. ${z.priority}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.faint,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(kagamiCompactShape())
+                                                    .clickable { pendingZone = z.id }
+                                                    .padding(14.dp)
+                                            ) {
+                                                KagamiGlyphIcon(
+                                                    glyph = KagamiGlyph.DELETE,
+                                                    color = colors.muted,
+                                                    size = 16.dp,
+                                                    contentDescription = "Удалить зону"
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (state.geoZones.size > 8) {
+                                        Text(
+                                            text = "и ещё ${state.geoZones.size - 8} зон",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.faint
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    KagamiListDivider(verticalPadding = 2.dp)
+
+                    // Home Wi-Fi hash (masked in Recording Mode)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                    ) {
+                        KagamiKeyValueRow(
+                            label = "домашняя Wi-Fi сеть",
+                            value = RecordingMask.wifiHash(settings.homeNetworkHash, recordingMode),
+                            valueColor = if (settings.homeNetworkHash != null) colors.ink else colors.faint
+                        )
+                        if (settings.homeNetworkHash == null) {
                             KagamiSecondaryButton(
-                                label = "Запомнить место",
-                                onClick = { showRememberPlaceSheet = true },
-                                leadingGlyph = KagamiGlyph.MY_LOCATION,
-                                enabled = !state.geoBusy && !recordingMode,
-                                modifier = Modifier.weight(1f)
+                                label = "Запомнить эту сеть",
+                                onClick = onRememberHomeWifi,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            if (state.geoZones.isNotEmpty() || state.geoTrips.isNotEmpty()) {
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                            ) {
                                 KagamiSecondaryButton(
-                                    label = "Карта",
-                                    onClick = { showGeoMapSheet = true },
-                                    leadingGlyph = KagamiGlyph.MAP,
+                                    label = "Обновить",
+                                    onClick = onRememberHomeWifi,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KagamiSecondaryButton(
+                                    label = "Сбросить",
+                                    onClick = onClearHomeWifi,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                         }
-
-                        ToggleSettingRow(
-                            title = "Сырые пути в ZIP-экспорт",
-                            subtitle = "Добавляет trips_geo.jsonl.gz при экспорте",
-                            checked = settings.exportGeoTracksEnabled,
-                            onCheckedChange = onSetExportGeoTracksEnabled
-                        )
-
-                        if (!state.geoFeedback.isNullOrBlank() && !recordingMode) {
+                        if (!state.homeWifiFeedback.isNullOrBlank() && !recordingMode) {
                             Text(
-                                text = state.geoFeedback,
+                                text = state.homeWifiFeedback,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.accent,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        if (state.geoZones.isNotEmpty() && !recordingMode) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                state.geoZones.take(8).forEach { z ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = z.label.lowercase(Locale.getDefault()),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.ink,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${z.category.labelRu}, приор. ${z.priority}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.faint,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(kagamiCompactShape())
-                                                .clickable { pendingZone = z.id }
-                                                .padding(14.dp)
-                                        ) {
-                                            KagamiGlyphIcon(
-                                                glyph = KagamiGlyph.DELETE,
-                                                color = colors.muted,
-                                                size = 16.dp,
-                                                contentDescription = "Удалить зону"
-                                            )
-                                        }
-                                    }
-                                }
-                                if (state.geoZones.size > 8) {
-                                    Text(
-                                        text = "и ещё ${state.geoZones.size - 8} зон",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.faint
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
-                KagamiListDivider(verticalPadding = 2.dp)
+            }
 
-                // Home Wi-Fi hash (masked in Recording Mode)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                ) {
-                    KagamiKeyValueRow(
-                        label = "домашняя Wi-Fi сеть",
-                        value = RecordingMask.wifiHash(settings.homeNetworkHash, recordingMode),
-                        valueColor = if (settings.homeNetworkHash != null) colors.ink else colors.faint
+            if (page == SettingsPage.DATA) item(key = "database_transfer") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val periodText = TelemetryFormatters.formatRecordSpan(
+                        firstTsMs = stats?.firstEventTsMs,
+                        lastTsMs = stats?.lastEventTsMs
                     )
-                    if (settings.homeNetworkHash == null) {
-                        KagamiSecondaryButton(
-                            label = "Запомнить текущую Wi-Fi",
-                            onClick = onRememberHomeWifi,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                        ) {
-                            KagamiSecondaryButton(
-                                label = "Обновить",
-                                onClick = onRememberHomeWifi,
-                                modifier = Modifier.weight(1f)
-                            )
-                            KagamiSecondaryButton(
-                                label = "Сбросить",
-                                onClick = onClearHomeWifi,
-                                modifier = Modifier.weight(1f)
-                            )
+
+                    KagamiKeyValueRow(label = "Период", value = periodText)
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow(
+                        label = "Размер базы",
+                        value = TelemetryFormatters.formatStorageMb(stats?.footprint?.totalBytes ?: 0L),
+                        valueColor = colors.accent
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow(
+                        label = "Записи",
+                        value = "${stats?.totalEvents ?: 0} за ${stats?.totalDays ?: 0} дн."
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow(
+                        label = "Архив за прошлые месяцы",
+                        value = if ((stats?.coldArchiveCount ?: 0) > 0) {
+                            "${stats?.coldArchiveCount} мес., ${TelemetryFormatters.formatStorageMb(stats?.coldArchiveBytes ?: 0L)}"
+                        } else {
+                            "0 мес."
                         }
+                    )
+
+                    Spacer(Modifier.height(KagamiSpace.xs))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                    ) {
+                        KagamiSecondaryButton(
+                            label = "Экспорт",
+                            onClick = onExportBackup,
+                            enabled = !state.transferBusy,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KagamiSecondaryButton(
+                            label = "Импорт ZIP",
+                            onClick = onImportBackup,
+                            enabled = !state.transferBusy,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    if (!state.homeWifiFeedback.isNullOrBlank() && !recordingMode) {
+
+                    KagamiSecondaryButton(
+                        label = if (importedPlaylistCount > 0) {
+                            "Импорт песен (в списке $importedPlaylistCount)"
+                        } else {
+                            "Импорт списка песен (CSV / TXT)"
+                        },
+                        onClick = onImportPlaylist,
+                        leadingGlyph = KagamiGlyph.VINYL,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    KagamiSecondaryButton(
+                        label = if (state.transferBusy) "Выполняется…" else "Архивировать старше 90 дн.",
+                        onClick = onRunColdArchive,
+                        enabled = !state.transferBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (!state.transferMessage.isNullOrBlank()) {
                         Text(
-                            text = state.homeWifiFeedback,
+                            text = state.transferMessage,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.accent,
                             maxLines = 2,
@@ -604,435 +644,302 @@ fun HealthScreen(
                         )
                     }
                 }
-                }
             }
-        }
 
-        // 5. Database & Transfer
-        if (page == SettingsPage.DATA) item(key = "database_transfer") {
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                KagamiSectionHeader(
-                    title = "Данные и архивы",
-                    glyph = KagamiGlyph.DATABASE
-                )
-
-                val periodText = TelemetryFormatters.formatRecordSpan(
-                    firstTsMs = stats?.firstEventTsMs,
-                    lastTsMs = stats?.lastEventTsMs
-                )
-
-                KagamiKeyValueRow(label = "период", value = periodText)
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow(
-                    label = "размер базы",
-                    value = TelemetryFormatters.formatStorageMb(stats?.footprint?.totalBytes ?: 0L),
-                    valueColor = colors.accent
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow(
-                    label = "записи",
-                    value = "${stats?.totalEvents ?: 0} за ${stats?.totalDays ?: 0} дн."
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow(
-                    label = "архив (> 90 дн.)",
-                    value = if ((stats?.coldArchiveCount ?: 0) > 0) {
-                        "${stats?.coldArchiveCount} мес., ${TelemetryFormatters.formatStorageMb(stats?.coldArchiveBytes ?: 0L)}"
-                    } else {
-                        "0 мес."
+            if (page == SettingsPage.PC) item(key = "lan_sync") {
+                val lan = state.lanSyncConfig
+                var inviteText by remember { mutableStateOf("") }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        KagamiStatusDot(if (lan.isPaired) colors.ok else colors.faint)
+                        Text(
+                            text = if (lan.isPaired) "ПК подключён" else "ПК не подключён",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (lan.isPaired) colors.ok else colors.muted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                )
-
-                Spacer(Modifier.height(KagamiSpace.xs))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                ) {
-                    KagamiSecondaryButton(
-                        label = "Экспорт",
-                        onClick = onExportBackup,
-                        enabled = !state.transferBusy,
-                        modifier = Modifier.weight(1f)
-                    )
-                    KagamiSecondaryButton(
-                        label = "Импорт ZIP",
-                        onClick = onImportBackup,
-                        enabled = !state.transferBusy,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                KagamiSecondaryButton(
-                    label = if (importedPlaylistCount > 0) {
-                        "Импорт песен (в списке $importedPlaylistCount)"
+                    if (!lan.isPaired) {
+                        Text("Вставь код подключения с компьютера.", color = colors.muted)
+                        OutlinedTextField(
+                            value = if (recordingMode) "" else inviteText,
+                            onValueChange = { if (!recordingMode) inviteText = it },
+                            enabled = !recordingMode,
+                            singleLine = true,
+                            placeholder = {
+                                Text(
+                                    text = if (recordingMode) RecordingMask.MASKED_INVITE else "hitaru-pair-v1://…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.faint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.accent,
+                                unfocusedBorderColor = colors.line,
+                                focusedTextColor = colors.ink,
+                                unfocusedTextColor = colors.ink,
+                                cursorColor = colors.accent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KagamiSecondaryButton(
+                            label = if (state.lanSyncBusy) "Подключение…" else "Связать с ПК",
+                            onClick = {
+                                if (inviteText.isNotBlank()) {
+                                    onPairLan(inviteText.trim())
+                                    inviteText = ""
+                                }
+                            },
+                            enabled = !recordingMode && !state.lanSyncBusy && inviteText.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     } else {
-                        "Импорт списка песен (CSV / TXT)"
-                    },
-                    onClick = onImportPlaylist,
-                    leadingGlyph = KagamiGlyph.VINYL,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                KagamiSecondaryButton(
-                    label = if (state.transferBusy) "Выполняется…" else "Архивировать старше 90 дн.",
-                    onClick = onRunColdArchive,
-                    enabled = !state.transferBusy,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (!state.transferMessage.isNullOrBlank()) {
-                    Text(
-                        text = state.transferMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.accent,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                }
-            }
-        }
-
-        // 6. LAN sync with PC (IP/port/invite masked in Recording Mode)
-        if (page == SettingsPage.PC) item(key = "lan_sync") {
-            var inviteText by remember { mutableStateOf("") }
-            val lan = state.lanSyncConfig
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                KagamiSectionHeader(
-                    title = "Синхронизация с ПК",
-                    glyph = KagamiGlyph.SYNC_LAN,
-                    trailing = {
+                        KagamiKeyValueRow(
+                            label = "Адрес ПК",
+                            value = RecordingMask.lanAddress(lan.host, lan.port, recordingMode)
+                        )
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow(
+                            label = "Статус",
+                            value = "синхронизировано #${lan.lastSyncedEventId} (${lan.lastSyncStatus})"
+                        )
+                        if (lan.lastSyncAtMs > 0L) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow(
+                                label = "Последний обмен",
+                                value = TelemetryFormatters.formatDateTimeShort(lan.lastSyncAtMs)
+                            )
+                        }
+                        Spacer(Modifier.height(KagamiSpace.xs))
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
                         ) {
-                            KagamiStatusDot(if (lan.isPaired) colors.ok else colors.faint)
-                            Text(
-                                text = if (lan.isPaired) "связано" else "не настроено",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (lan.isPaired) colors.ok else colors.muted,
-                                maxLines = 1,
-                                softWrap = false
+                            KagamiSecondaryButton(
+                                label = if (state.lanSyncBusy) "Отправка…" else "Отправить",
+                                onClick = onSyncLanNow,
+                                enabled = !state.lanSyncBusy,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KagamiSecondaryButton(
+                                label = "Отвязать",
+                                onClick = onUnpairLan,
+                                enabled = !state.lanSyncBusy,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                )
 
-                if (!lan.isPaired) {
-                    OutlinedTextField(
-                        value = if (recordingMode) "" else inviteText,
-                        onValueChange = { if (!recordingMode) inviteText = it },
-                        enabled = !recordingMode,
-                        singleLine = true,
-                        placeholder = {
+                    if (!state.lanSyncFeedback.isNullOrBlank()) {
+                        Text(
+                            text = if (recordingMode) "статус скрыт в режиме записи" else state.lanSyncFeedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.accent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (page == SettingsPage.ACCESS) item(key = "permissions") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Разрешения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            color = colors.ink)
+                        KagamiTextAction("Настроить", onOpenOnboarding, color = colors.accent)
+                    }
+                    PermissionLineRow(
+                        title = "Статистика экрана",
+                        subtitle = if (perms?.usageStatsGranted == true) "выдано" else "требуется",
+                        ok = perms?.usageStatsGranted == true,
+                        onClick = onOpenUsageSettings
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    PermissionLineRow(
+                        title = "Без ограничений батареи",
+                        subtitle = if (perms?.batteryOptimizationIgnored == true) "сняты" else "рекомендуется",
+                        ok = perms?.batteryOptimizationIgnored == true,
+                        onClick = onRequestBatteryUnrestricted
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    PermissionLineRow(
+                        title = "Аппаратный шагомер",
+                        subtitle = when {
+                            perms?.stepCounterHardwarePresent == false -> "нет датчика"
+                            perms?.activityRecognitionGranted == true -> "выдано"
+                            else -> "по желанию"
+                        },
+                        ok = perms?.activityRecognitionGranted == true,
+                        onClick = onRequestActivityRecognition
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    PermissionLineRow(
+                        title = "Доступ к уведомлениям",
+                        subtitle = when {
+                            state.mediaLiveState.listenerConnected -> "подключён"
+                            perms?.notificationAccessGranted == true -> "выдано"
+                            else -> "для медиа"
+                        },
+                        ok = perms?.notificationAccessGranted == true,
+                        onClick = onOpenNotificationSettings
+                    )
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    PermissionLineRow(
+                        title = "Геолокация (оффлайн-зоны)",
+                        subtitle = when {
+                            perms?.fineLocationGranted == true && perms.backgroundLocationGranted -> "всегда"
+                            perms?.fineLocationGranted == true -> "только при работе"
+                            else -> "по желанию"
+                        },
+                        ok = perms?.fineLocationGranted == true && perms.backgroundLocationGranted,
+                        onClick = {
+                            if (perms?.fineLocationGranted != true) {
+                                onRequestFineLocation()
+                            } else {
+                                onRequestBackgroundLocation()
+                            }
+                        }
+                    )
+                    Spacer(Modifier.height(KagamiSpace.sm))
+                    KagamiSecondaryButton(
+                        label = "О приложении в системе",
+                        onClick = onOpenAppDetails,
+                        leadingGlyph = KagamiGlyph.MORE_VERT,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (page == SettingsPage.UPDATES) item(key = "updates") {
+                val upd = state.updateState
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Установлено · " + upd.installedBuildLabel,
+                        style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                    ToggleSettingRow(
+                        title = "Тестовые обновления",
+                        subtitle = "Получать сборки после каждого изменения основной ветки",
+                        checked = settings.updateMainChannel,
+                        onCheckedChange = onSetUpdateMainChannel
+                    )
+
+                    KagamiSecondaryButton(
+                        label = if (upd.checking) "Проверка…" else "Проверить обновления",
+                        onClick = onCheckUpdates,
+                        enabled = !upd.checking && !upd.downloading,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (upd.available != null) {
+                        val rel = upd.available
+                        KagamiWell {
                             Text(
-                                text = if (recordingMode) RecordingMask.MASKED_INVITE else "hitaru-pair-v1://…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.faint,
+                                text = "Доступно: ${rel.version}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.ink,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accent,
-                            unfocusedBorderColor = colors.line,
-                            focusedTextColor = colors.ink,
-                            unfocusedTextColor = colors.ink,
-                            cursorColor = colors.accent
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    KagamiSecondaryButton(
-                        label = if (state.lanSyncBusy) "Подключение…" else "Связать с ПК",
-                        onClick = {
-                            if (inviteText.isNotBlank()) {
-                                onPairLan(inviteText.trim())
-                                inviteText = ""
-                            }
-                        },
-                        enabled = !recordingMode && !state.lanSyncBusy && inviteText.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    KagamiKeyValueRow(
-                        label = "адрес ПК",
-                        value = RecordingMask.lanAddress(lan.host, lan.port, recordingMode)
-                    )
-                    KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow(
-                        label = "статус обмена",
-                        value = "синхронизировано #${lan.lastSyncedEventId} (${lan.lastSyncStatus})"
-                    )
-                    if (lan.lastSyncAtMs > 0L) {
-                        KagamiListDivider(verticalPadding = 0.dp)
-                        KagamiKeyValueRow(
-                            label = "последний обмен",
-                            value = TelemetryFormatters.formatDateTimeShort(lan.lastSyncAtMs)
-                        )
-                    }
-                    Spacer(Modifier.height(KagamiSpace.xs))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                    ) {
-                        KagamiSecondaryButton(
-                            label = if (state.lanSyncBusy) "Отправка…" else "Отправить",
-                            onClick = onSyncLanNow,
-                            enabled = !state.lanSyncBusy,
-                            modifier = Modifier.weight(1f)
-                        )
-                        KagamiSecondaryButton(
-                            label = "Отвязать",
-                            onClick = onUnpairLan,
-                            enabled = !state.lanSyncBusy,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                if (!state.lanSyncFeedback.isNullOrBlank()) {
-                    Text(
-                        text = if (recordingMode) "статус скрыт в режиме записи" else state.lanSyncFeedback,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.accent,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                }
-            }
-        }
-
-        // 7. Permissions checklist (concise, single-line statuses)
-        if (page == SettingsPage.ACCESS) item(key = "permissions") {
-            KagamiMirrorCard {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                KagamiSectionHeader(
-                    title = "Разрешения",
-                    glyph = KagamiGlyph.SHIELD_KEY,
-                    trailing = {
-                        Text(
-                            text = "Настроить",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accent,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .clickable(onClick = onOpenOnboarding)
-                                .padding(vertical = 4.dp, horizontal = 6.dp)
-                        )
-                    }
-                )
-                Spacer(Modifier.height(KagamiSpace.xs))
-
-                PermissionLineRow(
-                    title = "Статистика экрана",
-                    subtitle = if (perms?.usageStatsGranted == true) "выдано" else "требуется",
-                    ok = perms?.usageStatsGranted == true,
-                    onClick = onOpenUsageSettings
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                PermissionLineRow(
-                    title = "Без ограничений батареи",
-                    subtitle = if (perms?.batteryOptimizationIgnored == true) "сняты" else "рекомендуется",
-                    ok = perms?.batteryOptimizationIgnored == true,
-                    onClick = onRequestBatteryUnrestricted
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                PermissionLineRow(
-                    title = "Аппаратный шагомер",
-                    subtitle = when {
-                        perms?.stepCounterHardwarePresent == false -> "нет датчика"
-                        perms?.activityRecognitionGranted == true -> "выдано"
-                        else -> "по желанию"
-                    },
-                    ok = perms?.activityRecognitionGranted == true,
-                    onClick = onRequestActivityRecognition
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                PermissionLineRow(
-                    title = "Доступ к уведомлениям",
-                    subtitle = when {
-                        state.mediaLiveState.listenerConnected -> "подключён"
-                        perms?.notificationAccessGranted == true -> "выдано"
-                        else -> "для медиа"
-                    },
-                    ok = perms?.notificationAccessGranted == true,
-                    onClick = onOpenNotificationSettings
-                )
-                KagamiListDivider(verticalPadding = 0.dp)
-                PermissionLineRow(
-                    title = "Геолокация (оффлайн-зоны)",
-                    subtitle = when {
-                        perms?.fineLocationGranted == true && perms.backgroundLocationGranted -> "всегда"
-                        perms?.fineLocationGranted == true -> "только при работе"
-                        else -> "по желанию"
-                    },
-                    ok = perms?.fineLocationGranted == true && perms.backgroundLocationGranted,
-                    onClick = {
-                        if (perms?.fineLocationGranted != true) {
-                            onRequestFineLocation()
-                        } else {
-                            onRequestBackgroundLocation()
-                        }
-                    }
-                )
-                Spacer(Modifier.height(KagamiSpace.sm))
-                KagamiSecondaryButton(
-                    label = "О приложении в системе",
-                    onClick = onOpenAppDetails,
-                    leadingGlyph = KagamiGlyph.MORE_VERT,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                }
-            }
-        }
-
-        // 8. In-app updates
-        if (page == SettingsPage.UPDATES) item(key = "updates") {
-            val upd = state.updateState
-            KagamiMirrorCard {
-                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                KagamiSectionHeader(
-                    title = "Обновления",
-                    glyph = KagamiGlyph.DOWNLOAD,
-                    trailing = {
-                        Text(
-                            text = upd.installedBuildLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                )
-
-                ToggleSettingRow(
-                    title = "Тестовые обновления",
-                    subtitle = "Получать сборки после каждого изменения основной ветки",
-                    checked = settings.updateMainChannel,
-                    onCheckedChange = onSetUpdateMainChannel
-                )
-
-                KagamiSecondaryButton(
-                    label = if (upd.checking) "Проверка…" else "Проверить обновления",
-                    onClick = onCheckUpdates,
-                    enabled = !upd.checking && !upd.downloading,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (upd.available != null) {
-                    val rel = upd.available
-                    KagamiWell {
-                        Text(
-                            text = "Доступно: ${rel.version}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.ink,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = UpdateLogic.megabytes(rel.sizeBytes),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        if (rel.notes.isNotBlank()) {
-                            Spacer(Modifier.height(KagamiSpace.sm))
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = rel.notes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.muted
+                                text = UpdateLogic.megabytes(rel.sizeBytes),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMonoFamily),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                        }
-                        Spacer(Modifier.height(KagamiSpace.md))
-                        if (upd.downloading) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (rel.notes.isNotBlank()) {
+                                Spacer(Modifier.height(KagamiSpace.sm))
                                 Text(
-                                    text = "Загрузка ${upd.downloadPercent}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
-                                    color = colors.accent,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    text = rel.notes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted
                                 )
-                                androidx.compose.foundation.layout.Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(kagamiCompactShape())
-                                        .background(colors.line.copy(alpha = 0.4f))
-                                ) {
+                            }
+                            Spacer(Modifier.height(KagamiSpace.md))
+                            if (upd.downloading) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Загрузка ${upd.downloadPercent}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = PlexMonoFamily),
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                     androidx.compose.foundation.layout.Box(
                                         modifier = Modifier
-                                            .fillMaxWidth((upd.downloadPercent / 100f).coerceIn(0.02f, 1f))
+                                            .fillMaxWidth()
                                             .height(4.dp)
                                             .clip(kagamiCompactShape())
-                                            .background(colors.accent)
-                                    )
+                                            .background(colors.line.copy(alpha = 0.4f))
+                                    ) {
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth((upd.downloadPercent / 100f).coerceIn(0.02f, 1f))
+                                                .height(4.dp)
+                                                .clip(kagamiCompactShape())
+                                                .background(colors.accent)
+                                        )
+                                    }
                                 }
+                            } else if (upd.needsInstallPermission && upd.pendingApkFile != null) {
+                                KagamiPrimaryButton(
+                                    label = "Разрешить установку",
+                                    onClick = onInstallPendingUpdate,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else if (upd.pendingApkFile != null) {
+                                KagamiPrimaryButton(
+                                    label = "Установить APK",
+                                    onClick = onInstallPendingUpdate,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                KagamiPrimaryButton(
+                                    label = "Скачать и установить",
+                                    onClick = onDownloadUpdate,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
-                        } else if (upd.needsInstallPermission && upd.pendingApkFile != null) {
-                            KagamiPrimaryButton(
-                                label = "Разрешить установку",
-                                onClick = onInstallPendingUpdate,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else if (upd.pendingApkFile != null) {
-                            KagamiPrimaryButton(
-                                label = "Установить APK",
-                                onClick = onInstallPendingUpdate,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            KagamiPrimaryButton(
-                                label = "Скачать и установить",
-                                onClick = onDownloadUpdate,
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
-                }
 
-                if (!upd.note.isNullOrBlank()) {
-                    Text(
-                        text = upd.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (upd.hasGithubToken) {
-                        KagamiTextAction(
-                            label = "Удалить токен",
-                            onClick = { onSaveGithubToken(null) }
+                    if (!upd.note.isNullOrBlank()) {
+                        Text(
+                            text = upd.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted
                         )
                     }
-                    KagamiTextAction(
-                        label = "релизы",
-                        onClick = onOpenReleasesPage
-                    )
-                }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (upd.hasGithubToken) {
+                            KagamiTextAction(
+                                label = "Удалить токен",
+                                onClick = { onSaveGithubToken(null) }
+                            )
+                        }
+                        KagamiTextAction(
+                            label = "История версий",
+                            onClick = onOpenReleasesPage
+                        )
+                    }
                 }
             }
-        }
 
-        // 9. Dedicated "Подробнее и диагностика" jump row (moves all explanations & tech logs off main settings)
-        if (page == null) item(key = "details_jump") {
-            KagamiMirrorCard {
+            if (page == null) item(key = "details_jump") {
                 KagamiSettingsJumpRow(
                     glyph = KagamiGlyph.INFO,
                     title = "О приложении и диагностика",
@@ -1045,10 +952,6 @@ fun HealthScreen(
                     onClick = { showDetailsPage = true }
                 )
             }
-        }
-
-        item(key = "bottom_pad") {
-            Spacer(Modifier.height(KagamiSpace.lg))
         }
     }
 
@@ -1097,24 +1000,7 @@ private fun SystemDetailsScreen(
             .fillMaxSize()
             .padding(horizontal = KagamiSpace.edge)
     ) {
-        Row(
-            modifier = Modifier
-                .clip(kagamiCompactShape())
-                .clickable(onClick = onBack)
-                .padding(vertical = 12.dp, horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.accent, size = 16.dp)
-            Text(
-                text = "Настройки",
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.accent,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-
+        SettingsHeader("О приложении и диагностика", onBack)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = KagamiSpace.xl),
@@ -1122,13 +1008,6 @@ private fun SystemDetailsScreen(
         ) {
             item(key = "title") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "подробнее",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = colors.ink,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                     Text(
                         text = RecordingMask.deviceSummary(
                             profile.manufacturer,
@@ -1143,12 +1022,10 @@ private fun SystemDetailsScreen(
                     )
                 }
             }
-
-            // 1. Concise reference on how Kagami collects data
             item(key = "how_it_works") {
-                KagamiWell {
+                Column {
                     Text(
-                        text = "как устроен сбор",
+                        text = "Как собираются данные",
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.ink,
                         maxLines = 1,
@@ -1156,22 +1033,22 @@ private fun SystemDetailsScreen(
                     )
                     Spacer(Modifier.height(KagamiSpace.sm))
                     DetailBullet(
-                        title = "локально и без поллинга",
-                        body = "События экрана, приложений и шагомера читаются пакетами по запросу и через WorkManager. Облака и сторонней аналитики нет."
+                        title = "Экран и шаги",
+                        body = "Kagami периодически читает журнал Android и сохраняет историю на телефоне."
                     )
                     KagamiListDivider(verticalPadding = KagamiSpace.sm)
                     DetailBullet(
-                        title = "медиа (MediaSession)",
-                        body = "Доступ к уведомлениям используется только как системный ключ к MediaSessionManager. Тексты уведомлений и сообщений не читаются. Музыка и видео разделяются автоматически, обложки кэшируются локально (до 2 МБ)."
+                        title = "Музыка и видео",
+                        body = "Доступ к уведомлениям позволяет получать данные от плеера. Kagami не читает текст сообщений."
                     )
                     KagamiListDivider(verticalPadding = KagamiSpace.sm)
                     DetailBullet(
-                        title = "скролл и видео",
+                        title = "Лента и видео",
                         body = "Для YouTube просмотр длинных видео (≥ 60 с по MediaSession) отделяется от ленты. Работает без AccessibilityService."
                     )
                     KagamiListDivider(verticalPadding = KagamiSpace.sm)
                     DetailBullet(
-                        title = "режим записи",
+                        title = "Скрытие личных данных",
                         body = "Маскирует только IP/порт ПК, хэш Wi-Fi, локацию «дома/вне дома», метки состояния и модель устройства. Приложения и музыкальный вкус остаются видимыми."
                     )
                 }
@@ -1181,7 +1058,7 @@ private fun SystemDetailsScreen(
             item(key = "media_diag") {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                     KagamiSectionHeader(
-                        title = "диагностика MediaSession"
+                        title = "Диагностика плеера"
                     )
                     MediaSessionDiagnosticsCard(
                         accessGranted = perms?.notificationAccessGranted == true,
@@ -1374,16 +1251,11 @@ private fun ToggleSettingRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.ink,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
             )
         }
         KagamiToggle(checked = checked, onCheckedChange = onCheckedChange)
@@ -1402,7 +1274,7 @@ private fun PermissionLineRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 11.dp),
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1414,23 +1286,17 @@ private fun PermissionLineRow(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 color = colors.ink,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = when (ok) {
                     true -> colors.ok
                     false -> colors.accent
                     null -> colors.muted
                 },
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
             )
         }
         KagamiGlyphIcon(
@@ -1627,11 +1493,20 @@ private fun PendingJobLine(
 }
 
 @Composable
-private fun KagamiSettingsBack(onBack: () -> Unit) {
+private fun SettingsHeader(title: String, onBack: (() -> Unit)? = null) {
     val colors = LocalKagamiColors.current
-    Row(Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        KagamiGlyphIcon(KagamiGlyph.ARROW_LEFT, colors.ink)
-        Text("Настройки", color = colors.ink, style = MaterialTheme.typography.titleMedium)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) {
+            Box(Modifier.size(48.dp).clip(kagamiCompactShape()).clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.CenterStart) {
+                KagamiGlyphIcon(KagamiGlyph.ARROW_LEFT, colors.ink, size = 24.dp,
+                    contentDescription = "Назад к настройкам")
+            }
+        }
+        Text(title, modifier = Modifier.weight(1f), color = colors.ink,
+            style = MaterialTheme.typography.headlineSmall)
     }
 }

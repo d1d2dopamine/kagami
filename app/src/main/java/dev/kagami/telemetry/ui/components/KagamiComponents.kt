@@ -597,25 +597,20 @@ fun KagamiKeyValueRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = colors.muted,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(KagamiSpace.md))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
+            style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = PlexMonoFamily,
                 fontFeatureSettings = "tnum"
             ),
             color = valueColor,
             textAlign = TextAlign.End,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            modifier = Modifier.weight(1.25f)
         )
     }
 }

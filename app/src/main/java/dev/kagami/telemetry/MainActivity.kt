@@ -320,7 +320,9 @@ private fun KagamiRootApp(
                     when (tab) {
                         KagamiTab.TODAY -> {
                             val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+                            val week by homeViewModel.weekDurations.collectAsStateWithLifecycle()
                             HomeScreen(
+                                week = week,
                                 state = homeState,
                                 moodTagsEnabled = settings.moodTagsEnabled,
                                 mediaTrackingEnabled = settings.mediaTrackingEnabled,

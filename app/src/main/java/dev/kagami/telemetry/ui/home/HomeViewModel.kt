@@ -201,6 +201,18 @@ class HomeViewModel(
     private var deferredResumeJob: Job? = null
     private val categoryCache = ConcurrentHashMap<String, AppCategory>()
 
+    val weekDurations: StateFlow<Map<LocalDate, Long>> = selectedDateFlow
+        .map { homeWeekEnd(it, LocalDate.now()) }
+        .distinctUntilChanged()
+        .flatMapLatest { end ->
+            val dao = kagamiApp?.database?.summaryDao()
+            if (dao == null) flowOf(emptyMap<LocalDate, Long>())
+            else dao.observeDailyRange(end.minusDays(6).toString(), end.toString()).map { rows ->
+                rows.associate { LocalDate.parse(it.dayKey) to it.screenTimeMs }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     private val dayDataFlow = selectedDateFlow.flatMapLatest { date ->
         repository.observeDaySummary(date)
     }

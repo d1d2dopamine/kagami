@@ -135,7 +135,7 @@ private fun PeriodArrow(forward: Boolean, days: Int, enabled: Boolean, onClick: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PeriodCalendar(
+internal fun PeriodCalendar(
     end: LocalDate,
     days: Int,
     today: LocalDate,

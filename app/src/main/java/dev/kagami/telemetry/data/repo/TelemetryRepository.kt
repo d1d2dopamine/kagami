@@ -1,6 +1,10 @@
 package dev.kagami.telemetry.data.repo
 
 import android.content.Context
+import dev.kagami.telemetry.diagnostics.CollectionHistory
+import dev.kagami.telemetry.data.db.SyncSource
+import dev.kagami.telemetry.collector.SiteTime
+import dev.kagami.telemetry.collector.browserSites
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -97,6 +101,7 @@ data class DaySummarySnapshot(
     val mediaSessions: List<MediaSessionSummaryItem> = emptyList(),
     val smartMediaTracks: List<SmartMediaTrackSummary> = emptyList(),
     val totalMediaPlayedMs: Long = 0L,
+    val sites: List<SiteTime> = emptyList(),
     val smartVideoItems: List<SmartMediaTrackSummary> = emptyList(),
     val totalVideoPlayedMs: Long = 0L,
     val dayRows: List<DayTimelineEventRow> = emptyList(),
@@ -160,7 +165,16 @@ class TelemetryRepository(
 
     suspend fun getSyncState(source: String): SyncStateEntity? = syncStateDao.get(source)
 
-    suspend fun updateSyncState(state: SyncStateEntity) = syncStateDao.upsert(state)
+    internal val interruptions by lazy { CollectionHistory(context) }
+
+    suspend fun updateSyncState(state: SyncStateEntity) {
+        val previous = if (state.source == SyncSource.USAGE_EVENTS) getSyncState(state.source)?.lastRunTsMs else null
+        syncStateDao.upsert(state)
+        if (state.source in setOf(SyncSource.USAGE_EVENTS, SyncSource.STEP_COUNTER,
+                SyncSource.NETWORK_TRAFFIC, SyncSource.DEVICE_SNAPSHOT)) {
+            interruptions.check(state.source, state.lastRunStatus, state.lastRunTsMs, previous ?: 0L)
+        }
+    }
 
     fun observeSyncStates(): Flow<List<SyncStateEntity>> = syncStateDao.observeAll()
 
@@ -292,6 +306,7 @@ class TelemetryRepository(
                 mediaSessions = parsedMusic.take(8),
                 smartMediaTracks = smartTracks.take(8),
                 totalMediaPlayedMs = totalMusicMs,
+                sites = browserSites(videoMedia, musicMedia),
                 smartVideoItems = smartVideos.take(8),
                 totalVideoPlayedMs = totalVideoMs,
                 dayRows = dayRows,

@@ -207,6 +207,9 @@ fun HomeScreen(
                     )
                 }
             }
+            if (mediaTrackingEnabled && !recordingMode && summary != null && summary.sites.isNotEmpty()) {
+                item(key = "sites_${state.selectedDate}") { BrowserSites(summary.sites) }
+            }
             item(key = "activity") {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     KagamiListDivider(verticalPadding = 2.dp)

@@ -2,6 +2,9 @@ package dev.kagami.telemetry
 
 import android.app.Activity
 import android.app.Application
+import dev.kagami.telemetry.diagnostics.MEDIA_WRITE
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -174,6 +177,7 @@ class KagamiApplication : Application() {
                         ))
                     }
                 }
+                repository.interruptions.check(MEDIA_WRITE, "ok")
                 prefsStore.markMediaTrackingVerified(session.endTsMs - session.playedMs)
                 if (session.meta.liked) {
                     val transitionTs = if (favoriteTracksStore.wasObservedUnliked(session.meta.artist, session.meta.title)) {
@@ -193,6 +197,7 @@ class KagamiApplication : Application() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                repository.interruptions.check(MEDIA_WRITE, "error")
                 MediaSessionLiveRegistry.recordSaveFailure()
             }
         }
@@ -204,6 +209,18 @@ class KagamiApplication : Application() {
         registerFastForegroundCatchupCallbacks()
         runCatching { PermissionInspector.requestMediaListenerRebindIfGranted(this) }
         runCatching { mediaSessionEngine.ensureAttached() }
+        appScope.launch {
+            var initial = true
+            prefsStore.settings.map { it.mediaTrackingEnabled }.distinctUntilChanged().collect { enabled ->
+                if (!enabled) {
+                    repository.interruptions.check(SyncSource.MEDIA_SESSION, "off")
+                    repository.interruptions.check(MEDIA_WRITE, "off")
+                } else if (!initial) {
+                    runCatching { mediaSessionEngine.ensureAttached() }
+                }
+                initial = false
+            }
+        }
         runCatching { KagamiWorkScheduler.ensureScheduled(this) }
         runCatching {
             if (prefsStore.settings.value.geoTrackingEnabled) {

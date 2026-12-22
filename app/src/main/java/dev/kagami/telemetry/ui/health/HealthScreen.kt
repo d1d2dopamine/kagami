@@ -236,6 +236,12 @@ fun HealthScreen(
             if (page == SettingsPage.SOURCES) item(key = "freshness") {
                 CollectionStatus(state, settings)
             }
+            if (page == SettingsPage.SOURCES) item(key = "coverage") {
+                CoveragePanel(state.permissions?.usageStatsGranted == true)
+            }
+            if (page == SettingsPage.SOURCES) item(key = "interruptions") {
+                InterruptionPanel()
+            }
             if (page == SettingsPage.SOURCES) item(key = "options") {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 

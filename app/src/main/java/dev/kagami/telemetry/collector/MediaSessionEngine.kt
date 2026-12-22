@@ -91,8 +91,15 @@ class MediaSessionEngine(
      * Safe to call repeatedly from Application.onCreate, onActivityResumed, WorkManager,
      * and NotificationListenerService.onListenerConnected.
      */
+    private fun reportAccess(status: String) {
+        if (app.prefsStore.settings.value.mediaTrackingEnabled) {
+            app.repository.interruptions.check(SyncSource.MEDIA_SESSION, status)
+        }
+    }
+
     fun ensureAttached(attempt: Int = 0): Boolean {
         if (!PermissionInspector.hasNotificationListenerPermission(app)) {
+            reportAccess("no_permission")
             detachInternal(blockingFlush = false)
             MediaSessionLiveRegistry.setConnected(false)
             return false
@@ -108,6 +115,7 @@ class MediaSessionEngine(
             val manager = app.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
             mediaSessionManager = manager
             if (manager == null) {
+                reportAccess("unavailable")
                 MediaSessionLiveRegistry.setConnected(false)
                 return false
             }
@@ -136,6 +144,7 @@ class MediaSessionEngine(
                 val errMsg = attachResult.exceptionOrNull()?.let {
                     "${it::class.java.simpleName}: ${it.message ?: "error"}"
                 } ?: "attach_failed"
+                reportAccess("error")
                 recordSyncDiagnostic("error", errMsg)
                 if (attempt < CONNECT_RETRY_DELAYS_MS.size) {
                     val backoff = CONNECT_RETRY_DELAYS_MS[attempt]
@@ -151,6 +160,7 @@ class MediaSessionEngine(
             connectRetryJob?.cancel()
             connectRetryJob = null
             attached = true
+            reportAccess("ok")
             MediaSessionLiveRegistry.setConnected(true)
             ensureSettingsWatcherStarted()
             return true
@@ -163,6 +173,7 @@ class MediaSessionEngine(
      */
     fun refreshAndCheckpointNow(blocking: Boolean = true): Int {
         if (!PermissionInspector.hasNotificationListenerPermission(app)) {
+            reportAccess("no_permission")
             MediaSessionLiveRegistry.setConnected(false)
             return 0
         }
@@ -222,9 +233,11 @@ class MediaSessionEngine(
         val activeList = result.getOrElse { err ->
             attached = false
             MediaSessionLiveRegistry.setConnected(false)
+            reportAccess("error")
             recordSyncDiagnostic("error", "${err::class.java.simpleName}: ${err.message ?: "rescan_failed"}")
             return
         }
+        reportAccess("ok")
         syncControllers(activeList, refreshExisting = true)
     }
 

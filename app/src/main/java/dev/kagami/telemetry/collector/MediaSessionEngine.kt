@@ -722,6 +722,10 @@ class MediaSessionEngine(
                 isLiked = isLiked,
                 customActionsHint = customHint,
                 volumePct = readMediaVolume(controller.playbackInfo).first,
+                trackDurationMs = durationMs,
+                positionMs = computeExtrapolatedPositionMs(pb, SystemClock.elapsedRealtime()),
+                measuredAtMs = SystemClock.elapsedRealtime(),
+                speed = pb?.playbackSpeed ?: 1f,
                 contentKind = contentKind
             )
         }.sortedByDescending { it.isPlaying }

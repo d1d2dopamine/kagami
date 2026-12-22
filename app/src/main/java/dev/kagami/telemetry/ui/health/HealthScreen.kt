@@ -92,6 +92,7 @@ private enum class SettingsPage(val title: String, val hint: String, val icon: K
 fun HealthScreen(
     state: HealthUiState,
     settings: KagamiSettings,
+    prefs: dev.kagami.telemetry.data.prefs.KagamiPrefsStore,
     onSelectPalette: (String) -> Unit,
     onSetGreyLighting: (Boolean) -> Unit,
     onSetRoundedCorners: (Boolean) -> Unit,
@@ -179,7 +180,30 @@ fun HealthScreen(
     }
 
     Column(modifier.fillMaxSize().padding(horizontal = KagamiSpace.edge)) {
-        SettingsHeader(page?.title ?: "Настройки", if (page == null) null else ({ page = null }))
+        var searchOpen by rememberSaveable { mutableStateOf(false) }
+        var searchTerm by rememberSaveable { mutableStateOf("") }
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                SettingsHeader(page?.title ?: "Настройки", if (page == null) null else ({ page = null }))
+            }
+            if(page==null) androidx.compose.material3.IconButton(onClick={
+                searchOpen=!searchOpen
+                searchTerm=""
+            }){
+                KagamiGlyphIcon(if(searchOpen)KagamiGlyph.CLOSE else KagamiGlyph.SEARCH,colors.ink,contentDescription="Поиск настроек")
+            }
+        }
+        if(page==null && searchOpen) OutlinedTextField(
+            value=searchTerm,onValueChange={searchTerm=it},modifier=Modifier.fillMaxWidth(),
+            singleLine=true,placeholder={Text("Найти раздел")})
+        val matches=SettingsPage.entries.filter { option->
+            val extra=when(option){
+                SettingsPage.THEME -> "акцент сон сцена фон пейзаж пульс музыка цвет движение"
+                SettingsPage.SOURCES -> "проверка пропуски сверка шаги музыка сон Vespian"
+                else -> ""
+            }
+            (option.title+" "+option.hint+" "+extra).contains(searchTerm.trim(),ignoreCase=true)
+        }
         LazyColumn(
             state = if (page == null) menuScroll else pageScroll,
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -187,7 +211,33 @@ fun HealthScreen(
             verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
             if (page == null) {
-                SettingsPage.entries.forEach { entry ->
+                if(searchTerm.isBlank()) item(key="focus_options") {
+                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Row(Modifier.fillMaxWidth().clickable { page=SettingsPage.THEME }.heightIn(min=42.dp),
+                            verticalAlignment=Alignment.CenterVertically){
+                            Text("Внешний вид",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,color=colors.ink)
+                            Text("Открыть",color=colors.accent)
+                            KagamiGlyphIcon(KagamiGlyph.CHEVRON_RIGHT,colors.accent)
+                        }
+                        dev.kagami.telemetry.ui.home.FocusOptions(settings,prefs::setHomeFocus)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("Цвет",color=colors.ink,modifier=Modifier.weight(1f))
+                            androidx.compose.foundation.lazy.LazyRow(Modifier.weight(3f),horizontalArrangement=Arrangement.End){
+                                KagamiPalettes.forEach { spec ->
+                                    item(key=spec.id){
+                                        Box(Modifier.size(42.dp).selectable(selected=settings.paletteId==spec.id,
+                                            role=Role.RadioButton){onSelectPalette(spec.id)},contentAlignment=Alignment.Center){
+                                            Box(Modifier.size(24.dp).background(spec.dark.accent,androidx.compose.foundation.shape.CircleShape))
+                                            if(settings.paletteId==spec.id)KagamiGlyphIcon(KagamiGlyph.CHECK,spec.dark.background,size=16.dp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if(matches.isEmpty()) item { Text("Подходящих разделов нет",color=colors.muted) }
+                matches.filterNot{it==SettingsPage.THEME && searchTerm.isBlank()}.forEach { entry ->
                     item(key = entry.name) {
                         KagamiSettingsJumpRow(entry.icon, entry.title, entry.hint, onClick = { page = entry })
                     }
@@ -196,6 +246,8 @@ fun HealthScreen(
 
             if (page == SettingsPage.THEME) item(key = "appearance") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    dev.kagami.telemetry.ui.home.FocusOptions(settings,prefs::setHomeFocus)
+                    dev.kagami.telemetry.ui.home.SceneOptions(settings,prefs::setSleepScene,prefs::setSceneMotion)
                     Text("Форма элементов", style = MaterialTheme.typography.titleMedium, color = colors.ink)
                     KagamiSegmentedControl(
                         options = listOf(true to "Скруглённые", false to "Угловатые"),

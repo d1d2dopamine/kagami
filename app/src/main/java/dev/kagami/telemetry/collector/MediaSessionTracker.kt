@@ -75,6 +75,10 @@ data class ActiveMediaSessionInfo(
     val isLiked: Boolean = false,
     val customActionsHint: String? = null,
     val volumePct: Int? = null,
+    val trackDurationMs: Long? = null,
+    val positionMs: Long? = null,
+    val measuredAtMs: Long = 0L,
+    val speed: Float = 1f,
     val contentKind: MediaContentKind = MediaContentKind.MUSIC
 ) {
     val isVideo: Boolean get() = contentKind == MediaContentKind.VIDEO

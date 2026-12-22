@@ -353,6 +353,9 @@ private fun KagamiRootApp(
                                 onOpenTrack = { selectedTrack = it },
                                 week = week,
                                 state = homeState,
+                                settings = settings,
+                                isActive = isSelected,
+                                onSleep = app.prefsStore::setManualSleep,
                                 moodTagsEnabled = settings.moodTagsEnabled,
                                 mediaTrackingEnabled = settings.mediaTrackingEnabled,
                                 scrollTrackingEnabled = settings.scrollTrackingEnabled,
@@ -447,6 +450,7 @@ private fun KagamiRootApp(
                             val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
                             ProfileScreen(
                                 state = profileState,
+                                onPeriod = profileViewModel::selectPeriod,
                                 onSelectDateFromWeek = { date ->
                                     homeViewModel.selectDate(date)
                                     activeTab = KagamiTab.TODAY
@@ -597,6 +601,7 @@ private fun SystemRoute(
     HealthScreen(
         state = healthState,
         settings = settings,
+        prefs = app.prefsStore,
         onSelectPalette = {
             app.prefsStore.setPalette(it)
             scope.launch(Dispatchers.IO) { runCatching { KagamiTodayWidgetUpdater.refreshAll(context) } }

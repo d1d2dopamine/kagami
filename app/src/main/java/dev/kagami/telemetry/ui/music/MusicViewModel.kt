@@ -35,7 +35,7 @@ data class MusicUiState(
     val endDay: LocalDate = LocalDate.now(),
     val days: Int = 0,
     val source: String = SOURCE_NO_VIDEO,
-    val order: TrackOrder = TrackOrder.TIME,
+    val order: TrackOrder = TrackOrder.RECENT,
     val query: String = "",
     val likedOnly: Boolean = false,
     val library: ListeningLibrary? = null,
@@ -71,7 +71,7 @@ class MusicViewModel(
     private val daysFlow = MutableStateFlow(0)
     private val retryFlow = MutableStateFlow(0)
     private val sourceFlow = MutableStateFlow(SOURCE_NO_VIDEO)
-    private val orderFlow = MutableStateFlow(TrackOrder.TIME)
+    private val orderFlow = MutableStateFlow(TrackOrder.RECENT)
     private val queryFlow = MutableStateFlow("")
     private val likedOnlyFlow = MutableStateFlow(false)
 

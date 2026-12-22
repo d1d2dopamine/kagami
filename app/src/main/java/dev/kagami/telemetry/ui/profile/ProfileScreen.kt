@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
 import androidx.compose.foundation.clickable
+import dev.kagami.telemetry.ui.components.KagamiTextAction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -68,6 +69,7 @@ private enum class PortraitTopic { CHRONOTYPE, FOCUS, MUSIC, MOVEMENT }
 @Composable
 fun ProfileScreen(
     state: ProfileUiState,
+    onPeriod: (Int)->Unit,
     onSelectDateFromWeek: (LocalDate) -> Unit,
     onOpenMusic: () -> Unit,
     modifier: Modifier = Modifier
@@ -95,64 +97,28 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
     ) {
         item(key = "header") {
-            KagamiScreenHeader(title = "Профиль")
-            Spacer(Modifier.height(10.dp))
-            KagamiSegmentedControl(
-                options = listOf(0 to "Обзор", 1 to "Неделя", 2 to "Награды"),
-                selected = section,
-                onSelect = { section = it }
-            )
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text(when(section){1->"Неделя";2->"Награды";else->"Профиль"},Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall,color=colors.ink)
+                if(section==0){
+                    androidx.compose.material3.IconButton(onClick={section=1}){KagamiGlyphIcon(KagamiGlyph.CALENDAR,colors.ink,contentDescription="Неделя")}
+                    androidx.compose.material3.IconButton(onClick={section=2}){KagamiGlyphIcon(KagamiGlyph.SPARK,colors.accent,contentDescription="Награды")}
+                }else KagamiTextAction("К профилю",{section=0})
+            }
+            if(section==0) KagamiSegmentedControl(options=listOf(7 to "7 дней",30 to "30 дней",90 to "90 дней"),
+                selected=state.range?.days?:7,onSelect=onPeriod)
         }
         if (section == 0) {
             item(key = "habits") {
-                val attention = portrait?.attention
-                val sleep = portrait?.chronotype
-                val music = portrait?.music
-                val movement = portrait?.movement
-                val average = attention?.avgScreenTimeMs
-                Column(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Экранное время в день", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
-                    if (average != null) {
-                        Text(TelemetryFormatters.formatDuration(average),
-                            style = MaterialTheme.typography.displayMedium, color = colors.ink)
-                        Text("Среднее за " + TelemetryFormatters.formatDaysRu(attention.sampleDays) + " с записями",
-                            color = colors.muted, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Text("Среднее появится после двух дней с записями.",
-                            modifier = Modifier.padding(vertical = 8.dp), color = colors.ink)
-                    }
-                    KagamiListDivider(verticalPadding = 16.dp)
-                    val bedtime = sleep?.medianSleepStartMin
-                    val wake = sleep?.medianWakeMin
-                    Observation(
-                        KagamiGlyph.MOON, "Режим сна",
-                        if (bedtime != null && wake != null)
-                            ProfileInsightsEngine.formatClockMin(bedtime) + " – " + ProfileInsightsEngine.formatClockMin(wake)
-                        else null,
-                        sleep?.avgSleepMs?.let { "В среднем " + TelemetryFormatters.formatDuration(it) + " за ночь" }
-                            ?: "Ночей с данными: ${sleep?.sampleNights ?: 0} из ${ProfileInsightsEngine.MIN_NIGHTS_FOR_CHRONOTYPE}"
-                    ) { inspectedTopic = PortraitTopic.CHRONOTYPE }
-                    Observation(
-                        KagamiGlyph.RHYTHM, "Внимание",
-                        attention?.avgSessionMs?.let { TelemetryFormatters.formatDuration(it) + " за сеанс" },
-                        attention?.avgSwitchesPerHour?.let { "Смен приложений в час: " + "%.1f".format(it) }
-                            ?: "Нужны два дня с данными об экране"
-                    ) { inspectedTopic = PortraitTopic.FOCUS }
-                    Observation(
-                        KagamiGlyph.MEDIA, "Музыка",
-                        music?.totalListeningMs?.takeIf { it > 0L }?.let { TelemetryFormatters.formatDuration(it) },
-                        if (music != null && music.totalListeningMs > 0)
-                            "За всё время · разных треков: ${music.uniqueTracks}"
-                        else "Пока нет прослушиваний"
-                    ) { inspectedTopic = PortraitTopic.MUSIC }
-                    Observation(
-                        KagamiGlyph.FOOTSTEPS, "Шаги за день",
-                        movement?.avgStepsPerDay?.let { TelemetryFormatters.formatCount(it) },
-                        movement?.bestDaySteps?.let { "Рекорд за день: " + TelemetryFormatters.formatCount(it) }
-                            ?: "Для среднего нужны два дня с шагами"
-                    ) { inspectedTopic = PortraitTopic.MOVEMENT }
-                }
+                val range=state.range
+                if(range!=null) {
+                    ProfileDial(range){inspectedTopic=PortraitTopic.FOCUS}
+                    Habit(KagamiGlyph.MOON,"Сон за сутки",portrait?.chronotype?.avgSleepMs?.let{TelemetryFormatters.formatDuration(it)},range.sleep){inspectedTopic=PortraitTopic.CHRONOTYPE}
+                    Habit(KagamiGlyph.FOOTSTEPS,"Шагов в день",portrait?.movement?.avgStepsPerDay?.let{TelemetryFormatters.formatCount(it)},range.steps){inspectedTopic=PortraitTopic.MOVEMENT}
+                    Habit(KagamiGlyph.MEDIA,"В дни с музыкой",portrait?.music?.avgPerMusicDayMs?.let{TelemetryFormatters.formatDuration(it)},range.music){inspectedTopic=PortraitTopic.MUSIC}
+                    KagamiListDivider(verticalPadding=0.dp)
+                    if(state.geoTrackingEnabled && state.weekGeoOverview.hasData) KagamiTextAction("Места и пути за неделю",{showWeekGeoMap=true},color=colors.accent)
+                    KagamiTextAction("Активность за неделю",{section=1},color=colors.accent)
+                } else Text("Обновляем профиль…",color=colors.muted)
             }
             if ((portrait?.music?.totalListeningMs ?: 0L) > 0L) item(key = "music_taste") {
                 val mus = portrait?.music
@@ -565,31 +531,5 @@ private fun SheetTopicHeader(
             maxLines = 1,
             softWrap = false
         )
-    }
-}
-
-@Composable
-private fun Observation(
-    glyph: KagamiGlyph,
-    title: String,
-    value: String?,
-    detail: String,
-    onClick: () -> Unit
-) {
-    val colors = LocalKagamiColors.current
-    Row(
-        Modifier.fillMaxWidth().clip(kagamiControlShape()).clickable(onClick = onClick)
-            .padding(vertical = 13.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        KagamiGlyphIcon(glyph, if (value != null) colors.accent else colors.muted, size = 23.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = if (value == null) colors.ink else colors.muted,
-                style = MaterialTheme.typography.bodyMedium)
-            if (value != null) Text(value, color = colors.ink, style = MaterialTheme.typography.titleLarge)
-            Text(detail, color = colors.muted, style = MaterialTheme.typography.bodySmall)
-        }
-        KagamiGlyphIcon(KagamiGlyph.CHEVRON_RIGHT, colors.muted)
     }
 }

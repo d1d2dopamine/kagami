@@ -36,6 +36,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 data class ProfileUiState(
+    val range: ProfileRange? = null,
     val portrait: ProfilePortrait? = null,
     val weekOverview: WeekOverviewSnapshot? = null,
     val badges: List<KagamiBadge> = emptyList(),
@@ -58,6 +59,8 @@ class ProfileViewModel(
 ) : ViewModel() {
 
     private val calendarDay = MutableStateFlow(LocalDate.now())
+    private val period = MutableStateFlow(7)
+    fun selectPeriod(days:Int) { if(days in listOf(7,30,90)) period.value=days }
     private val zone = ZoneId.systemDefault()
 
     fun refreshDate(today: LocalDate) {
@@ -66,9 +69,9 @@ class ProfileViewModel(
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val baseFlow = calendarDay.flatMapLatest { today ->
-        val fromDayKey = today.minusDays(29).toString()
+        val fromDayKey = today.minusDays(179).toString()
         val toDayKey = today.toString()
-        val hourlyFromMs = today.minusDays(13).atStartOfDay(zone).toInstant().toEpochMilli()
+        val hourlyFromMs = today.minusDays(89).atStartOfDay(zone).toInstant().toEpochMilli()
         val hourlyToMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         combine(
@@ -77,7 +80,7 @@ class ProfileViewModel(
             listeningStore.observe(today, 0, flowOf(SOURCE_NO_VIDEO)),
             repository.observeWeekOverview(today, zone)
         ) { dailies, hourlies, musicLib, week ->
-            ProfileBaseBundle(dailies, hourlies, musicLib, week)
+            ProfileBaseBundle(today, dailies, hourlies, musicLib, week)
         }
     }
 
@@ -89,15 +92,19 @@ class ProfileViewModel(
         Triple(settings.geoTrackingEnabled, zones, trips)
     }
 
+    private val ranged = combine(baseFlow,period) { base, days ->
+        base to profileRange(days,base.today,zone,base.dailies,base.hourlies,base.musicLib)
+    }
+
     val uiState: StateFlow<ProfileUiState> = combine(
-        baseFlow,
+        ranged,
         favoriteTracksStore.importedTracks,
         pcActivityStore.payload,
         geoExtraFlow
-    ) { base, imported, pcPayload, (geoEnabled, zones, trips) ->
+    ) { (base,range), imported, pcPayload, (geoEnabled, zones, trips) ->
         val portrait = ProfileInsightsEngine.build(
-            dailies = base.dailies,
-            hourlies = base.hourlies,
+            dailies = base.dailies.filter { it.dayKey>=base.today.minusDays(29).toString() },
+            hourlies = base.hourlies.filter { it.hourStartMs>=base.today.minusDays(13).atStartOfDay(zone).toInstant().toEpochMilli() },
             musicLibrary = base.musicLib,
             zoneId = zone
         )
@@ -144,7 +151,8 @@ class ProfileViewModel(
         }
 
         ProfileUiState(
-            portrait = portrait,
+            range = range,
+            portrait = range.portrait,
             weekOverview = base.week,
             badges = badges,
             avgMusicVolumePct = avgVol,
@@ -195,6 +203,7 @@ class ProfileViewModel(
 }
 
 private data class ProfileBaseBundle(
+    val today: LocalDate,
     val dailies: List<dev.kagami.telemetry.data.db.DailySummaryEntity>,
     val hourlies: List<dev.kagami.telemetry.data.db.HourlySummaryEntity>,
     val musicLib: dev.kagami.telemetry.data.music.ListeningLibrary,

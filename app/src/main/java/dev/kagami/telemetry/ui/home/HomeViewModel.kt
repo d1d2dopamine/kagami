@@ -153,6 +153,7 @@ private val EMPTY_CHARGING_SUMMARY = DailyChargingSummary(
 data class HomeUiState(
     val selectedDate: LocalDate = LocalDate.now(),
     val isToday: Boolean = true,
+    val personal: PersonalDay? = null,
     val daySummary: DaySummarySnapshot? = null,
     val baseline: BaselineComparison? = null,
     val dayScrollSummary: DailyScrollSummary? = null,
@@ -232,7 +233,8 @@ class HomeViewModel(
             val zoneId = ZoneId.systemDefault()
             val dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli()
             val dayEndMs = date.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            eventDao.observeTimelineEventsInRange(dayStartMs - 12L * 3_600_000L, dayEndMs)
+            val lookbackHours = if (date == LocalDate.now()) 48L else 12L
+            eventDao.observeTimelineEventsInRange(dayStartMs - lookbackHours * 3_600_000L, dayEndMs)
         }
     }
 
@@ -323,6 +325,14 @@ class HomeViewModel(
             steps = summary.steps
         )
         val pkgLabels = bundle.packages.associate { it.pkgName to (it.label ?: it.pkgName) }
+        val at = System.currentTimeMillis()
+        val liveDay = isToday && summary.date == today
+        val rows = if (liveDay) ext.chargingLookbackRows.ifEmpty { summary.dayRows } else summary.dayRows
+        val sleep = if (liveDay) lastSleep(rows, summary.dayStartMs, at, settings,
+            if (settings.vespianBridgeEnabled) kagamiApp?.vespianBridge?.readCachedPayloadJson() else null)
+            else summary.attention.sleepEstimate?.let { MainSleep(it.startMs, it.endMs, "Оценка по экрану") }
+        val personal = personalDay(sleep, if (liveDay) sleep?.end ?: summary.dayStartMs else summary.dayStartMs,
+            if (liveDay) at else summary.dayEndMs, rows, pkgLabels, settings.mediaTrackingEnabled)
         val activeWatchlist = if (settings.scrollTrackingEnabled) {
             settings.scrollWatchlistPackages
         } else {
@@ -350,9 +360,9 @@ class HomeViewModel(
         val effectiveDayRows = if (liveRows.isEmpty()) summary.dayRows else summary.dayRows + liveRows
         val dayScroll = if (settings.scrollTrackingEnabled || settings.mediaTrackingEnabled) {
             ScrollBehaviorAnalyzer.analyzeDay(
-                dayRows = effectiveDayRows,
-                dayStartMs = summary.dayStartMs,
-                dayEndMs = summary.dayEndMs,
+                dayRows = personal.rows + liveRows,
+                dayStartMs = personal.from,
+                dayEndMs = personal.to,
                 watchlistPackages = activeWatchlist,
                 longSessionThresholdMin = settings.scrollLongSessionThresholdMin,
                 mediaTrackingEnabled = settings.mediaTrackingEnabled,
@@ -374,14 +384,14 @@ class HomeViewModel(
             snapshots = summary.daySnapshots,
             extra = extra
         )
-        val appCategories = summary.topApps.associate { app ->
+        val appCategories = personal.apps.associate { app ->
             val cat = settings.categoryOverrides[app.pkgName] ?: categoryCache.getOrPut(app.pkgName) {
                 AppCategoryClassifier.resolveForInstalledPackage(appContext, app.pkgName, app.label)
             }
             app.pkgName to cat
         }
         val categoryBreakdown = AppCategoryClassifier.summarizeDurations(
-            summary.topApps.map { app -> (appCategories[app.pkgName] ?: AppCategory.OTHER) to app.totalMs }
+            personal.apps.map { app -> (appCategories[app.pkgName] ?: AppCategory.OTHER) to app.totalMs }
         )
 
         val geoOverview = if (settings.geoTrackingEnabled) {
@@ -431,6 +441,7 @@ class HomeViewModel(
         HomeUiState(
             selectedDate = chrome.date,
             isToday = isToday,
+            personal = personal,
             daySummary = summary,
             baseline = bundle.baseline,
             dayScrollSummary = dayScroll,
@@ -591,13 +602,14 @@ class HomeViewModel(
             ?: categoryCache.getOrPut(pkgName) {
                 AppCategoryClassifier.resolveForInstalledPackage(appContext, pkgName, label)
             }
+        val personal = state.personal
         return AppDeepDiveAnalyzer.analyze(
             pkgName = pkgName,
             label = label,
-            dayRows = summary.dayRows,
-            dayStartMs = summary.dayStartMs,
-            dayEndMs = summary.dayEndMs,
-            totalDayScreenMs = summary.attention.screenTimeMs,
+            dayRows = personal?.rows ?: summary.dayRows,
+            dayStartMs = personal?.from ?: summary.dayStartMs,
+            dayEndMs = personal?.to ?: summary.dayEndMs,
+            totalDayScreenMs = personal?.screenMs ?: summary.attention.screenTimeMs,
             category = category,
             videoBreakdown = state.dayScrollSummary?.videoBreakdowns?.get(pkgName)
         )

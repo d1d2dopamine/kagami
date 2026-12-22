@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import dev.kagami.telemetry.collector.AppCategory
 
 data class KagamiSettings(
+    val homeFocus: String = "sleep",
+    val sleepScene: String = "shrine",
+    val sceneMotion: Boolean = true,
+    val manualSleepStart: Long = 0,
+    val manualSleepEnd: Long = 0,
     val categoryOverrides: Map<String, AppCategory> = emptyMap(),
     val paletteId: String = DEFAULT_PALETTE_ID,
     val useGreyLighting: Boolean = false,
@@ -62,6 +67,11 @@ class KagamiPrefsStore(context: Context) {
     val settings: StateFlow<KagamiSettings> = _settings.asStateFlow()
 
     private fun load(): KagamiSettings = KagamiSettings(
+        homeFocus = prefs.getString("home_focus", null) ?: "sleep",
+        sleepScene = prefs.getString("sleep_scene", null) ?: "shrine",
+        sceneMotion = prefs.getBoolean("scene_motion", true),
+        manualSleepStart = prefs.getLong("personal_sleep_start", 0L),
+        manualSleepEnd = prefs.getLong("personal_sleep_end", 0L),
         categoryOverrides = prefs.getStringSet(KEY_CATEGORIES, emptySet()).orEmpty().mapNotNull { entry ->
             val category = AppCategory.entries.find { it.id == entry.substringAfter(':') }
             category?.let { entry.substringBefore(':') to it }
@@ -95,6 +105,10 @@ class KagamiPrefsStore(context: Context) {
         noiseFilterVersion = prefs.getInt(KEY_NOISE_FILTER_VERSION, 0)
     )
 
+    fun setHomeFocus(focus: String) = update { it.copy(homeFocus = focus) }
+    fun setSleepScene(scene: String) = update { it.copy(sleepScene = scene) }
+    fun setSceneMotion(enabled: Boolean) = update { it.copy(sceneMotion = enabled) }
+    fun setManualSleep(start: Long, end: Long) = update { it.copy(manualSleepStart = start, manualSleepEnd = end) }
     fun setPalette(id: String) = update { it.copy(paletteId = id) }
     fun setUseGreyLighting(grey: Boolean) = update { it.copy(useGreyLighting = grey) }
     fun setRoundedCorners(rounded: Boolean) = update { it.copy(roundedCorners = rounded) }
@@ -186,6 +200,11 @@ class KagamiPrefsStore(context: Context) {
         if (next == _settings.value) return
         prefs.edit()
             .putStringSet(KEY_CATEGORIES, next.categoryOverrides.map { "${it.key}:${it.value.id}" }.toSet())
+            .putString("home_focus", next.homeFocus)
+            .putString("sleep_scene", next.sleepScene)
+            .putBoolean("scene_motion", next.sceneMotion)
+            .putLong("personal_sleep_start", next.manualSleepStart)
+            .putLong("personal_sleep_end", next.manualSleepEnd)
             .putString(KEY_PALETTE_ID, next.paletteId)
             .putBoolean(KEY_USE_GREY, next.useGreyLighting)
             .putBoolean(KEY_ROUNDED, next.roundedCorners)

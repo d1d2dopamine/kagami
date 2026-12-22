@@ -126,6 +126,14 @@ fun MusicScreen(
     val tracks = state.tracks
     val artists = state.artists
 
+    var search by rememberSaveable { mutableStateOf(false) }
+    var periods by rememberSaveable { mutableStateOf(false) }
+    val playing = live.activeSessions.firstOrNull { tracking && access && !isVideo && it.isPlaying && !it.isVideo &&
+        (days==0 || endDay==LocalDate.now()) && !liked && query.isBlank() && (source==SOURCE_NO_VIDEO || source==SOURCE_ALL || it.packageName==source) }
+    val lastTrack = remember(tracks,playing?.packageName,playing?.title,playing?.artist) {
+        if(playing==null) tracks.maxByOrNull { it.lastMs }
+        else tracks.firstOrNull { it.packageName==playing.packageName && it.title==playing.title && it.artist==playing.artist }
+    }
     var showArtists by rememberSaveable(section) { mutableStateOf(false) }
     var showImportedList by rememberSaveable { mutableStateOf(false) }
     var artistKey by rememberSaveable(section) { mutableStateOf<String?>(null) }
@@ -193,7 +201,7 @@ fun MusicScreen(
 
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable(section) { mutableStateOf(false) }
-    val hasFilters = liked || (source != defaultSectionSource && source != SOURCE_ALL) || order != TrackOrder.TIME
+    val hasFilters = liked || (source != defaultSectionSource && source != SOURCE_ALL) || order != TrackOrder.RECENT
     val orderLabels = listOf(
         TrackOrder.TIME to "По длительности",
         TrackOrder.COUNT to if (isVideo) "По числу просмотров" else "По числу запусков",
@@ -213,9 +221,10 @@ fun MusicScreen(
                     KagamiTextAction("Сбросить", {
                         onSelectSource(defaultSectionSource)
                         onToggleLikedOnly(false)
-                        onSelectOrder(TrackOrder.TIME)
+                        onSelectOrder(TrackOrder.RECENT)
                     }, color = colors.accent)
                 }
+                KagamiTextAction(if(isVideo)"По источникам" else "По исполнителям",{showArtists=true;showFilters=false})
                 PlayerPicker(players = sectionPlayers, source = source, isVideo = isVideo, select = onSelectSource)
                 if (!isVideo) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggleLikedOnly(!liked) },
@@ -277,34 +286,24 @@ fun MusicScreen(
         contentPadding = PaddingValues(KagamiSpace.edge)
     ) {
         item(key = "header") {
-            KagamiScreenHeader(
-                title = "Медиа",
-                trailing = {
-                    Row(Modifier.heightIn(min = 44.dp).clickable { showFilters = true },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        val tint = if (hasFilters) colors.accent else colors.muted
-                        KagamiGlyphIcon(KagamiGlyph.SLIDERS, tint)
-                        Text(if (hasFilters) "Фильтры •" else "Фильтры", color = tint, style = type.bodyMedium)
+            val tools: @Composable ()->Unit = {
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("Медиа",Modifier.weight(1f),style=type.headlineSmall,color=colors.ink)
+                    androidx.compose.material3.IconButton(onClick={search=!search;if(!search)onQueryChange("")}){
+                        KagamiGlyphIcon(if(search)KagamiGlyph.CLOSE else KagamiGlyph.SEARCH,colors.ink,contentDescription="Поиск")
+                    }
+                    androidx.compose.material3.IconButton(onClick={showFilters=true}){
+                        KagamiGlyphIcon(KagamiGlyph.SLIDERS,colors.accent,contentDescription="Фильтры")
                     }
                 }
-            )
-            Spacer(Modifier.height(KagamiSpace.sm))
-            KagamiSegmentedControl(
-                options = listOf(
-                    MediaSection.MUSIC to "Музыка",
-                    MediaSection.VIDEO to "Видео"
-                ),
-                selected = section,
-                onSelect = { next ->
-                    showImportedList = false
-                    selected = null
-                    artistKey = null
-                    if (section != next) onQueryChange("")
-                    onSelectSection(next)
-                }
-            )
-            Spacer(Modifier.height(KagamiSpace.sm))
+            }
+            if (!isVideo && (playing!=null || lastTrack!=null) && !search) {
+                MusicArtwork(playing,lastTrack?.artist,lastTrack?.title,lastTrack?.packageName,isActiveTab,true,
+                    { if(lastTrack!=null)selected=lastTrack.key else showStats=true },
+                    if(lastTrack!=null && !lastTrack.favoriteLocked) ({ onToggleFavorite(lastTrack.artist,lastTrack.title) }) else null,
+                    lastTrack?.liked==true,tools)
+            } else tools()
+            if(search || query.isNotEmpty()){
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -347,7 +346,13 @@ fun MusicScreen(
                     cursorColor = colors.accent
                 )
             )
-            Spacer(Modifier.height(KagamiSpace.sm))
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
+                KagamiTextAction(when(days){0->"За всё время";1->if(endDay==LocalDate.now())"Сегодня" else endDay.toString();else->"За "+days+" дней"}+"  ▾",{periods=!periods})
+                Spacer(Modifier.weight(1f))
+                if(library!=null && library.totalMs>0)KagamiTextAction("Статистика",{showStats=true},color=colors.accent)
+            }
+            if(periods) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -366,7 +371,8 @@ fun MusicScreen(
                 Spacer(Modifier.height(KagamiSpace.md))
             }
 
-            if (!tracking || !access || live.saveFailed || live.activeSessions.isNotEmpty()) {
+            }
+            if (!tracking || !access || live.saveFailed || (isVideo && live.activeSessions.any { it.isVideo })) {
                 StableNowPlayingBar(
                     tracking = tracking,
                     access = access,
@@ -379,7 +385,7 @@ fun MusicScreen(
                 val filters = buildList {
                     if (liked) add("Любимые")
                     if (source != defaultSectionSource && source != SOURCE_ALL) add(sectionPlayers[source] ?: "Один плеер")
-                    if (order != TrackOrder.TIME) add(orderLabels.first { it.first == order }.second)
+                    if (order != TrackOrder.RECENT) add(orderLabels.first { it.first == order }.second)
                 }
                 Text(filters.joinToString(" · "), modifier = Modifier.fillMaxWidth().clickable { showFilters = true }
                     .padding(vertical = 10.dp), style = type.bodyMedium, color = colors.accent)
@@ -398,6 +404,32 @@ fun MusicScreen(
             Spacer(Modifier.height(KagamiSpace.md))
         }
 
+        item(key="media_modes") {
+            if(library!=null && library.tracks.isNotEmpty()){
+                Row(Modifier.fillMaxWidth().padding(bottom=14.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    listOf(duration(library.totalMs) to if(isVideo)"Просмотр" else "Музыка",
+                        library.tracks.size.toString() to if(isVideo)"Видео" else "Треков",
+                        library.tracks.distinctBy { it.artist.ifBlank { it.player } }.size.toString() to if(isVideo)"Источников" else "Исполнителей").forEach { (value,label) ->
+                        Column(Modifier.weight(1f).clickable{showStats=true}){
+                            Text(value,style=type.titleMedium,color=colors.ink)
+                            Text(label,style=type.bodySmall,color=colors.muted)
+                        }
+                    }
+                }
+            }
+            KagamiSegmentedControl(
+                options=listOf(0 to if(order==TrackOrder.RECENT)"Недавние" else "Музыка",1 to "Избранное",2 to "Видео"),
+                selected=if(isVideo)2 else if(liked)1 else 0,
+                onSelect={index->
+                    val next=if(index==2)MediaSection.VIDEO else MediaSection.MUSIC
+                    if(section!=next)onQueryChange("")
+                    onSelectSection(next)
+                    onToggleLikedOnly(index==1)
+                    if(index==0)onSelectOrder(TrackOrder.RECENT)
+                    showArtists=false
+                })
+            Spacer(Modifier.height(8.dp))
+        }
         when {
             library == null -> item { Text("Читаем историю…", color = colors.muted) }
             library.failed -> item {
@@ -406,13 +438,17 @@ fun MusicScreen(
             }
             else -> {
                 item(key = "stats") {
-                    if (library.totalMs > 0 && query.isBlank() && !liked) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { showStats = true },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(duration(library.totalMs), Modifier.weight(1f), color = colors.ink, style = type.titleLarge)
-                            Text("Статистика", color = colors.accent, style = type.bodyMedium)
-                            KagamiGlyphIcon(KagamiGlyph.CHEVRON_RIGHT, colors.accent)
+                    if(tracking && !LocalRecordingMode.current) {
+                        val sites=remember(tracks){
+                            tracks.filter {dev.kagami.telemetry.collector.MediaContentClassifier.isBrowserPackage(it.packageName)}
+                                .groupBy {dev.kagami.telemetry.collector.mediaHost(it.artist)}
+                                .map { (host,group)->dev.kagami.telemetry.collector.SiteTime(host,group.filter{it.isVideo}.sumOf{it.totalMs},group.filterNot{it.isVideo}.sumOf{it.totalMs}) }
+                                .sortedByDescending{it.totalMs}
+                        }
+                        if(sites.isNotEmpty()) {
+                            var showSites by rememberSaveable { mutableStateOf(false) }
+                            KagamiTextAction(if(showSites)"Скрыть сайты" else "Сайты в браузерах",{showSites=!showSites},color=colors.accent)
+                            if(showSites)dev.kagami.telemetry.ui.home.BrowserSites(sites)
                         }
                     }
                     if (library.archiveErrors > 0) {
@@ -454,7 +490,7 @@ fun MusicScreen(
                 }
                 if (library.tracks.isNotEmpty()) {
                     item(key = "filters") {
-                        KagamiSegmentedControl(
+                        if(showArtists) KagamiSegmentedControl(
                             options = if (isVideo) {
                                 listOf(false to "Видео", true to "Источники")
                             } else {
@@ -527,7 +563,7 @@ fun MusicScreen(
                                 onQueryChange("")
                                 onToggleLikedOnly(false)
                                 onSelectSource(defaultSectionSource)
-                                onSelectOrder(TrackOrder.TIME)
+                                onSelectOrder(TrackOrder.RECENT)
                             }, color = colors.accent)
                         }
                     }

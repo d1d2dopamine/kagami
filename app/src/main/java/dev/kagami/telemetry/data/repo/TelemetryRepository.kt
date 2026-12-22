@@ -259,7 +259,6 @@ class TelemetryRepository(
                     )
                 }
                 .sortedByDescending { it.totalMs }
-                .take(8)
             val parsedSnapshots = snapshotEvents.mapNotNull { ev ->
                 DeviceSnapshotCollector.parseMeta(ev.metaJson)?.let { meta -> ev.tsMs to meta }
             }

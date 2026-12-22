@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -60,13 +61,13 @@ fun KagamiScreenHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp),
+            .heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
             color = colors.ink,
             maxLines = 1,
             softWrap = false,
@@ -144,7 +145,7 @@ fun AnimatedFavoriteHeart(
     ) {
         KagamiGlyphIcon(
             glyph = if (liked) KagamiGlyph.HEART_FILLED else KagamiGlyph.HEART_OUTLINE,
-            color = if (liked) colors.ink else colors.muted,
+            color = if (liked) colors.accent else colors.muted,
             size = size,
             modifier = Modifier.graphicsLayer {
                 scaleX = scale

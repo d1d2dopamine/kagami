@@ -54,12 +54,13 @@ class TelemetrySyncCoordinator(
      * 3. Refreshes changed day summaries so Today, Media, and Profile react immediately.
      */
     suspend fun runFastForegroundCatchup(): Boolean = withContext(Dispatchers.IO) {
+        // Always checkpoint active media first even if syncMutex is busy with slow sensors.
+        runCatching {
+            KagamiNotificationListenerService.refreshAndCheckpointNow(appContext, blocking = true)
+        }
         if (!syncMutex.tryLock()) return@withContext false
         try {
             val started = System.currentTimeMillis()
-            runCatching {
-                KagamiNotificationListenerService.refreshAndCheckpointNow(appContext, blocking = true)
-            }
             val usage = usageCollector.collect(started)
             summaryAggregator.refreshChangedDays(nowMs = started)
             usage.status == "ok"

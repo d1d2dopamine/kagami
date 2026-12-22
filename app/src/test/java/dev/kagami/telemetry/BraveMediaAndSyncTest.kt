@@ -285,4 +285,50 @@ class BraveMediaAndSyncTest {
         assertEquals(3, spans.size)
         assertEquals(60 * min, spans.sumOf { it.durationMs })
     }
+
+    @Test
+    fun mediaSessionAccumulator_initialElapsedSeedCapturesAlreadyPlayingTrackImmediately() {
+        val acc = MediaSessionAccumulator()
+        val track = MediaTrackKey(
+            packageName = "com.skiy.lane",
+            artist = "Deftones",
+            title = "Cherry Waves",
+            album = "Saturday Night Wrist",
+            trackDurMs = 317_000L
+        )
+        val t0 = 1_700_000_000_000L
+        // Engine discovers Lane already 95s into the song after process restart / ColorOS NLS unbind
+        val onAttach = acc.onPlaybackUpdate(
+            packageName = "com.skiy.lane",
+            isPlaying = true,
+            isTerminalStop = false,
+            trackKey = track,
+            audioOutput = "bluetooth",
+            nowMs = t0,
+            playbackPositionMs = 95_000L,
+            initialElapsedSeedMs = 95_000L
+        )
+        assertTrue(onAttach.isEmpty())
+        assertTrue(acc.hasActiveSession("com.skiy.lane"))
+
+        // Immediate foreground checkpoint on app open MUST persist those 95s right away
+        val immediate = acc.checkpointActiveSessions(t0, flushPartial = true)
+        assertEquals(1, immediate.size)
+        assertEquals(95_000L, immediate.first().playedMs)
+        assertTrue(immediate.first().meta.isCheckpoint != true)
+
+        // Continuing for another 30s and stopping must only add the new 30s (no double count!)
+        val tail = acc.onPlaybackUpdate(
+            packageName = "com.skiy.lane",
+            isPlaying = false,
+            isTerminalStop = true,
+            trackKey = track,
+            audioOutput = "bluetooth",
+            nowMs = t0 + 30_000L,
+            playbackPositionMs = 125_000L
+        )
+        assertEquals(1, tail.size)
+        assertEquals(30_000L, tail.first().playedMs)
+        assertEquals(true, tail.first().meta.isCheckpoint)
+    }
 }

@@ -14,6 +14,7 @@ import dev.kagami.telemetry.collector.ChargingTransitionMeta
 import dev.kagami.telemetry.collector.CompletedMediaSession
 import dev.kagami.telemetry.collector.DeviceSnapshotCollector
 import dev.kagami.telemetry.collector.MediaSessionAccumulator
+import dev.kagami.telemetry.collector.MediaSessionEngine
 import dev.kagami.telemetry.collector.MediaSessionLiveRegistry
 import dev.kagami.telemetry.collector.NetworkTrafficCollector
 import dev.kagami.telemetry.data.db.SyncSource
@@ -101,6 +102,9 @@ class KagamiApplication : Application() {
     }
     val syncCoordinator: TelemetrySyncCoordinator by lazy {
         TelemetrySyncCoordinator(this, database, repository, geoCollector, networkTrafficCollector)
+    }
+    val mediaSessionEngine: MediaSessionEngine by lazy {
+        MediaSessionEngine(this)
     }
 
     private val transitionJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
@@ -199,6 +203,7 @@ class KagamiApplication : Application() {
         registerChargingTransitionReceiver()
         registerFastForegroundCatchupCallbacks()
         runCatching { PermissionInspector.requestMediaListenerRebindIfGranted(this) }
+        runCatching { mediaSessionEngine.ensureAttached() }
         runCatching { KagamiWorkScheduler.ensureScheduled(this) }
         runCatching {
             if (prefsStore.settings.value.geoTrackingEnabled) {
@@ -234,6 +239,9 @@ class KagamiApplication : Application() {
                 if (now - lastFastForegroundCatchupMs < FAST_FOREGROUND_COOLDOWN_MS) return
                 lastFastForegroundCatchupMs = now
                 appScope.launch {
+                    // Always ensure MediaSessionEngine is attached and checkpointed immediately
+                    // even if syncCoordinator's syncMutex is currently busy with sensors/traffic.
+                    runCatching { mediaSessionEngine.refreshAndCheckpointNow(blocking = true) }
                     runCatching { syncCoordinator.runFastForegroundCatchup() }
                 }
             }
@@ -248,7 +256,7 @@ class KagamiApplication : Application() {
     }
 
     companion object {
-        private const val FAST_FOREGROUND_COOLDOWN_MS: Long = 5_000L
+        private const val FAST_FOREGROUND_COOLDOWN_MS: Long = 2_000L
     }
 
     private fun registerChargingTransitionReceiver() {

@@ -197,7 +197,8 @@ class MediaSessionAccumulator(
         volumePct: Int? = null,
         volumeStep: Int? = null,
         volumeMax: Int? = null,
-        playbackSpeed: Float = 1f
+        playbackSpeed: Float = 1f,
+        initialElapsedSeedMs: Long = 0L
     ): List<CompletedMediaSession> {
         val rawClean = trackKey.normalized()
         val emitted = ArrayList<CompletedMediaSession>()
@@ -258,11 +259,12 @@ class MediaSessionAccumulator(
 
         if (isPlaying) {
             if (current == null) {
+                val safeSeed = initialElapsedSeedMs.coerceIn(0L, MAX_INITIAL_SEED_MS)
                 val created = TrackState(
                     track = cleanTrack,
                     audioOutput = audioOutput,
                     accumulatedPlayedMs = 0L,
-                    playingSinceMs = nowMs,
+                    playingSinceMs = (nowMs - safeSeed).coerceAtLeast(0L),
                     pausedAtMs = null,
                     lastPlaybackPosMs = playbackPositionMs?.takeIf { it >= 0L },
                     lastPlaybackPosTsMs = if (playbackPositionMs != null && playbackPositionMs >= 0L) nowMs else null,
@@ -343,6 +345,9 @@ class MediaSessionAccumulator(
 
         return emitted
     }
+
+    @Synchronized
+    fun hasActiveSession(packageName: String): Boolean = sessionsByPkg.containsKey(packageName)
 
     @Synchronized
     fun currentPlayedMs(packageName: String, nowMs: Long): Long {
@@ -656,6 +661,7 @@ class MediaSessionAccumulator(
         private const val REPEAT_LOOP_MIN_DROP_MS: Long = 15_000L
         private const val REPEAT_LOOP_END_MARGIN_MS: Long = 18_000L
         private const val MAX_SPLIT_LOOPS: Int = 200
+        private const val MAX_INITIAL_SEED_MS: Long = 10L * 60L * 1000L
         private const val MAX_SINGLE_SESSION_MS: Long = 12L * 60L * 60L * 1000L
 
         @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)

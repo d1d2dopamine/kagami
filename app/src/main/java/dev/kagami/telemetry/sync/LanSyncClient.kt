@@ -26,10 +26,12 @@ import dev.kagami.telemetry.data.net.NetworkTrafficStore
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.geo.GeoZoneStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -127,7 +129,8 @@ class LanSyncClient(
     private val favoriteTracksStore: FavoriteTracksStore? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val syncMutex = Mutex()
+    private val inFlightLock = Any()
+    private var inFlightSync: CompletableDeferred<LanSyncOutcome>? = null
 
     /**
      * Checks whether the phone is currently on the remembered home Wi-Fi (or any Wi-Fi if home
@@ -233,10 +236,56 @@ class LanSyncClient(
         LanSyncOutcome(ok = true, message = "сопряжено с ПК ($host:$port)")
     }
 
-    suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome = withContext(Dispatchers.IO) {
-        syncMutex.withLock {
-            syncIncrementalLocked(includeVespianBridge)
+    suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome {
+        val existing: CompletableDeferred<LanSyncOutcome>?
+        val mine: CompletableDeferred<LanSyncOutcome>?
+        synchronized(inFlightLock) {
+            val active = inFlightSync
+            if (active != null && active.isActive) {
+                existing = active
+                mine = null
+            } else {
+                existing = null
+                mine = CompletableDeferred<LanSyncOutcome>().also { inFlightSync = it }
+            }
         }
+        if (existing != null) {
+            return existing.await()
+        }
+        val deferred = mine!!
+        val outcome = try {
+            withContext(Dispatchers.IO) {
+                withTimeout(OVERALL_SYNC_TIMEOUT_MS) {
+                    syncIncrementalLocked(includeVespianBridge)
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            store.recordSyncStatus("timeout", "превышено время ожидания")
+            LanSyncOutcome(
+                ok = false,
+                unreachable = true,
+                ackedEventId = store.config.value.lastSyncedEventId,
+                message = "таймаут синка с ПК"
+            )
+        } catch (e: CancellationException) {
+            deferred.cancel(e)
+            synchronized(inFlightLock) {
+                if (inFlightSync === deferred) inFlightSync = null
+            }
+            throw e
+        } catch (t: Throwable) {
+            store.recordSyncStatus("error", t.message ?: t::class.java.simpleName)
+            LanSyncOutcome(
+                ok = false,
+                ackedEventId = store.config.value.lastSyncedEventId,
+                message = "ошибка синка: ${t.message ?: t::class.java.simpleName}"
+            )
+        }
+        deferred.complete(outcome)
+        synchronized(inFlightLock) {
+            if (inFlightSync === deferred) inFlightSync = null
+        }
+        return outcome
     }
 
     private suspend fun syncIncrementalLocked(includeVespianBridge: Boolean): LanSyncOutcome {
@@ -412,7 +461,7 @@ class LanSyncClient(
                 afterEventId = cursorId,
                 fromEventId = fromId,
                 toEventId = toId,
-                packages = packages,
+                packages = if (batches == 0) packages else emptyList(),
                 events = batchEvents.map { ev ->
                     CompactEventLine(ev.tsMs, ev.tzOffsetMin, ev.kind, ev.pkgId, ev.valInt, ev.metaJson)
                 },
@@ -612,6 +661,7 @@ class LanSyncClient(
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             requestMethod = "GET"
+            setRequestProperty("Connection", "close")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
         try {
@@ -643,6 +693,7 @@ class LanSyncClient(
             readTimeout = READ_TIMEOUT_MS
             requestMethod = "POST"
             doOutput = true
+            setRequestProperty("Connection", "close")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Content-Length", bodyBytes.size.toString())
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
@@ -670,6 +721,7 @@ class LanSyncClient(
         private const val HEALTH_READ_TIMEOUT_MS = 2_000
         private const val CONNECT_TIMEOUT_MS = 3_000
         private const val READ_TIMEOUT_MS = 30_000
+        private const val OVERALL_SYNC_TIMEOUT_MS = 45_000L
         private const val BACKGROUND_PC_REFRESH_INTERVAL_MS = 4L * 3_600_000L
 
         private val inviteJson = Json { ignoreUnknownKeys = true }

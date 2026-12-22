@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,13 @@ import dev.kagami.telemetry.ui.theme.*
 import java.time.*
 import kotlin.math.*
 import kotlinx.coroutines.delay
+
+// Both feeds reserve horizontal space for text. Let artwork reach their actual edges.
+internal fun Modifier.artworkWidth() = layout { measurable, constraints ->
+    val edge = if (constraints.hasBoundedWidth) KagamiSpace.edge.roundToPx() else 0
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + 2 * edge))
+    layout(placeable.width - 2 * edge, placeable.height) { placeable.placeRelative(-edge, 0) }
+}
 
 internal val scenes =
     listOf(
@@ -156,6 +164,7 @@ private fun Sparkles() {
     val time = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         while (true) {
+            withFrameNanos {}
             time.floatValue =
                 (android.os.SystemClock.elapsedRealtime() % 60000L) / 60000f * 2f * PI.toFloat()
             delay(65)
@@ -192,17 +201,19 @@ internal fun SleepArtwork(
         if (sleep != null && progress != null) ((sleep.end - sleep.start) * progress).toLong()
         else null
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 205.dp).clickable(onClick = inspect).pointerInput(
-            sleep
-        ) {
-            if (sleep != null)
-                detectHorizontalDragGestures(
-                    onDragEnd = { fraction = null },
-                    onDragCancel = { fraction = null },
-                ) { change, _ ->
-                    fraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                }
-        }
+        Modifier.artworkWidth()
+            .fillMaxWidth()
+            .heightIn(min = 205.dp)
+            .clickable(onClick = inspect)
+            .pointerInput(sleep) {
+                if (sleep != null)
+                    detectHorizontalDragGestures(
+                        onDragEnd = { fraction = null },
+                        onDragCancel = { fraction = null },
+                    ) { change, _ ->
+                        fraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                    }
+            }
     ) {
         Image(
             painterResource(sceneRes(settings.sleepScene)),

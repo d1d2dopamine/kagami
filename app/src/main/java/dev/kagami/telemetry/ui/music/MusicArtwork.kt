@@ -17,8 +17,8 @@ import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.R
 import dev.kagami.telemetry.collector.ActiveMediaSessionInfo
 import dev.kagami.telemetry.ui.components.*
+import dev.kagami.telemetry.ui.home.artworkWidth
 import dev.kagami.telemetry.ui.theme.*
-import java.time.*
 import kotlin.math.*
 import kotlinx.coroutines.delay
 
@@ -47,7 +47,7 @@ internal fun MusicArtwork(
             }
         }
     val c = LocalKagamiColors.current
-    Box(Modifier.fillMaxWidth().heightIn(min = if (large) 322.dp else 202.dp)) {
+    Box(Modifier.artworkWidth().fillMaxWidth().heightIn(min = if (large) 322.dp else 202.dp)) {
         val bitmap = art
         if (bitmap != null)
             Image(bitmap, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)

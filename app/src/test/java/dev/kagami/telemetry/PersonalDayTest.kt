@@ -77,6 +77,23 @@ class PersonalDayTest {
     }
 
     @Test
+    fun newSleepMayStartBeforeEightInTheEveningAndEndAfterMidnight() {
+        val events =
+            listOf(-32L, -24L, -6L, 1L).map { hour ->
+                DayTimelineEventRow(
+                    midnight + hour * 3600000,
+                    EventKind.SCREEN_INTERACTIVE,
+                    null,
+                    null,
+                    null,
+                )
+            }
+        val result = lastSleep(events, midnight, now, KagamiSettings(), null)
+        assertEquals(midnight + 3600000L, result?.end)
+        assertEquals(7 * 3600000L, result?.asleep)
+    }
+
+    @Test
     fun noTopEightLimit() {
         val rows =
             List(12) { i ->

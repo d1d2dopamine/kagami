@@ -65,7 +65,7 @@ import dev.kagami.telemetry.ui.components.KagamiStatusDot
 import dev.kagami.telemetry.ui.components.KagamiWell
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.components.TelemetryFormatters
-import dev.kagami.telemetry.ui.components.TrackCoverArt
+import dev.kagami.telemetry.ui.components.KagamiTextAction
 import dev.kagami.telemetry.ui.components.formatTrafficBytesRu
 import dev.kagami.telemetry.ui.components.kagamiTactileClick
 import dev.kagami.telemetry.ui.theme.KagamiSpace
@@ -200,7 +200,10 @@ fun HomeScreen(
                             val playing=live.activeSessions.firstOrNull { state.isToday && it.isPlaying && !it.isVideo }
                             val last=summary?.mediaSessions?.filter { it.tsMs>=day.from }?.maxByOrNull { it.tsMs }
                             dev.kagami.telemetry.ui.music.MusicArtwork(playing,last?.artist,last?.title,last?.pkgName,
-                                isActive,false,onOpenMusic,null)
+                                isActive,false,{
+                                    val track=summary?.smartMediaTracks?.find { last!=null && it.pkgName==last.pkgName && it.title==last.title && it.artist==last.artist }
+                                    if(playing==null && track!=null)onOpenTrack(track) else onOpenMusic()
+                                },null)
                         }
                         else -> SleepArtwork(day,settings,state.isToday,isActive){editSleep=true}
                     }
@@ -218,7 +221,10 @@ fun HomeScreen(
             }
             if (expanded) {
                 item(key = "day_rhythm") {
-                    Text("По календарю · "+state.selectedDate,color=colors.muted)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically){
+                        Text("По календарю · "+state.selectedDate,Modifier.weight(1f),color=colors.muted)
+                        if(mediaTrackingEnabled) KagamiTextAction("Видео",onOpenVideos,color=colors.accent)
+                    }
                     DayTimelineCard(
                         dateKey = state.selectedDate.toString(),
                         hours = state.dayTimeline,
@@ -400,7 +406,7 @@ private fun DaySignalsStrip(
     }
 
     val hasTraffic = traffic != null && traffic.totalBytes > 0L
-    val trafficValue = if (hasTraffic && traffic != null) {
+    val trafficValue = if (hasTraffic) {
         formatTrafficBytesRu(traffic.totalBytes)
     } else {
         "—"

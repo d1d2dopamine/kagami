@@ -54,17 +54,41 @@ internal fun lastSleep(
         }
     val bridge = if (settings.vespianBridgeEnabled) bridgeSleep(payload, now) else null
     if (bridge != null && (manual == null || bridge.start >= manual.end)) return bridge
-    // Include yesterday's wake even when midnight has just passed. Short pauses
-    // cannot reset the activity window. Never predict sleep from a still-open gap.
-    val estimated =
-        listOf(midnight - 24 * HOUR, midnight - 12 * HOUR, midnight)
-            .flatMap {
-                SummaryAggregator.estimateSleepWindows(rows, it, minOf(now, it + 25 * HOUR))
+    // Estimate over a rolling interval. A shorter pause soon after waking should
+    // not replace the main rest. Use the same rule for every local time of day.
+    val activity =
+        rows
+            .asSequence()
+            .filter { it.tsMs in (midnight - 48 * HOUR)..now }
+            .filter { row ->
+                when (row.kind) {
+                    EventKind.KEYGUARD_HIDDEN,
+                    EventKind.SCREEN_INTERACTIVE -> true
+                    EventKind.ACTIVITY_RESUMED,
+                    EventKind.ACTIVITY_PAUSED ->
+                        !UsageEventsCollector.isSystemNoisePackage(row.pkgName)
+                    else -> false
+                }
             }
-            .filter { now - it.endMs in 0..30 * HOUR && it.durationMs in 4 * HOUR..16 * HOUR }
-            .maxByOrNull { it.endMs }
-            ?.let { MainSleep(it.startMs, it.endMs, "Оценка по экрану") }
-    if (manual != null && (estimated == null || estimated.start < manual.end)) return manual
+            .map { it.tsMs }
+            .toList()
+    val candidates =
+        activity.zipWithNext().mapNotNull { (a, b) ->
+            if (b - a in 4 * HOUR..16 * HOUR && now - b in 0..30 * HOUR)
+                MainSleep(a, b, "Оценка по экрану")
+            else null
+        }
+    val estimated =
+        candidates.reduceOrNull { main, next ->
+            if (next.end - main.end >= 16 * HOUR || next.asleep >= main.asleep) next else main
+        }
+    if (
+        manual != null &&
+            (estimated == null ||
+                estimated.start < manual.end ||
+                estimated.end - manual.end < 16 * HOUR)
+    )
+        return manual
     return estimated
 }
 

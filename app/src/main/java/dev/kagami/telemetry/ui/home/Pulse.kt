@@ -72,6 +72,16 @@ internal fun DayPulse(day: PersonalDay, media: Boolean) {
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        for (i in 0..3) Text(
+            formatTimeHm(day.from + span * i / 3),
+            color = c.muted,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         tracks.forEach { (name, list, tint) ->
             Text(
                 if (idx == null) name

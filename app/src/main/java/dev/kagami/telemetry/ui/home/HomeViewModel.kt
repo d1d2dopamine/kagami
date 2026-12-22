@@ -504,7 +504,22 @@ class HomeViewModel(
 
     suspend fun refreshWhileVisible() {
         advanceDateIfMidnightPassed()
-        if (!syncInFlight.get()) collectInternal(showPullIndicator = false)
+        if (syncInFlight.get()) return
+        // Keep playback and usage current without querying traffic, GPS and LAN every minute.
+        val lastSnapshot = withContext(Dispatchers.IO) {
+            repository.getSyncState(SyncSource.DEVICE_SNAPSHOT)?.lastRunTsMs ?: 0L
+        }
+        if (System.currentTimeMillis() - lastSnapshot !in 0L until 5 * 60_000L) {
+            collectInternal(showPullIndicator = false)
+            return
+        }
+        try {
+            syncCoordinator.runFastForegroundCatchup()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            feedbackFlow.value = "Не удалось обновить данные. Потяни вниз, чтобы повторить."
+        }
     }
 
     fun collectNow() {

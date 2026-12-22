@@ -177,17 +177,6 @@ fun KagamiMirrorCard(
 ) {
     val colors = LocalKagamiColors.current
     val shape = kagamiCardShape()
-    val borderBrush = Brush.verticalGradient(
-        colors = listOf(
-            when {
-                !colors.monochrome && emphasized -> colors.accent.copy(alpha = 0.24f)
-                emphasized -> colors.ink.copy(alpha = 0.14f)
-                else -> colors.ink.copy(alpha = 0.09f)
-            },
-            colors.line.copy(alpha = 0.20f),
-            Color.Transparent
-        )
-    )
     val bgColor = if (emphasized) colors.panelRaised else colors.panel
 
     Column(
@@ -195,7 +184,6 @@ fun KagamiMirrorCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgColor)
-            .border(0.8.dp, borderBrush, shape)
             .padding(KagamiSpace.lg),
         content = content
     )

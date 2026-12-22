@@ -100,7 +100,7 @@ fun ProfileScreen(
                     NA_LABEL
                 }
                 KagamiScreenHeader(
-                    title = "профиль",
+                    title = "Профиль",
                     trailing = {
                         Text(
                             text = trackedLabel,
@@ -130,7 +130,7 @@ fun ProfileScreen(
                     ) {
                         PortraitTile(
                             glyph = KagamiGlyph.MOON,
-                            title = "хронотип",
+                            title = "Режим сна",
                             value = chrono?.label ?: NA_LABEL,
                             detail = chrono?.detail ?: NA_LABEL,
                             active = chrono?.hasData == true,
@@ -139,7 +139,7 @@ fun ProfileScreen(
                         )
                         PortraitTile(
                             glyph = KagamiGlyph.SPARK,
-                            title = "фокус",
+                            title = "Внимание",
                             value = att?.label ?: NA_LABEL,
                             detail = att?.detail ?: NA_LABEL,
                             active = att?.hasData == true,
@@ -156,7 +156,7 @@ fun ProfileScreen(
                     ) {
                         PortraitTile(
                             glyph = KagamiGlyph.VINYL,
-                            title = "в музыке",
+                            title = "Музыка",
                             value = mus?.label ?: NA_LABEL,
                             detail = mus?.detail ?: NA_LABEL,
                             active = mus?.hasData == true,
@@ -171,7 +171,7 @@ fun ProfileScreen(
                         } ?: "нужно 2 дня"
                         PortraitTile(
                             glyph = KagamiGlyph.FOOTSTEPS,
-                            title = "движение",
+                            title = "Движение",
                             value = stepsValue,
                             detail = stepsDetail,
                             active = mov?.hasData == true,
@@ -186,7 +186,7 @@ fun ProfileScreen(
             if (state.badges.isNotEmpty()) {
                 item(key = "badges_collection") {
                     Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                        KagamiSectionHeader(title = "коллекция")
+                        KagamiSectionHeader(title = "Достижения")
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             KagamiPill(
@@ -257,7 +257,7 @@ fun ProfileScreen(
                 val mus = portrait?.music
                 KagamiMirrorCard {
                     KagamiSectionHeader(
-                        title = "музыкальный вкус",
+                        title = "Музыкальный вкус",
                         trailing = {
                             Row(
                                 modifier = Modifier
@@ -438,7 +438,7 @@ private fun PortraitInsightSheet(
                     val c = portrait?.chronotype
                     SheetTopicHeader(
                         glyph = KagamiGlyph.MOON,
-                        title = "хронотип",
+                        title = "Режим сна",
                         value = c?.label ?: NA_LABEL
                     )
                     Text(

@@ -159,13 +159,10 @@ class MusicViewModel(
     ) {
         endDayFlow.value = endDay
         daysFlow.value = days
-        if (sectionFlow.value != section) {
-            sectionFlow.value = section
-            sourceFlow.value = if (section == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
-            if (section == MediaSection.VIDEO) {
-                likedOnlyFlow.value = false
-            }
-        }
+        sectionFlow.value = section
+        sourceFlow.value = if (section == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+        queryFlow.value = ""
+        likedOnlyFlow.value = false
     }
 
     fun selectPeriodEnd(date: LocalDate) {

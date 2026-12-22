@@ -73,7 +73,6 @@ import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import java.time.LocalDate
-import java.util.Locale
 
 private val QUICK_MOOD_TAGS = listOf(
     "лёг спать", "проснулся", "гиперфокус", "перегруз", "прогулка", "препарат"
@@ -88,6 +87,7 @@ fun HomeScreen(
     mediaTrackingEnabled: Boolean,
     scrollTrackingEnabled: Boolean,
     geoTrackingEnabled: Boolean = false,
+    onOpenTrack: (SmartMediaTrackSummary) -> Unit,
     onOpenMusic: () -> Unit,
     onOpenVideos: () -> Unit = onOpenMusic,
     onCollectNow: () -> Unit,
@@ -183,7 +183,7 @@ fun HomeScreen(
             }
             val topApps = summary?.topApps.orEmpty()
             if (topApps.isNotEmpty()) {
-                item(key = "apps_section") {
+                item(key = "apps_${state.selectedDate}") {
                     AppsUsageSection(
                         apps = topApps,
                         appCategories = state.appCategories,
@@ -319,10 +319,11 @@ fun HomeScreen(
             if (mediaTrackingEnabled && (summary?.smartMediaTracks?.isNotEmpty() == true || (summary?.totalMediaPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_media_opt_in") {
                     TodayMediaShelf(
-                        heading = "саундтрек дня",
+                        heading = "Музыка",
                         totalPlayedMs = summary?.totalMediaPlayedMs ?: 0L,
                         items = summary?.smartMediaTracks.orEmpty(),
                         showFavoriteBadges = true,
+                        onOpenTrack = onOpenTrack,
                         onOpenAll = onOpenMusic
                     )
                 }
@@ -332,10 +333,11 @@ fun HomeScreen(
             if (mediaTrackingEnabled && (summary?.smartVideoItems?.isNotEmpty() == true || (summary?.totalVideoPlayedMs ?: 0L) > 0L)) {
                 item(key = "day_video_opt_in") {
                     TodayMediaShelf(
-                        heading = "просмотры дня",
+                        heading = "Видео",
                         totalPlayedMs = summary?.totalVideoPlayedMs ?: 0L,
                         items = summary?.smartVideoItems.orEmpty(),
                         showFavoriteBadges = false,
+                        onOpenTrack = onOpenTrack,
                         onOpenAll = onOpenVideos
                     )
                 }
@@ -426,6 +428,7 @@ private fun TodayMediaShelf(
     totalPlayedMs: Long,
     items: List<SmartMediaTrackSummary>,
     showFavoriteBadges: Boolean,
+    onOpenTrack: (SmartMediaTrackSummary) -> Unit,
     onOpenAll: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
@@ -476,15 +479,13 @@ private fun TodayMediaShelf(
             ) {
                 itemsIndexed(items.take(8), key = { idx, t -> "${t.pkgName}:${t.artist}:${t.title}:$idx" }) { _, item ->
                     val titleText = (item.title?.takeIf { it.isNotBlank() } ?: item.displayTitle())
-                        .lowercase(Locale.getDefault())
                     val artistText = (item.artist?.takeIf { it.isNotBlank() }
                         ?: item.appLabel?.takeIf { it.isNotBlank() })
-                        ?.lowercase(Locale.getDefault())
                     Column(
                         modifier = Modifier
                             .width(78.dp)
                             .clip(kagamiCompactShape())
-                            .kagamiTactileClick(pressedScale = 0.94f, onClick = onOpenAll),
+                            .kagamiTactileClick(pressedScale = 0.94f, onClick = { onOpenTrack(item) }),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(modifier = Modifier.size(78.dp)) {
@@ -680,17 +681,17 @@ private fun AppsUsageSection(
     onSelectApp: (AppDurationRow) -> Unit = {}
 ) {
     val colors = LocalKagamiColors.current
-    var selectedCategory by remember(apps) { mutableStateOf<AppCategory?>(null) }
-    val filteredApps = remember(apps, appCategories, selectedCategory) {
+    var selectedCategory by remember { mutableStateOf<AppCategory?>(null) }
+    val filteredApps = remember(apps, appCategories, selectedCategory, categoryBreakdown) {
         val filter = selectedCategory
-        if (filter == null) apps else apps.filter { appCategories[it.pkgName] == filter }
+        if (filter == null || categoryBreakdown.none { it.category == filter }) apps else apps.filter { appCategories[it.pkgName] == filter }
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
     ) {
-        var showAll by remember(apps) { mutableStateOf(false) }
+        var showAll by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Приложения", modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleLarge, color = colors.ink)

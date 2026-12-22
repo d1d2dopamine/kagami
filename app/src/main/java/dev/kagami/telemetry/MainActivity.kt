@@ -78,7 +78,9 @@ import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
 import dev.kagami.telemetry.ui.health.HealthScreen
 import dev.kagami.telemetry.ui.health.HealthViewModel
+import dev.kagami.telemetry.data.export.SmartMediaTrackSummary
 import dev.kagami.telemetry.ui.home.HomeScreen
+import dev.kagami.telemetry.ui.home.DayTrackSheet
 import dev.kagami.telemetry.ui.home.HomeViewModel
 import dev.kagami.telemetry.ui.music.MediaSection
 import dev.kagami.telemetry.ui.music.MusicScreen
@@ -182,6 +184,7 @@ private fun KagamiRootApp(
     var showOnboarding by rememberSaveable {
         mutableStateOf(!PermissionInspector.hasUsageStatsPermission(context))
     }
+    var mediaOrigin by rememberSaveable { mutableStateOf(KagamiTab.TODAY) }
     var activeTab by rememberSaveable { mutableStateOf(KagamiTab.TODAY) }
     var visitedTabs by remember { mutableStateOf(setOf(activeTab)) }
     var playlistImportFeedback by remember { mutableStateOf<String?>(null) }
@@ -268,6 +271,7 @@ private fun KagamiRootApp(
             KagamiBottomBar(
                 activeTab = activeTab,
                 onSelect = { tab ->
+                    if (tab == KagamiTab.MEDIA) mediaOrigin = KagamiTab.TODAY
                     activeTab = tab
                     if (tab == KagamiTab.TODAY) {
                         homeViewModel.onAppResumed(deferMs = 350L)
@@ -321,7 +325,18 @@ private fun KagamiRootApp(
                         KagamiTab.TODAY -> {
                             val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
                             val week by homeViewModel.weekDurations.collectAsStateWithLifecycle()
+                            var selectedTrack by remember(homeState.selectedDate, isSelected) {
+                                mutableStateOf<SmartMediaTrackSummary?>(null)
+                            }
+                            selectedTrack?.let { track ->
+                                DayTrackSheet(
+                                    track, homeState.selectedDate, app.listeningStore,
+                                    onToggleFavorite = { artist, title -> app.favoriteTracksStore.toggleFavorite(artist, title) },
+                                    onDismiss = { selectedTrack = null }
+                                )
+                            }
                             HomeScreen(
+                                onOpenTrack = { selectedTrack = it },
                                 week = week,
                                 state = homeState,
                                 moodTagsEnabled = settings.moodTagsEnabled,
@@ -329,6 +344,7 @@ private fun KagamiRootApp(
                                 scrollTrackingEnabled = settings.scrollTrackingEnabled,
                                 geoTrackingEnabled = settings.geoTrackingEnabled,
                                 onOpenMusic = {
+                                    mediaOrigin = activeTab
                                     musicViewModel.openPeriod(
                                         days = 1,
                                         endDay = homeState.selectedDate,
@@ -337,6 +353,7 @@ private fun KagamiRootApp(
                                     activeTab = KagamiTab.MEDIA
                                 },
                                 onOpenVideos = {
+                                    mediaOrigin = activeTab
                                     musicViewModel.openPeriod(
                                         days = 1,
                                         endDay = homeState.selectedDate,
@@ -406,7 +423,7 @@ private fun KagamiRootApp(
                                         PermissionInspector.openNotificationListenerSettings(context)
                                     }
                                 },
-                                onBack = { activeTab = KagamiTab.TODAY },
+                                onBack = { activeTab = mediaOrigin },
                                 isActiveTab = isSelected
                             )
                         }
@@ -420,6 +437,7 @@ private fun KagamiRootApp(
                                     activeTab = KagamiTab.TODAY
                                 },
                                 onOpenMusic = {
+                                    mediaOrigin = activeTab
                                     musicViewModel.openPeriod(
                                         days = 0,
                                         endDay = LocalDate.now(),

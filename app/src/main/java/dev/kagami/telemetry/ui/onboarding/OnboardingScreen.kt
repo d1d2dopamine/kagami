@@ -140,7 +140,6 @@ fun OnboardingScreen(
                 0 -> UsagePermissionStep(
                     usageGranted = usageGranted,
                     apiLevel = profile.apiLevel,
-                    onOpenUsageSettings = onOpenUsageSettings,
                     onOpenAppDetails = onOpenAppDetails
                 )
                 1 -> BackgroundStep(
@@ -185,7 +184,7 @@ fun OnboardingScreen(
                         onClick = onFinish
                     )
                     KagamiPrimaryButton(
-                        label = if (usageGranted) "Дальше" else "Открыть статистику",
+                        label = if (usageGranted) "Дальше" else "Дать доступ",
                         onClick = {
                             if (usageGranted) step = 1 else onOpenUsageSettings()
                         }
@@ -193,8 +192,8 @@ fun OnboardingScreen(
                 }
                 1 -> {
                     KagamiTextAction(
-                        label = "Пропустить",
-                        onClick = { step = 2 }
+                        label = "Назад",
+                        onClick = { step = 0 }
                     )
                     KagamiPrimaryButton(
                         label = "Дальше",
@@ -257,7 +256,6 @@ private fun StepProgressBar(currentStep: Int, totalSteps: Int) {
 private fun UsagePermissionStep(
     usageGranted: Boolean,
     apiLevel: Int,
-    onOpenUsageSettings: () -> Unit,
     onOpenAppDetails: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
@@ -272,7 +270,7 @@ private fun UsagePermissionStep(
             color = colors.ink
         )
         Text(
-            text = "kagami читает готовый журнал экрана и приложений прямо на телефоне. У приложения нет доступа в интернет — данные никуда не отправляются.",
+            text = "Чтобы увидеть экранное время, выбери Kagami в настройках Android и разреши доступ к статистике. История хранится на телефоне. Её можно экспортировать или отправить на свой ПК.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.muted
         )
@@ -292,15 +290,16 @@ private fun UsagePermissionStep(
                 )
             }
         }
-    } else {
-        KagamiPrimaryButton(
-            label = "1. Открыть статистику использования",
-            onClick = onOpenUsageSettings,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 
     if (apiLevel >= 33 && !usageGranted) {
+        var showHelp by remember { mutableStateOf(false) }
+        KagamiTextAction(
+            label = if (showHelp) "Скрыть инструкцию" else "Android не даёт доступ?",
+            onClick = { showHelp = !showHelp },
+            color = colors.accent
+        )
+        if (!showHelp) return
         KagamiWell {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -332,7 +331,7 @@ private fun UsagePermissionStep(
 
             Spacer(Modifier.height(KagamiSpace.lg))
             KagamiSecondaryButton(
-                label = "2. Открыть «О приложении»",
+                label = "Открыть «О приложении»",
                 onClick = onOpenAppDetails,
                 leadingGlyph = KagamiGlyph.MORE_VERT,
                 modifier = Modifier.fillMaxWidth()
@@ -351,7 +350,7 @@ private fun UsagePermissionStep(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Если рядом ПК — разрешить за 1 секунду через ADB",
+                    text = "Инструкция для ПК (ADB)",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted,
                     maxLines = 1,
@@ -421,7 +420,7 @@ private fun BackgroundStep(
 
     Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
         Text(
-            text = "Чтобы не засыпать в фоне",
+            text = "Обновление в фоне",
             style = MaterialTheme.typography.headlineMedium,
             color = colors.ink
         )
@@ -556,7 +555,7 @@ private fun MediaTrackingStep(
             color = colors.ink
         )
         Text(
-            text = "kagami умеет пассивно фиксировать прослушанные треки и видео (Lane, YouTube, Chrome) через MediaSessionManager — без опроса и без чтения уведомлений.",
+            text = "Чтобы сохранять названия треков и видео, Kagami нужен доступ к уведомлениям. Приложение получает данные от плеера и не читает текст сообщений.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.muted
         )

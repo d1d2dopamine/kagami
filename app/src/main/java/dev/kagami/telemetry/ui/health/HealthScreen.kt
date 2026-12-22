@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import dev.kagami.telemetry.ui.components.KagamiSecondaryButton
 import dev.kagami.telemetry.ui.components.KagamiSectionHeader
 import dev.kagami.telemetry.ui.components.KagamiSegmentedControl
 import dev.kagami.telemetry.ui.components.KagamiSettingsJumpRow
+import dev.kagami.telemetry.ui.components.ConfirmRemoval
 import dev.kagami.telemetry.ui.components.KagamiStatusDot
 import dev.kagami.telemetry.ui.components.KagamiTextAction
 import dev.kagami.telemetry.ui.components.KagamiToggle
@@ -72,6 +74,16 @@ import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import dev.kagami.telemetry.update.UpdateLogic
 import java.util.Locale
+
+private enum class SettingsPage(val title: String, val hint: String, val icon: KagamiGlyph) {
+    THEME("Внешний вид", "Цвета и форма элементов", KagamiGlyph.PALETTE),
+    SOURCES("Сбор данных", "Медиа, уведомления, сон и состояние", KagamiGlyph.MODULES),
+    ACCESS("Приватность и доступы", "Скрытие личных данных и разрешения Android", KagamiGlyph.SHIELD_KEY),
+    PLACES("Места и маршруты", "Зоны, карта и домашняя сеть", KagamiGlyph.MAP),
+    DATA("Данные и архивы", "Экспорт, импорт и размер истории", KagamiGlyph.DATABASE),
+    PC("Синхронизация с ПК", "Подключение и обмен по локальной сети", KagamiGlyph.SYNC_LAN),
+    UPDATES("Обновления", "Версия приложения и новые сборки", KagamiGlyph.DOWNLOAD)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -149,7 +161,22 @@ fun HealthScreen(
         return
     }
 
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    var pendingZone by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = isActiveTab && page != null) { page = null }
+    pendingZone?.let { id ->
+        ConfirmRemoval(
+            title = "Удалить место?",
+            message = "Зона исчезнет из списка. Это действие нельзя отменить.",
+            onCancel = { pendingZone = null },
+            onConfirm = { pendingZone = null; onDeleteGeoZone(id) }
+        )
+    }
+    val menuScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val pageScroll = key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
+
     LazyColumn(
+        state = if (page == null) menuScroll else pageScroll,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             horizontal = KagamiSpace.edge,
@@ -157,17 +184,23 @@ fun HealthScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)
     ) {
-        // 1. Unified Kagami header (clean, zero "сбор активен" status slop)
         item(key = "header") {
-            KagamiScreenHeader(title = "система")
+            if (page == null) KagamiScreenHeader(title = "Настройки")
+            else KagamiSettingsBack { page = null }
+        }
+        if (page == null) {
+            SettingsPage.entries.forEach { entry ->
+                item(key = entry.name) {
+                    KagamiSettingsJumpRow(entry.icon, entry.title, entry.hint, onClick = { page = entry })
+                }
+            }
         }
 
-        // 2. Appearance — 6 pure-OLED palettes (default Lane dark) + corner style, no grey toggle or labels
-        item(key = "appearance") {
+        if (page == SettingsPage.THEME) item(key = "appearance") {
             KagamiMirrorCard(emphasized = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.md)) {
                     KagamiSectionHeader(
-                        title = "внешний вид",
+                        title = "Внешний вид",
                         glyph = KagamiGlyph.PALETTE
                     )
 
@@ -200,11 +233,11 @@ fun HealthScreen(
         }
 
         // 3. Privacy & Recording Mode
-        item(key = "privacy_recording") {
+        if (page == SettingsPage.ACCESS) item(key = "privacy_recording") {
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                     KagamiSectionHeader(
-                        title = "приватность и запись",
+                        title = "Приватность",
                         glyph = KagamiGlyph.EYE_OFF,
                         trailing = if (settings.recordingModeEnabled) {
                             {
@@ -220,8 +253,8 @@ fun HealthScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     ToggleSettingRow(
-                        title = "Режим записи",
-                        subtitle = "Скрывает IP, Wi-Fi и личное",
+                        title = "Скрывать личные данные",
+                        subtitle = "Скрывает адрес ПК, сеть, места и метки. Приложения и музыка остаются видны.",
                         checked = settings.recordingModeEnabled,
                         onCheckedChange = onSetRecordingModeEnabled
                     )
@@ -230,11 +263,11 @@ fun HealthScreen(
         }
 
         // 4. Optional modules (clean toggles, uniform monochrome icon)
-        item(key = "options") {
+        if (page == SettingsPage.SOURCES) item(key = "options") {
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
                 KagamiSectionHeader(
-                    title = "модули",
+                    title = "Сбор данных",
                     glyph = KagamiGlyph.MODULES
                 )
                 Spacer(Modifier.height(2.dp))
@@ -296,7 +329,7 @@ fun HealthScreen(
 
                 ToggleSettingRow(
                     title = "Метки состояния",
-                    subtitle = if (settings.moodTagsEnabled) "блок на вкладке «сегодня»" else "скрыто",
+                    subtitle = if (settings.moodTagsEnabled) "На главной" else "скрыто",
                     checked = settings.moodTagsEnabled,
                     onCheckedChange = onSetMoodTagsEnabled
                 )
@@ -344,8 +377,14 @@ fun HealthScreen(
                         }
                     }
                 }
-                KagamiListDivider(verticalPadding = 2.dp)
+                }
+            }
+        }
 
+        if (page == SettingsPage.PLACES) item(key = "places") {
+            KagamiMirrorCard {
+                Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.xs)) {
+                KagamiSectionHeader(title = "Места и маршруты", glyph = KagamiGlyph.MAP)
                 // Offline geozones & paths (opt-in, GPS 100% OFF on home Wi-Fi)
                 val geoLive = state.geoLiveStatus
                 val geoSub = when {
@@ -387,14 +426,14 @@ fun HealthScreen(
                                 ) {
                                     if (perms?.fineLocationGranted != true) {
                                         KagamiSecondaryButton(
-                                            label = "Точная гео",
+                                            label = "Точное место",
                                             onClick = onRequestFineLocation,
                                             leadingGlyph = KagamiGlyph.LOCATION,
                                             modifier = Modifier.weight(1f)
                                         )
                                     } else {
                                         KagamiSecondaryButton(
-                                            label = "Фоновая гео",
+                                            label = "В фоне",
                                             onClick = onRequestBackgroundLocation,
                                             leadingGlyph = KagamiGlyph.LOCATION,
                                             modifier = Modifier.weight(1f)
@@ -495,8 +534,8 @@ fun HealthScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(kagamiCompactShape())
-                                                .clickable { onDeleteGeoZone(z.id) }
-                                                .padding(6.dp)
+                                                .clickable { pendingZone = z.id }
+                                                .padding(14.dp)
                                         ) {
                                             KagamiGlyphIcon(
                                                 glyph = KagamiGlyph.DELETE,
@@ -570,11 +609,11 @@ fun HealthScreen(
         }
 
         // 5. Database & Transfer
-        item(key = "database_transfer") {
+        if (page == SettingsPage.DATA) item(key = "database_transfer") {
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
-                    title = "база и архив",
+                    title = "Данные и архивы",
                     glyph = KagamiGlyph.DATABASE
                 )
 
@@ -656,13 +695,13 @@ fun HealthScreen(
         }
 
         // 6. LAN sync with PC (IP/port/invite masked in Recording Mode)
-        item(key = "lan_sync") {
+        if (page == SettingsPage.PC) item(key = "lan_sync") {
             var inviteText by remember { mutableStateOf("") }
             val lan = state.lanSyncConfig
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
-                    title = "синхронизация с ПК",
+                    title = "Синхронизация с ПК",
                     glyph = KagamiGlyph.SYNC_LAN,
                     trailing = {
                         Row(
@@ -768,15 +807,15 @@ fun HealthScreen(
         }
 
         // 7. Permissions checklist (concise, single-line statuses)
-        item(key = "permissions") {
+        if (page == SettingsPage.ACCESS) item(key = "permissions") {
             KagamiMirrorCard {
                 Column(modifier = Modifier.fillMaxWidth()) {
                 KagamiSectionHeader(
-                    title = "разрешения",
+                    title = "Разрешения",
                     glyph = KagamiGlyph.SHIELD_KEY,
                     trailing = {
                         Text(
-                            text = "мастер",
+                            text = "Настроить",
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.accent,
                             maxLines = 1,
@@ -853,12 +892,12 @@ fun HealthScreen(
         }
 
         // 8. In-app updates
-        item(key = "updates") {
+        if (page == SettingsPage.UPDATES) item(key = "updates") {
             val upd = state.updateState
             KagamiMirrorCard {
                 Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
                 KagamiSectionHeader(
-                    title = "обновления",
+                    title = "Обновления",
                     glyph = KagamiGlyph.DOWNLOAD,
                     trailing = {
                         Text(
@@ -875,8 +914,8 @@ fun HealthScreen(
                 )
 
                 ToggleSettingRow(
-                    title = "Канал main",
-                    subtitle = "Свежие коммиты main-stable",
+                    title = "Тестовые обновления",
+                    subtitle = "Получать сборки после каждого изменения основной ветки",
                     checked = settings.updateMainChannel,
                     onCheckedChange = onSetUpdateMainChannel
                 )
@@ -992,11 +1031,11 @@ fun HealthScreen(
         }
 
         // 9. Dedicated "Подробнее и диагностика" jump row (moves all explanations & tech logs off main settings)
-        item(key = "details_jump") {
+        if (page == null) item(key = "details_jump") {
             KagamiMirrorCard {
                 KagamiSettingsJumpRow(
                     glyph = KagamiGlyph.INFO,
-                    title = "подробнее и диагностика",
+                    title = "О приложении и диагностика",
                     subtitle = RecordingMask.deviceSummary(
                         profile.manufacturer,
                         profile.model,
@@ -1068,7 +1107,7 @@ private fun SystemDetailsScreen(
         ) {
             KagamiGlyphIcon(KagamiGlyph.CHEVRON_LEFT, colors.accent, size = 16.dp)
             Text(
-                text = "система",
+                text = "Настройки",
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.accent,
                 maxLines = 1,
@@ -1584,5 +1623,15 @@ private fun PendingJobLine(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun KagamiSettingsBack(onBack: () -> Unit) {
+    val colors = LocalKagamiColors.current
+    Row(Modifier.clickable(onClick = onBack).padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KagamiGlyphIcon(KagamiGlyph.ARROW_LEFT, colors.ink)
+        Text("Настройки", color = colors.ink, style = MaterialTheme.typography.titleMedium)
     }
 }

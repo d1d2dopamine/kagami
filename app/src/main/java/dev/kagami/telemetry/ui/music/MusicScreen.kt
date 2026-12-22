@@ -139,13 +139,23 @@ fun MusicScreen(
         }
     }
     if (showImportedList) {
+        var confirmClear by remember { mutableStateOf(false) }
+        if (confirmClear) {
+            ConfirmRemoval(
+                title = "Очистить список песен?",
+                message = "Удалится импортированный список. История прослушиваний сохранится.",
+                onCancel = { confirmClear = false },
+                onConfirm = {
+                    confirmClear = false
+                    onClearImportedPlaylist()
+                    showImportedList = false
+                }
+            )
+        }
         ImportedPlaylistView(
             tracks = importedTracks,
             onImportMore = onImportPlaylist,
-            onClear = {
-                onClearImportedPlaylist()
-                showImportedList = false
-            },
+            onClear = { confirmClear = true },
             onBack = { showImportedList = false }
         )
         return
@@ -183,7 +193,7 @@ fun MusicScreen(
     ) {
         item(key = "header") {
             KagamiScreenHeader(
-                title = "медиа",
+                title = "Медиа",
                 trailing = {
                     PlayerPicker(
                         players = sectionPlayers,
@@ -464,7 +474,7 @@ fun MusicScreen(
                                 TrackOrder.TIME to "время",
                                 TrackOrder.COUNT to if (isVideo) "просмотры" else "запуски",
                                 TrackOrder.RECENT to "недавние",
-                                TrackOrder.LOUDEST to "звук"
+                                TrackOrder.LOUDEST to "громкость"
                             ),
                             selected = order,
                             onSelect = onSelectOrder
@@ -724,7 +734,7 @@ private fun StableNowPlayingBar(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TrackHistory(
+internal fun TrackHistory(
     track: LibraryTrack,
     onToggleFavorite: () -> Unit,
     onBack: () -> Unit

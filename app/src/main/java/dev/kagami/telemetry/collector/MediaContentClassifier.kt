@@ -77,43 +77,6 @@ object MediaContentClassifier {
         "com.storytel.app"
     )
 
-    private val BROWSER_PACKAGES: Set<String> = setOf(
-        "com.android.chrome",
-        "com.chrome.beta",
-        "com.chrome.dev",
-        "com.chrome.canary",
-        "org.mozilla.firefox",
-        "org.mozilla.firefox_beta",
-        "org.mozilla.fenix",
-        "org.mozilla.focus",
-        "com.brave.browser",
-        "com.opera.browser",
-        "com.opera.gx",
-        "com.opera.mini.native",
-        "com.opera.touch",
-        "com.microsoft.emmx",
-        "com.yandex.browser",
-        "com.yandex.browser.beta",
-        "com.yandex.browser.alpha",
-        "com.vivaldi.browser",
-        "com.kiwibrowser.browser",
-        "org.cromite.cromite",
-        "com.duckduckgo.mobile.android",
-        "com.sec.android.app.sbrowser",
-        "mark.via.gp",
-        "mark.via",
-        "com.heytap.browser",
-        "com.coloros.browser",
-        "com.oplus.browser",
-        "com.mi.globalbrowser",
-        "com.android.browser",
-        "com.UCMobile.intl",
-        "org.torproject.torbrowser",
-        "com.aloha.browser",
-        "com.mycompany.app.soulbrowser",
-        "com.ecosia.android",
-        "com.arc.android"
-    )
 
     private val DEDICATED_VIDEO_PACKAGES: Set<String> = setOf(
         // YouTube clients
@@ -222,19 +185,6 @@ object MediaContentClassifier {
         "libretube"
     )
 
-    private val BROWSER_PKG_TOKENS = listOf(
-        "browser",
-        "chrome",
-        "firefox",
-        "fenix",
-        "opera",
-        "vivaldi",
-        "brave",
-        "cromite",
-        "duckduckgo",
-        "torbrowser",
-        "webview"
-    )
 
     private val VIDEO_FILE_EXT_REGEX = Regex(
         """(?i)\.(mp4|mkv|avi|mov|webm|m4v|wmv|flv|ts|3gp)\s*$"""
@@ -297,12 +247,7 @@ object MediaContentClassifier {
     }
 
     fun isBrowserPackage(pkgName: String?, appLabel: String? = null): Boolean {
-        val p = pkgName?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        if (p.isEmpty()) return false
-        if (p in BROWSER_PACKAGES) return true
-        if (BROWSER_PKG_TOKENS.any { p.contains(it) }) return true
-        val l = appLabel?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        return l.contains("browser") || l.contains("браузер")
+        return BrowserCatalog.matches(pkgName, appLabel)
     }
 
     fun isDedicatedMusicPackage(pkgName: String?): Boolean {

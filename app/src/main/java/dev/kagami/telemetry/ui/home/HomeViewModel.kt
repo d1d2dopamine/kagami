@@ -164,6 +164,7 @@ data class HomeUiState(
     val dayCharging: DailyChargingSummary = EMPTY_CHARGING_SUMMARY,
     val dayTimeline: List<DayTimelineHour> = emptyList(),
     val dayChronology: List<DayChronologyItem> = emptyList(),
+    val categoryOverrides: Map<String, AppCategory> = emptyMap(),
     val appCategories: Map<String, AppCategory> = emptyMap(),
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     val scrollWatchlistPackages: Set<String> = emptySet(),
@@ -374,7 +375,7 @@ class HomeViewModel(
             extra = extra
         )
         val appCategories = summary.topApps.associate { app ->
-            val cat = categoryCache.getOrPut(app.pkgName) {
+            val cat = settings.categoryOverrides[app.pkgName] ?: categoryCache.getOrPut(app.pkgName) {
                 AppCategoryClassifier.resolveForInstalledPackage(appContext, app.pkgName, app.label)
             }
             app.pkgName to cat
@@ -441,6 +442,7 @@ class HomeViewModel(
             dayCharging = dayCharging,
             dayTimeline = dayTimeline,
             dayChronology = dayChronology,
+            categoryOverrides = settings.categoryOverrides,
             appCategories = appCategories,
             categoryBreakdown = categoryBreakdown,
             scrollWatchlistPackages = settings.scrollWatchlistPackages,
@@ -491,12 +493,18 @@ class HomeViewModel(
             if (!perms.usageStatsGranted) return@launch
             if (deferMs > 0L) delay(deferMs)
             val lastRun = withContext(Dispatchers.IO) {
-                repository.getSyncState(SyncSource.USAGE_EVENTS)?.lastRunTsMs ?: 0L
+                // Usage is also advanced by the fast resume path, which skips sensors.
+                repository.getSyncState(SyncSource.DEVICE_SNAPSHOT)?.lastRunTsMs ?: 0L
             }
-            if (System.currentTimeMillis() - lastRun >= AUTO_REFRESH_COOLDOWN_MS) {
+            if (System.currentTimeMillis() - lastRun !in 0L until AUTO_REFRESH_COOLDOWN_MS) {
                 collectInternal(showPullIndicator = false)
             }
         }
+    }
+
+    suspend fun refreshWhileVisible() {
+        advanceDateIfMidnightPassed()
+        if (!syncInFlight.get()) collectInternal(showPullIndicator = false)
     }
 
     fun collectNow() {
@@ -517,21 +525,22 @@ class HomeViewModel(
             permissionsFlow.value = withContext(Dispatchers.IO) {
                 PermissionInspector.audit(appContext)
             }
-            if (report.usageResult.status == "no_permission") {
-                feedbackFlow.value = "нет доступа к статистике"
-            } else {
-                if (showPullIndicator) {
-                    feedbackFlow.value = null
-                }
+            val status = report.usageResult.status
+            feedbackFlow.value = when (status) {
+                "ok" -> null
+                "no_permission" -> null // HomeScreen already shows a permission action.
+                else -> "Не удалось обновить экранное время. Потяни вниз, чтобы повторить."
+            }
+            if (status == "ok") {
                 // Quietly push new events to paired PC when on home Wi-Fi
                 kagamiApp?.triggerQuietLanSyncIfDue(
                     forceMinGapMs = if (showPullIndicator) 30_000L else 3L * 60_000L
                 )
             }
-        } catch (err: Exception) {
-            if (showPullIndicator) {
-                feedbackFlow.value = "ошибка сбора: ${err.message ?: err::class.java.simpleName}"
-            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            feedbackFlow.value = "Не удалось обновить данные. Потяни вниз, чтобы повторить."
         } finally {
             if (showPullIndicator) {
                 isPullRefreshingFlow.value = false
@@ -563,7 +572,7 @@ class HomeViewModel(
     fun analyzeAppDeepDive(pkgName: String, label: String): AppDayDeepDive? {
         val state = uiState.value
         val summary = state.daySummary ?: return null
-        val category = state.appCategories[pkgName]
+        val category = state.categoryOverrides[pkgName] ?: state.appCategories[pkgName]
             ?: categoryCache.getOrPut(pkgName) {
                 AppCategoryClassifier.resolveForInstalledPackage(appContext, pkgName, label)
             }

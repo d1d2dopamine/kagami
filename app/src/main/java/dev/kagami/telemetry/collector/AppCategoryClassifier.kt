@@ -31,32 +31,6 @@ data class CategoryBreakdownRow(
  */
 object AppCategoryClassifier {
 
-    private val BROWSER_PACKAGES = setOf(
-        "com.android.chrome",
-        "com.chrome.beta",
-        "com.chrome.dev",
-        "com.chrome.canary",
-        "org.mozilla.firefox",
-        "org.mozilla.firefox_beta",
-        "org.mozilla.fenix",
-        "com.brave.browser",
-        "com.opera.browser",
-        "com.opera.gx",
-        "com.opera.mini.native",
-        "com.microsoft.emmx",
-        "com.yandex.browser",
-        "com.vivaldi.browser",
-        "com.kiwibrowser.browser",
-        "org.cromite.cromite",
-        "com.duckduckgo.mobile.android",
-        "com.sec.android.app.sbrowser",
-        "mark.via.gp",
-        "com.heytap.browser",
-        "com.coloros.browser",
-        "com.mi.globalbrowser",
-        "com.UCMobile.intl",
-        "org.torproject.torbrowser"
-    )
 
     private val MESSENGER_PACKAGES = setOf(
         "org.telegram.messenger",
@@ -73,7 +47,7 @@ object AppCategoryClassifier {
         "org.thoughtcrime.securesms",
         "com.vk.im",
         "ru.oneme.app",
-        "com.Slack",
+        "com.slack",
         "im.vector.app",
         "com.skype.raider",
         "com.facebook.orca"
@@ -187,7 +161,8 @@ object AppCategoryClassifier {
         val l = label?.lowercase(Locale.ROOT)?.trim().orEmpty()
 
         // 1. Exact curated matches win first (highest accuracy)
-        if (p in BROWSER_PACKAGES) return AppCategory.BROWSER
+        if (BrowserCatalog.matches(p, l)) return AppCategory.BROWSER
+        if (p == "com.openai.chatgpt") return AppCategory.TOOLS
         if (p in MESSENGER_PACKAGES) return AppCategory.MESSENGER
         if (p in MUSIC_PACKAGES) return AppCategory.MUSIC
         if (p in VIDEO_PACKAGES) return AppCategory.VIDEO
@@ -208,10 +183,7 @@ object AppCategoryClassifier {
         }
 
         // 3. Package & label heuristics
-        if (p.contains("browser") || l.contains("browser") || l.contains("браузер")) {
-            return AppCategory.BROWSER
-        }
-        if (p.contains("telegram") || p.contains("messenger") || p.contains("whatsapp") || p.contains("chat")) {
+        if (p.contains("telegram") || p.contains("messenger") || p.contains("whatsapp") || "chat" in p.split('.')) {
             return AppCategory.MESSENGER
         }
         if (p.contains("music") || p.contains("audio") || p.contains("player") && !p.contains("video")) {

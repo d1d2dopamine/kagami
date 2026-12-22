@@ -229,7 +229,7 @@ class KagamiApplication : Application() {
 
     /**
      * Triggers an ultra-fast (<150ms) UsageStats + MediaSession checkpoint catch-up every time
-     * the user brings Kagami to the foreground (throttled to 5s), bypassing the 45s full-sync
+     * the user brings Kagami to the foreground (throttled to 2s), bypassing the 45s full-sync
      * cooldown and slow hardware sensors so all tabs show up-to-the-second stats immediately.
      */
     private fun registerFastForegroundCatchupCallbacks() {
@@ -239,9 +239,7 @@ class KagamiApplication : Application() {
                 if (now - lastFastForegroundCatchupMs < FAST_FOREGROUND_COOLDOWN_MS) return
                 lastFastForegroundCatchupMs = now
                 appScope.launch {
-                    // Always ensure MediaSessionEngine is attached and checkpointed immediately
-                    // even if syncCoordinator's syncMutex is currently busy with sensors/traffic.
-                    runCatching { mediaSessionEngine.refreshAndCheckpointNow(blocking = true) }
+                    // The coordinator already checkpoints before taking its sensor lock.
                     runCatching { syncCoordinator.runFastForegroundCatchup() }
                 }
             }

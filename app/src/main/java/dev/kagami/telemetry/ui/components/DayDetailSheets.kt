@@ -22,6 +22,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import dev.kagami.telemetry.collector.AppCategory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +59,8 @@ import java.util.Locale
 @Composable
 fun AppDeepDiveSheet(
     deepDive: AppDayDeepDive,
+    manualCategory: AppCategory?,
+    onCategory: (AppCategory?) -> Unit,
     inWatchlist: Boolean,
     onToggleWatchlist: () -> Unit,
     onDismiss: () -> Unit,
@@ -64,7 +69,7 @@ fun AppDeepDiveSheet(
 ) {
     val colors = LocalKagamiColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val lowerName = deepDive.label.lowercase(Locale.getDefault())
+    val lowerName = deepDive.label
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -134,6 +139,27 @@ fun AppDeepDiveSheet(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+            }
+
+            val editing = remember(deepDive.pkgName) { mutableStateOf(false) }
+            KagamiTextAction(
+                label = if (editing.value) "Скрыть категории" else "Изменить категорию",
+                color = colors.accent,
+                onClick = { editing.value = !editing.value }
+            )
+            if (editing.value) {
+                Text(deepDive.pkgName, color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                Text("Выбор действует для всех дней на этом устройстве. Тип музыки и видео определяется отдельно.",
+                    color = colors.muted, style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf(null) + AppCategory.entries).forEach { category ->
+                        KagamiPill(category?.labelRu ?: "Автоматически", category == manualCategory, {
+                            onCategory(category)
+                            editing.value = false
+                        })
+                    }
                 }
             }
 

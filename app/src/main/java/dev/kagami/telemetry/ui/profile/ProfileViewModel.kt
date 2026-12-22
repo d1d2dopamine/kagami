@@ -23,6 +23,8 @@ import dev.kagami.telemetry.sync.DualScreenAnalyzer
 import dev.kagami.telemetry.sync.PcActivityStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -55,20 +57,28 @@ class ProfileViewModel(
     geoTripTrackStore: GeoTripTrackStore
 ) : ViewModel() {
 
-    private val today = LocalDate.now()
+    private val calendarDay = MutableStateFlow(LocalDate.now())
     private val zone = ZoneId.systemDefault()
-    private val fromDayKey = today.minusDays(29).toString()
-    private val toDayKey = today.toString()
-    private val hourlyFromMs = today.minusDays(13).atStartOfDay(zone).toInstant().toEpochMilli()
-    private val hourlyToMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-    private val baseFlow = combine(
-        database.summaryDao().observeDailyRange(fromDayKey, toDayKey),
-        database.summaryDao().observeHourlyRange(hourlyFromMs, hourlyToMs),
-        listeningStore.observe(today, 0, flowOf(SOURCE_NO_VIDEO)),
-        repository.observeWeekOverview(today, zone)
-    ) { dailies, hourlies, musicLib, week ->
-        ProfileBaseBundle(dailies, hourlies, musicLib, week)
+    fun refreshDate(today: LocalDate) {
+        calendarDay.value = today
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val baseFlow = calendarDay.flatMapLatest { today ->
+        val fromDayKey = today.minusDays(29).toString()
+        val toDayKey = today.toString()
+        val hourlyFromMs = today.minusDays(13).atStartOfDay(zone).toInstant().toEpochMilli()
+        val hourlyToMs = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+        combine(
+            database.summaryDao().observeDailyRange(fromDayKey, toDayKey),
+            database.summaryDao().observeHourlyRange(hourlyFromMs, hourlyToMs),
+            listeningStore.observe(today, 0, flowOf(SOURCE_NO_VIDEO)),
+            repository.observeWeekOverview(today, zone)
+        ) { dailies, hourlies, musicLib, week ->
+            ProfileBaseBundle(dailies, hourlies, musicLib, week)
+        }
     }
 
     private val geoExtraFlow = combine(

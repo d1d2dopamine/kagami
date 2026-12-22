@@ -6,7 +6,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+import dev.kagami.telemetry.collector.AppCategory
+
 data class KagamiSettings(
+    val categoryOverrides: Map<String, AppCategory> = emptyMap(),
     val paletteId: String = DEFAULT_PALETTE_ID,
     val useGreyLighting: Boolean = false,
     val roundedCorners: Boolean = true,
@@ -59,6 +62,10 @@ class KagamiPrefsStore(context: Context) {
     val settings: StateFlow<KagamiSettings> = _settings.asStateFlow()
 
     private fun load(): KagamiSettings = KagamiSettings(
+        categoryOverrides = prefs.getStringSet(KEY_CATEGORIES, emptySet()).orEmpty().mapNotNull { entry ->
+            val category = AppCategory.entries.find { it.id == entry.substringAfter(':') }
+            category?.let { entry.substringBefore(':') to it }
+        }.toMap(),
         paletteId = prefs.getString(KEY_PALETTE_ID, DEFAULT_PALETTE_ID) ?: DEFAULT_PALETTE_ID,
         useGreyLighting = prefs.getBoolean(KEY_USE_GREY, false),
         roundedCorners = prefs.getBoolean(KEY_ROUNDED, true),
@@ -168,11 +175,17 @@ class KagamiPrefsStore(context: Context) {
         it.copy(scrollLongSessionThresholdMin = minutes.coerceIn(5, 120))
     }
 
+    fun setCategory(pkg: String, category: AppCategory?) = update {
+        it.copy(categoryOverrides = if (category == null) it.categoryOverrides - pkg
+            else it.categoryOverrides + (pkg to category))
+    }
+
     @Synchronized
     private fun update(transform: (KagamiSettings) -> KagamiSettings) {
         val next = transform(_settings.value)
         if (next == _settings.value) return
         prefs.edit()
+            .putStringSet(KEY_CATEGORIES, next.categoryOverrides.map { "${it.key}:${it.value.id}" }.toSet())
             .putString(KEY_PALETTE_ID, next.paletteId)
             .putBoolean(KEY_USE_GREY, next.useGreyLighting)
             .putBoolean(KEY_ROUNDED, next.roundedCorners)
@@ -219,6 +232,7 @@ class KagamiPrefsStore(context: Context) {
         const val CURRENT_NOISE_FILTER_VERSION = 3
         private const val MAX_HOME_NETWORK_ALIASES = 6
         private const val PREFS_NAME = "kagami_ui_prefs"
+        private const val KEY_CATEGORIES = "category_overrides"
         private const val KEY_PALETTE_ID = "palette_id"
         private const val KEY_USE_GREY = "use_grey_lighting"
         private const val KEY_ROUNDED = "rounded_corners"

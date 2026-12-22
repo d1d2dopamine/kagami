@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -220,6 +221,31 @@ private fun KagamiRootApp(
         )
     }
 
+    // A long open session gets fresh snapshots too. No timer when paused or onboarding.
+    LaunchedEffect(lifecycleOwner, showOnboarding) {
+        if (showOnboarding) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var previous: LocalDate? = null
+            var ticks = 0
+            while (true) {
+                val today = LocalDate.now()
+                if (today != previous) {
+                    profileViewModel.refreshDate(today)
+                    musicViewModel.refreshDate(today)
+                    if (previous != null) homeViewModel.refreshLocalState()
+                    previous = today
+                }
+                if (ticks == 4) {
+                    homeViewModel.refreshWhileVisible()
+                    if (activeTab == KagamiTab.SYSTEM) healthViewModel.refresh()
+                    ticks = 0
+                }
+                delay(15_000L)
+                ticks++
+            }
+        }
+    }
+
     // Refresh lightweight delta telemetry whenever the app resumes (on any tab) so Today,
     // Media, Profile and System always reflect fresh data without manual refresh taps.
     DisposableEffect(lifecycleOwner, showOnboarding) {
@@ -355,6 +381,7 @@ private fun KagamiRootApp(
                                 onSaveMoodTag = { e, a, f, tags, note ->
                                     homeViewModel.saveMoodTag(e, a, f, tags, note)
                                 },
+                                onSetCategory = app.prefsStore::setCategory,
                                 onInspectApp = { pkg, label ->
                                     homeViewModel.analyzeAppDeepDive(pkg, label)
                                 },

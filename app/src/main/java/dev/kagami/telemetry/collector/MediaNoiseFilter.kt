@@ -77,7 +77,7 @@ object MediaNoiseFilter {
 
     fun isMessengerPackage(pkgName: String?): Boolean {
         val pkg = pkgName?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        if (pkg.isEmpty()) return false
+        if (pkg.isEmpty() || BrowserCatalog.matches(pkg)) return false
         if (pkg in MESSENGER_PACKAGES) return true
         return MESSENGER_SUBSTRINGS.any { pkg.contains(it) }
     }
@@ -98,7 +98,8 @@ object MediaNoiseFilter {
         val lowerTitle = cleanTitle.lowercase(Locale.ROOT)
         val lowerArtist = cleanArtist.lowercase(Locale.ROOT)
 
-        // Explicit voice-note / call keywords anywhere in title or artist
+        // Browser media titles can contain a film name such as "Звонок".
+        if (BrowserCatalog.matches(pkgName)) return false
         if (VOICE_KEYWORDS.any { lowerTitle.contains(it) || lowerArtist.contains(it) }) {
             return true
         }

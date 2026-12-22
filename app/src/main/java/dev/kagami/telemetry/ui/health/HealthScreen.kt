@@ -233,6 +233,9 @@ fun HealthScreen(
                 )
             }
 
+            if (page == SettingsPage.SOURCES) item(key = "freshness") {
+                CollectionStatus(state, settings)
+            }
             if (page == SettingsPage.SOURCES) item(key = "options") {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 

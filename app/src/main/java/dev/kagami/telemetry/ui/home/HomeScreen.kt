@@ -93,6 +93,7 @@ fun HomeScreen(
     onSelectDate: (LocalDate) -> Unit,
     onOpenOnboarding: () -> Unit,
     onSaveMoodTag: (Int?, Int?, Int?, List<String>, String?) -> Unit,
+    onSetCategory: (String, AppCategory?) -> Unit,
     onInspectApp: (pkgName: String, label: String) -> AppDayDeepDive? = { _, _ -> null },
     onToggleScrollWatchlist: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -102,7 +103,7 @@ fun HomeScreen(
     val summary = state.daySummary
     val attention = summary?.attention
     var moodComposerOpen by remember { mutableStateOf(false) }
-    var inspectedApp by remember(state.selectedDate) { mutableStateOf<AppDayDeepDive?>(null) }
+    var inspectedApp by remember(state.selectedDate) { mutableStateOf<Pair<String, String>?>(null) }
     var showEnvironmentSheet by remember(state.selectedDate) { mutableStateOf(false) }
 
     var expanded by remember(state.selectedDate) { mutableStateOf(false) }
@@ -201,7 +202,7 @@ fun HomeScreen(
                         },
                         onSelectApp = { app ->
                             val label = app.label ?: app.pkgName.substringAfterLast('.')
-                            inspectedApp = onInspectApp(app.pkgName, label)
+                            inspectedApp = app.pkgName to label
                         }
                     )
                 }
@@ -380,11 +381,21 @@ fun HomeScreen(
         }
     }
 
-    inspectedApp?.let { deepDive ->
+    val inspection = androidx.compose.runtime.produceState<AppDayDeepDive?>(
+        null, inspectedApp, summary, state.dayScrollSummary, state.appCategories, state.categoryOverrides
+    ) {
+        val target = inspectedApp
+        value = if (target == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            onInspectApp(target.first, target.second)
+        }
+    }
+    inspection.value?.takeIf { it.pkgName == inspectedApp?.first }?.let { deepDive ->
         val appTraffic = state.dayNetworkTraffic?.apps?.firstOrNull { it.pkgName == deepDive.pkgName }
         val appNotifs = state.dayNotifications.byPackage[deepDive.pkgName]
         AppDeepDiveSheet(
             deepDive = deepDive,
+            manualCategory = state.categoryOverrides[deepDive.pkgName],
+            onCategory = { onSetCategory(deepDive.pkgName, it) },
             inWatchlist = deepDive.pkgName in state.scrollWatchlistPackages,
             onToggleWatchlist = { onToggleScrollWatchlist(deepDive.pkgName) },
             onDismiss = { inspectedApp = null },

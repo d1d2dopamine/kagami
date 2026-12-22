@@ -165,6 +165,15 @@ class MusicViewModel(
         likedOnlyFlow.value = false
     }
 
+    private var currentDay = LocalDate.now()
+
+    fun refreshDate(today: LocalDate) {
+        if (today != currentDay) {
+            if (endDayFlow.value == currentDay) endDayFlow.value = today
+            currentDay = today
+        }
+    }
+
     fun selectPeriodEnd(date: LocalDate) {
         endDayFlow.value = date
     }

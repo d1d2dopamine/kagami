@@ -110,4 +110,30 @@ class BraveMediaAndSyncTest {
         assertEquals("Sextape", synced[1].title)
         assertEquals("imported", synced[1].source)
     }
+
+    @Test
+    fun updateLogic_pickApkAssetPrefersCommitStampedApkAndParsesSha256() {
+        val oldAsset = dev.kagami.telemetry.update.UpdateAsset(
+            name = "kagami-android-35d2368.apk",
+            downloadUrl = "https://github.com/d1d2dopamine/kagami/releases/download/main-stable/kagami-android-35d2368.apk",
+            updatedAt = "2026-12-22T01:04:36Z"
+        )
+        val newAsset = dev.kagami.telemetry.update.UpdateAsset(
+            name = "kagami-android-f217dd8.apk",
+            downloadUrl = "https://github.com/d1d2dopamine/kagami/releases/download/main-stable/kagami-android-f217dd8.apk",
+            updatedAt = "2026-12-22T01:12:37Z"
+        )
+        val pickedBySha = dev.kagami.telemetry.update.UpdateLogic.pickApkAsset(
+            listOf(oldAsset, newAsset),
+            commitSha = "f217dd8f3ed6a4380a15980dcf3afe4e82385cad"
+        )
+        assertEquals("kagami-android-f217dd8.apk", pickedBySha?.name)
+
+        val pickedNewest = dev.kagami.telemetry.update.UpdateLogic.pickApkAsset(listOf(oldAsset, newAsset))
+        assertEquals("kagami-android-f217dd8.apk", pickedNewest?.name)
+
+        val validSha = "a".repeat(64)
+        assertEquals(validSha, dev.kagami.telemetry.update.UpdateLogic.parseSha256Digest("sha256:$validSha"))
+        assertNull(dev.kagami.telemetry.update.UpdateLogic.parseSha256Digest("sha256:short"))
+    }
 }

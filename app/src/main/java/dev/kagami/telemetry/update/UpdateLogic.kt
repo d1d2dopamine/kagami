@@ -6,7 +6,9 @@ data class UpdateAsset(
     val name: String,
     val downloadUrl: String,
     val apiUrl: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val expectedSha256: String? = null,
+    val updatedAt: String = ""
 )
 
 data class UpdateRelease(
@@ -16,7 +18,8 @@ data class UpdateRelease(
     val apkUrl: String,
     val apiAssetUrl: String,
     val sizeBytes: Long,
-    val isMainCommit: Boolean = false
+    val isMainCommit: Boolean = false,
+    val expectedSha256: String? = null
 )
 
 sealed class UpdateCheckOutcome {
@@ -83,9 +86,20 @@ object UpdateLogic {
         return false
     }
 
-    fun pickApkAsset(assets: List<UpdateAsset>): UpdateAsset? {
+    fun parseSha256Digest(rawDigest: String): String? {
+        val clean = rawDigest.trim().removePrefix("sha256:").removePrefix("SHA256:").lowercase(Locale.ROOT)
+        return if (clean.length == 64 && clean.all { it in '0'..'9' || it in 'a'..'f' }) clean else null
+    }
+
+    fun pickApkAsset(assets: List<UpdateAsset>, commitSha: String = ""): UpdateAsset? {
         val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-        return apks.firstOrNull { it.name.contains("kagami", ignoreCase = true) } ?: apks.firstOrNull()
+        if (apks.isEmpty()) return null
+        val shortSha = commitSha.trim().lowercase(Locale.ROOT).take(7)
+        if (shortSha.length == 7 && HEX_COMMIT_REGEX.matches(shortSha)) {
+            apks.firstOrNull { it.name.lowercase(Locale.ROOT).contains(shortSha) }?.let { return it }
+        }
+        val ordered = apks.sortedByDescending { it.updatedAt }
+        return ordered.firstOrNull { it.name.contains("kagami", ignoreCase = true) } ?: ordered.firstOrNull()
     }
 
     fun apkFileName(tag: String, url: String): String {

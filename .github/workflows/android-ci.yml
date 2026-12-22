@@ -103,6 +103,9 @@ jobs:
     needs: [build-and-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: kagami-publish-main-stable
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -111,21 +114,39 @@ jobs:
         with:
           fetch-depth: 10
 
+      - name: Guard against out-of-order publish overwriting main-stable backwards
+        id: tip_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main --depth=1
+          latest_main="$(git rev-parse origin/main)"
+          if [ "$latest_main" != "$GITHUB_SHA" ]; then
+            echo "Skipping main-stable publish: $GITHUB_SHA is behind current origin/main ($latest_main)."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download verified debug APK
+        if: steps.tip_check.outputs.is_latest == 'true'
         uses: actions/download-artifact@v4
         with:
           name: kagami-debug-apk
           path: artifacts
 
       - name: Assemble release asset and commit notes
+        if: steps.tip_check.outputs.is_latest == 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p out
           apk=$(find artifacts -name '*.apk' | head -n 1)
           test -n "$apk"
-          cp "$apk" out/kagami-android.apk
           short_sha="${GITHUB_SHA:0:7}"
+          asset_name="kagami-android-${short_sha}.apk"
+          cp "$apk" "out/$asset_name"
+          sha256sum "out/$asset_name" | awk '{print $1}' > out/sha256.txt
           {
             echo "commit: $GITHUB_SHA"
             echo ""
@@ -136,24 +157,32 @@ jobs:
           } > out/notes.md
           ls -lh out/
 
-      - name: Update rolling main-stable prerelease
+      - name: Update rolling main-stable prerelease atomically
+        if: steps.tip_check.outputs.is_latest == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           short_sha="${GITHUB_SHA:0:7}"
+          asset_name="kagami-android-${short_sha}.apk"
           git tag -f main-stable "$GITHUB_SHA"
           git push -f origin refs/tags/main-stable
           if gh release view main-stable >/dev/null 2>&1; then
+            # Upload commit-stamped APK FIRST so metadata never points to an old APK
+            gh release upload main-stable "out/$asset_name" --clobber
             gh release edit main-stable \
               --title "kagami main ($short_sha)" \
               --notes-file out/notes.md \
               --prerelease \
               --target "$GITHUB_SHA"
-            gh release upload main-stable out/kagami-android.apk --clobber
+            # Remove older APK assets after the new one is live
+            old_assets=$(gh release view main-stable --json assets --jq ".assets[].name | select(. != \"$asset_name\" and endswith(\".apk\"))")
+            for old_name in $old_assets; do
+              gh release delete-asset main-stable "$old_name" --yes || true
+            done
           else
-            gh release create main-stable out/kagami-android.apk \
+            gh release create main-stable "out/$asset_name" \
               --title "kagami main ($short_sha)" \
               --notes-file out/notes.md \
               --prerelease \

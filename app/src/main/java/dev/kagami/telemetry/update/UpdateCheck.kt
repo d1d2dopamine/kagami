@@ -63,8 +63,11 @@ class UpdateCheck(
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
+                useCaches = false
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("User-Agent", "kagami/$installedVersion")
             }
             val code = conn.responseCode
@@ -105,7 +108,8 @@ class UpdateCheck(
             apkUrl = asset.downloadUrl,
             apiAssetUrl = asset.apiUrl,
             sizeBytes = asset.sizeBytes,
-            isMainCommit = false
+            isMainCommit = false,
+            expectedSha256 = asset.expectedSha256
         )
     }
 
@@ -117,7 +121,7 @@ class UpdateCheck(
         val name = root.text("name").trim()
         val sha = UpdateLogic.extractCommitSha(root.text("target_commitish"), body, name)
         if (!UpdateLogic.isNewerCommit(installedCommit, sha)) return null
-        val asset = UpdateLogic.pickApkAsset(parseAssets(root)) ?: return null
+        val asset = UpdateLogic.pickApkAsset(parseAssets(root), commitSha = sha) ?: return null
         return UpdateRelease(
             version = "main · ${sha.take(7)}",
             tag = tag,
@@ -125,7 +129,8 @@ class UpdateCheck(
             apkUrl = asset.downloadUrl,
             apiAssetUrl = asset.apiUrl,
             sizeBytes = asset.sizeBytes,
-            isMainCommit = true
+            isMainCommit = true,
+            expectedSha256 = asset.expectedSha256
         )
     }
 
@@ -141,7 +146,9 @@ class UpdateCheck(
                 name = item.text("name"),
                 downloadUrl = dlUrl,
                 apiUrl = apiUrl,
-                sizeBytes = item.number("size")
+                sizeBytes = item.number("size"),
+                expectedSha256 = UpdateLogic.parseSha256Digest(item.text("digest")),
+                updatedAt = item.text("updated_at")
             )
         }
         return list

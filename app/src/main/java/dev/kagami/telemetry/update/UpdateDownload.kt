@@ -13,6 +13,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * Fetches the APK from a GitHub Release into `cacheDir/updates/` and hands it to Android's
@@ -33,12 +34,18 @@ class UpdateDownload(private val context: Context) {
         val partial = File(dir, "$name.part")
         var conn: HttpURLConnection? = null
         try {
-            conn = openFollowingRedirects(release.apkUrl) ?: return@withContext null
+            // Prefer the immutable GitHub asset API URL (unique per asset ID) to prevent
+            // rolling-tag CDN/proxy cache hits; fall back to browser_download_url if needed.
+            val primaryUrl = release.apiAssetUrl.takeIf { it.startsWith("https://") } ?: release.apkUrl
+            conn = openFollowingRedirects(primaryUrl)
+                ?: if (primaryUrl != release.apkUrl) openFollowingRedirects(release.apkUrl) else null
+            if (conn == null) return@withContext null
 
             val declared = conn.contentLengthLong
             val total = if (declared > 0L) declared else release.sizeBytes
             if (total > MAX_APK_BYTES) return@withContext null
 
+            val digest = MessageDigest.getInstance("SHA-256")
             var read = 0L
             var shown = -1
             onProgress(0)
@@ -50,6 +57,7 @@ class UpdateDownload(private val context: Context) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
                         read += count
                         if (read > MAX_APK_BYTES) return@withContext null
                         val pct = if (total > 0L) ((read * 100L) / total).toInt().coerceIn(0, 99) else 0
@@ -64,7 +72,24 @@ class UpdateDownload(private val context: Context) {
 
             if (read <= 0L) return@withContext null
             if (total > 0L && read < total) return@withContext null
+            val expectedSha = release.expectedSha256
+            if (!expectedSha.isNullOrBlank()) {
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    partial.delete()
+                    return@withContext null
+                }
+            }
             if (!partial.renameTo(target)) return@withContext null
+            // Sanity-check the APK package name before handing to Android's installer
+            @Suppress("DEPRECATION")
+            val archiveInfo = runCatching {
+                context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+            }.getOrNull()
+            if (archiveInfo != null && archiveInfo.packageName != context.packageName) {
+                target.delete()
+                return@withContext null
+            }
             onProgress(100)
             target
         } catch (cancelled: CancellationException) {
@@ -91,8 +116,11 @@ class UpdateDownload(private val context: Context) {
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
+                useCaches = false
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Pragma", "no-cache")
                 setRequestProperty("User-Agent", "kagami")
             }
             val code = conn.responseCode

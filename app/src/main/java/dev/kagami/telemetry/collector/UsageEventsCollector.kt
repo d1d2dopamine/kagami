@@ -237,10 +237,32 @@ class UsageEventsCollector(
             if (pkgName.isNullOrBlank()) return true
             val p = pkgName.lowercase()
             if (p == "android" || p == "com.android.systemui" || p == "dev.kagami.telemetry") return true
-            if (p.contains("launcher") || p.contains("permissioncontroller") || p.contains("packageinstaller")) return true
-            if (p == "com.miui.home" || p == "com.sec.android.app.launcher" || p == "com.huawei.android.launcher") return true
-            if (p == "com.oppo.launcher" || p == "com.oneplus.launcher" || p == "com.bbk.launcher2") return true
+            if (p.contains("launcher") ||
+                p.contains("permissioncontroller") ||
+                p.contains("packageinstaller") ||
+                p.contains("safecenter") ||
+                p.contains("securitypermission")
+            ) return true
+            if (p in OEM_SYSTEM_OVERLAY_PACKAGES) return true
             return false
         }
+
+        private val OEM_SYSTEM_OVERLAY_PACKAGES: Set<String> = setOf(
+            "com.miui.home",
+            "com.miui.securitycenter",
+            "com.sec.android.app.launcher",
+            "com.samsung.android.lool",
+            "com.huawei.android.launcher",
+            "com.oppo.launcher",
+            "com.oppo.safe",
+            "com.oplus.safecenter",
+            "com.coloros.safecenter",
+            "com.oplus.apprecover",
+            "com.oplus.exsystemservice",
+            "com.oplus.gesture",
+            "com.oplus.screenshot",
+            "com.oneplus.launcher",
+            "com.bbk.launcher2"
+        )
     }
 }

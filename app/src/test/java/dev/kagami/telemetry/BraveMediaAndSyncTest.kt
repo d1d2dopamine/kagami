@@ -136,4 +136,40 @@ class BraveMediaAndSyncTest {
         assertEquals(validSha, dev.kagami.telemetry.update.UpdateLogic.parseSha256Digest("sha256:$validSha"))
         assertNull(dev.kagami.telemetry.update.UpdateLogic.parseSha256Digest("sha256:short"))
     }
+
+    @Test
+    fun systemNoiseFilter_excludesOplusSafecenterAndAppLockOverlays() {
+        assertTrue(dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage("com.oplus.safecenter"))
+        assertTrue(dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage("com.coloros.safecenter"))
+        assertTrue(dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage("com.oplus.securitypermission"))
+        assertTrue(dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage("com.miui.securitycenter"))
+        assertTrue(!dev.kagami.telemetry.collector.UsageEventsCollector.isSystemNoisePackage("com.brave.browser"))
+    }
+
+    @Test
+    fun homePresenceAnalyzer_recognizesDualBandAndMigratedWifiAliasesAsHome() {
+        val snapOld = dev.kagami.telemetry.collector.DeviceSnapshotMeta(
+            batteryPct = 50, chargeState = "none", tempDeciC = 280, ringerMode = "normal",
+            powerSave = false, brightness = 4000, networkType = "wifi", vpnActive = true,
+            bssidHash = "8ae042a96da26f54", audioOutput = "speaker"
+        )
+        val snapNew = snapOld.copy(bssidHash = "fe175ed2fd5ebfe0", vpnActive = false)
+        dev.kagami.telemetry.collector.HomePresenceAnalyzer.setAdditionalHomeHashes(
+            setOf("8ae042a96da26f54", "fe175ed2fd5ebfe0")
+        )
+        try {
+            val summary = dev.kagami.telemetry.collector.HomePresenceAnalyzer.analyze(
+                snapshots = listOf(1_000_000L to snapOld, 2_000_000L to snapNew),
+                homeNetworkHash = "fe175ed2fd5ebfe0",
+                steps = 120
+            )
+            assertEquals(dev.kagami.telemetry.collector.PresenceState.HOME, summary?.currentState)
+            assertEquals(2, summary?.homeSnapshots)
+            assertEquals(0, summary?.awaySnapshots)
+            assertEquals(0L, summary?.estimatedAwayMs)
+            assertTrue(summary?.stayedHomeAllDay == true)
+        } finally {
+            dev.kagami.telemetry.collector.HomePresenceAnalyzer.setAdditionalHomeHashes(emptySet())
+        }
+    }
 }

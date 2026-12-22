@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import dev.kagami.telemetry.bridge.VespianBridgeClient
+import dev.kagami.telemetry.collector.SummaryAggregator
 import dev.kagami.telemetry.collector.TelemetrySyncCoordinator
 import dev.kagami.telemetry.data.archive.ColdArchiver
 import dev.kagami.telemetry.data.db.EventKind
@@ -181,6 +182,10 @@ class KagamiApplication : Application() {
                     if (earliest != null && earliest > 0L) {
                         prefsStore.markMediaTrackingVerified(earliest)
                     }
+                }
+                if (settings.noiseFilterVersion < KagamiPrefsStore.CURRENT_NOISE_FILTER_VERSION) {
+                    SummaryAggregator(database).rebuildAllDaysFromEvents()
+                    prefsStore.markNoiseFilterVersion(KagamiPrefsStore.CURRENT_NOISE_FILTER_VERSION)
                 }
             }
         }

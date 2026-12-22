@@ -142,10 +142,10 @@ class LanSyncClient(
             TelemetryRepository(context.applicationContext, database)
         ).readCurrentWifiState()
         if (!onWifi) return false
-        val savedHomeHash = prefsStore?.settings?.value?.homeNetworkHash
-        if (!savedHomeHash.isNullOrBlank()) {
+        val savedHomeHashes = prefsStore?.settings?.value?.allHomeNetworkHashes.orEmpty()
+        if (savedHomeHashes.isNotEmpty()) {
             // If BSSID/link fingerprint is readable, require home Wi-Fi match so we never probe away LANs
-            if (!currentHash.isNullOrBlank() && currentHash != savedHomeHash) {
+            if (!currentHash.isNullOrBlank() && currentHash !in savedHomeHashes) {
                 return false
             }
         }
@@ -535,6 +535,22 @@ class LanSyncClient(
             totalPushed += batchEvents.size
             batches++
             if (batchEvents.size < BATCH_SIZE) break
+        }
+
+        // Cryptographic proof we are on the home LAN: reaching our pinned-TLS paired home PC
+        // lets us automatically learn the current physical Wi-Fi hash (e.g. after v0.18 VPN fix
+        // or 2.4/5 GHz band switch) so HomePresenceAnalyzer never shows false "вне дома".
+        prefsStore?.let { ps ->
+            runCatching {
+                val (onWifi, currentHash) = DeviceSnapshotCollector(
+                    context.applicationContext,
+                    TelemetryRepository(context.applicationContext, database)
+                ).readCurrentWifiState()
+                val existing = ps.settings.value.allHomeNetworkHashes
+                if (onWifi && !currentHash.isNullOrBlank() && existing.isNotEmpty() && currentHash !in existing) {
+                    ps.addHomeNetworkAlias(currentHash)
+                }
+            }
         }
 
         // Pull fresh PC activity intervals from hitaru over the same pinned-TLS LAN link

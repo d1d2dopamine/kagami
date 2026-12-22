@@ -70,14 +70,13 @@ class GeoLocationCollector(
             }
 
             val zones = zoneStore.zones.value
-            val homeHash = settings.homeNetworkHash
-            val currentWifiHash = if (!homeHash.isNullOrBlank()) {
-                val snap = runCatching { DeviceSnapshotCollector(appContext, repository).captureSnapshot() }.getOrNull()
-                if (snap?.networkType == "wifi") snap.bssidHash else null
-            } else null
+            val homeHashes = settings.allHomeNetworkHashes
+            val (onWifi, currentWifiHash) = runCatching {
+                DeviceSnapshotCollector(appContext, repository).readCurrentWifiState()
+            }.getOrDefault(false to null)
 
-            // Primary battery rule: while on remembered home Wi-Fi, GPS is 100% OFF!
-            if (!homeHash.isNullOrBlank() && currentWifiHash == homeHash) {
+            // Primary battery rule: while on any remembered home Wi-Fi alias, GPS is 100% OFF!
+            if (onWifi && !currentWifiHash.isNullOrBlank() && currentWifiHash in homeHashes) {
                 val update = GeoStateMachine.onHomeWifiTick(
                     state = currentState,
                     zones = zones,
@@ -114,6 +113,13 @@ class GeoLocationCollector(
                 zones = zones,
                 stepDeltaSinceLastTick = stepDelta
             )
+            // Self-heal dual-band / post-permission home Wi-Fi hash: if GPS confirms we are
+            // physically inside the user's `home` zone while connected to Wi-Fi, learn its hash.
+            val insideHomeByGps = update.nextState.currentZoneCategory == GeoCategory.HOME.id ||
+                update.nextState.currentZoneId == ZONE_ID_HOME
+            if (insideHomeByGps && onWifi && !currentWifiHash.isNullOrBlank() && currentWifiHash !in homeHashes) {
+                prefsStore.addHomeNetworkAlias(currentWifiHash)
+            }
             persistUpdate(update, nowMs, "ok")
             val status = toLiveStatus(
                 update.nextState,

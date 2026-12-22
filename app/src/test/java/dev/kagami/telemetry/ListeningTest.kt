@@ -17,6 +17,27 @@ class ListeningTest {
     private val song = MediaTrackKey("player", "Artist", "Song", null, 240_000L)
     private val acc = MediaSessionAccumulator()
 
+    @Test fun checkpointsKeepOneStartAndCompletionAcrossViews() {
+        fun part(end: Long, ms: Long, continuation: Boolean) = event("Song", end, ms).copy(
+            metaJson = MediaSessionAccumulator.encodeMeta(MediaSessionMeta("Artist", "Song",
+                trackDurMs = 100_000L, isCheckpoint = continuation)))
+        val rows = listOf(part(50000, 50000, false), part(100000, 50000, true), part(200000, 100000, false))
+        val exported = MediaTrackExporter.aggregateTracks(rows, players).single()
+        val ui = MediaTrackExporter.aggregatePlayedTracksForUi(rows.map {
+            MediaSessionEventRow(it.tsMs, "player", "Player", it.valInt, it.metaJson)
+        }).single()
+        val library = listeningLibrary(rows, emptyList(), players, 0, midnight, midnight + 86400000L, ZoneOffset.UTC)
+        assertEquals(2, library.tracks.single().starts)
+        assertEquals(2, exported.playCount)
+        assertEquals(2, ui.playCount)
+        assertEquals(2, ui.maxConsecutivePlays)
+        assertEquals(2, ui.completedCount)
+        assertEquals(2, exported.completedCount)
+        assertEquals(200000L, ui.totalPlayedMs)
+        assertEquals(100, ui.avgCompletionPct)
+        assertEquals(0, MediaTrackExporter.aggregateTracks(listOf(rows[1]), players).single().playCount)
+    }
+
     @Test fun seekAndBriefPauseAreNotRepeats() {
         fun play(t: Long, pos: Long) =
             acc.onPlaybackUpdate("player", true, false, song, "wired", t, pos)

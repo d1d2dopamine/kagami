@@ -82,6 +82,37 @@ object MediaTrackExporter {
         val normTitle: String
     )
 
+    // A checkpoint adds time to an existing play. Replace that play's completion
+    // sample instead of counting each saved chunk as a separate start.
+    private data class PlayProgress(
+        val key: TrackKey,
+        val elapsed: Long,
+        val duration: Long?,
+        val streak: Int
+    ) {
+        val completed = duration != null && elapsed >= (duration * COMPLETION_RATIO_THRESHOLD).toLong()
+        val pct = duration?.let { (elapsed.toDouble() / it * 100).roundToInt().coerceIn(0, 100) }
+    }
+
+    private class PlayerHistory {
+        private val last = mutableMapOf<String, PlayProgress>()
+
+        fun advance(key: TrackKey, ms: Long, duration: Long?, continuation: Boolean, totals: TrackAccum?): PlayProgress {
+            val previous = last[key.pkgName]?.takeIf { it.key == key }
+            val partial = previous?.takeIf { continuation }
+            if (partial != null && totals != null) {
+                if (partial.completed) totals.completedCount--
+                partial.pct?.let {
+                    totals.completionPctSum -= it
+                    totals.completionPctSamples--
+                }
+            }
+            val starts = if (continuation) 0 else 1
+            return PlayProgress(key, (partial?.elapsed ?: 0L) + ms, duration ?: partial?.duration,
+                (previous?.streak ?: 0) + starts).also { last[key.pkgName] = it }
+        }
+    }
+
     private data class TrackAccum(
         val pkgName: String,
         var appLabel: String?,
@@ -108,8 +139,7 @@ object MediaTrackExporter {
     ): List<ExportMediaTrackDto> {
         val accMap = LinkedHashMap<TrackKey, TrackAccum>()
         // Chronological streak tracking per player package
-        val lastPlayedKeyByPkg = HashMap<String, TrackKey>()
-        val currentStreakByPkg = HashMap<String, Int>()
+        val history = PlayerHistory()
 
         val ordered = events
             .asSequence()
@@ -145,20 +175,14 @@ object MediaTrackExporter {
                 val playedMs = (ev.valInt ?: 0L).coerceAtLeast(0L)
                 if (playedMs <= 0L) continue
 
-                val prevKey = lastPlayedKeyByPkg[pkgName]
-                val nextStreak = if (prevKey == key) (currentStreakByPkg[pkgName] ?: 0) + 1 else 1
-                lastPlayedKeyByPkg[pkgName] = key
-                currentStreakByPkg[pkgName] = nextStreak
-
-                val durMs = meta.trackDurMs?.takeIf { it > 0L }
-                val completed = if (durMs != null) {
-                    playedMs >= (durMs * COMPLETION_RATIO_THRESHOLD).toLong()
-                } else {
-                    false
-                }
-                val pct = durMs?.let { ((playedMs.toDouble() / it.toDouble()) * 100.0).roundToInt().coerceIn(0, 100) }
-
                 val existing = accMap[key]
+                val continuation = meta.isCheckpoint == true
+                val starts = if (continuation) 0 else 1
+                val progress = history.advance(key, playedMs, meta.trackDurMs?.takeIf { it > 0L }, continuation, existing)
+                val nextStreak = progress.streak
+                val durMs = progress.duration
+                val completed = progress.completed
+                val pct = progress.pct
                 if (existing == null) {
                     accMap[key] = TrackAccum(
                         pkgName = pkgName,
@@ -169,7 +193,7 @@ object MediaTrackExporter {
                         isPlayed = true,
                         contentKind = contentKind,
                         liked = effectiveLiked,
-                        playCount = 1,
+                        playCount = starts,
                         maxConsecutivePlays = nextStreak,
                         completedCount = if (completed) 1 else 0,
                         totalPlayedMs = playedMs,
@@ -189,7 +213,7 @@ object MediaTrackExporter {
                         if (ev.tsMs < existing.firstPlayedMs) existing.firstPlayedMs = ev.tsMs
                         if (ev.tsMs >= existing.lastPlayedMs) existing.lastPlayedMs = ev.tsMs
                     }
-                    existing.playCount += 1
+                    existing.playCount += starts
                     if (effectiveLiked) existing.liked = true
                     if (contentKind == MediaContentKind.VIDEO) existing.contentKind = MediaContentKind.VIDEO
                     existing.maxConsecutivePlays = maxOf(existing.maxConsecutivePlays, nextStreak)
@@ -276,8 +300,7 @@ object MediaTrackExporter {
         if (rows.isEmpty()) return emptyList()
         val ordered = rows.sortedBy { it.tsMs }
         val accMap = LinkedHashMap<TrackKey, TrackAccum>()
-        val lastPlayedKeyByPkg = HashMap<String, TrackKey>()
-        val currentStreakByPkg = HashMap<String, Int>()
+        val history = PlayerHistory()
 
         for (row in ordered) {
             val playedMs = (row.valInt ?: 0L).coerceAtLeast(0L)
@@ -304,20 +327,14 @@ object MediaTrackExporter {
                 normTitle = title.lowercase(Locale.ROOT)
             )
 
-            val prevKey = lastPlayedKeyByPkg[pkgName]
-            val nextStreak = if (prevKey == key) (currentStreakByPkg[pkgName] ?: 0) + 1 else 1
-            lastPlayedKeyByPkg[pkgName] = key
-            currentStreakByPkg[pkgName] = nextStreak
-
-            val durMs = meta?.trackDurMs?.takeIf { it > 0L }
-            val completed = if (durMs != null) {
-                playedMs >= (durMs * COMPLETION_RATIO_THRESHOLD).toLong()
-            } else {
-                false
-            }
-            val pct = durMs?.let { ((playedMs.toDouble() / it.toDouble()) * 100.0).roundToInt().coerceIn(0, 100) }
-
             val existing = accMap[key]
+            val continuation = meta?.isCheckpoint == true
+            val starts = if (continuation) 0 else 1
+            val progress = history.advance(key, playedMs, meta?.trackDurMs?.takeIf { it > 0L }, continuation, existing)
+            val nextStreak = progress.streak
+            val durMs = progress.duration
+            val completed = progress.completed
+            val pct = progress.pct
             if (existing == null) {
                 accMap[key] = TrackAccum(
                     pkgName = pkgName,
@@ -328,7 +345,7 @@ object MediaTrackExporter {
                     isPlayed = true,
                     contentKind = contentKind,
                     liked = effectiveLiked,
-                    playCount = 1,
+                    playCount = starts,
                     maxConsecutivePlays = nextStreak,
                     completedCount = if (completed) 1 else 0,
                     totalPlayedMs = playedMs,
@@ -339,7 +356,7 @@ object MediaTrackExporter {
                     lastPlayedMs = row.tsMs
                 )
             } else {
-                existing.playCount += 1
+                existing.playCount += starts
                 if (effectiveLiked) existing.liked = true
                 if (contentKind == MediaContentKind.VIDEO) existing.contentKind = MediaContentKind.VIDEO
                 existing.maxConsecutivePlays = maxOf(existing.maxConsecutivePlays, nextStreak)

@@ -39,6 +39,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -98,10 +100,10 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private enum class KagamiTab(val label: String, val glyph: KagamiGlyph) {
-    TODAY("главная", KagamiGlyph.HOME),
-    MEDIA("медиа", KagamiGlyph.MEDIA),
-    PROFILE("профиль", KagamiGlyph.PERSON),
-    SYSTEM("система", KagamiGlyph.SLIDERS)
+    TODAY("Главная", KagamiGlyph.HOME),
+    MEDIA("Медиа", KagamiGlyph.MEDIA),
+    PROFILE("Профиль", KagamiGlyph.PERSON),
+    SYSTEM("Настройки", KagamiGlyph.SLIDERS)
 }
 
 class MainActivity : ComponentActivity() {
@@ -669,12 +671,6 @@ private fun resolveDisplayName(context: Context, uri: Uri): String? {
     }.getOrNull() ?: uri.lastPathSegment
 }
 
-/**
- * Seamless edge-to-edge bottom bar matching Lane:
- * - Zero floating box, zero background fill, zero pill behind icons, zero indicator dash.
- * - Pure background continuity directly into the app surface.
- * - Inactive icons are hollow neutral outlines; active icon fills solid pure white with a gentle scale pop.
- */
 @Composable
 private fun KagamiBottomBar(
     activeTab: KagamiTab,
@@ -688,44 +684,31 @@ private fun KagamiBottomBar(
             .background(colors.background)
             .navigationBarsPadding()
             .selectableGroup()
-            .height(56.dp)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+            .padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         KagamiTab.entries.forEach { tab ->
             val selected = tab == activeTab
-            val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.12f else 1.0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "dock-icon-${tab.name}"
-            )
-            Box(
+            val tint = if (selected) colors.accent else colors.muted
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .heightIn(min = 54.dp)
                     .selectable(
                         selected = selected,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
                         role = Role.Tab,
                         onClick = { onSelect(tab) }
-                    )
-                    .semantics { contentDescription = tab.label },
-                contentAlignment = Alignment.Center
+                    ),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                KagamiGlyphIcon(
-                    glyph = tab.glyph,
-                    color = if (selected) colors.ink else colors.ink.copy(alpha = 0.44f),
-                    size = 26.dp,
-                    filled = selected,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    }
+                KagamiGlyphIcon(tab.glyph, tint, size = 23.dp, filled = selected)
+                Text(
+                    text = tab.label,
+                    color = tint,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
         }

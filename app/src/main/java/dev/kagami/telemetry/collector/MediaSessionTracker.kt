@@ -25,9 +25,9 @@ data class MediaSessionMeta(
     @SerialName("vol_step") val volumeStep: Int? = null,
     @SerialName("vol_max") val volumeMax: Int? = null,
     @SerialName("content_type") val contentType: String? = null,
-    // True for mid-session periodic/foreground checkpoints so ListeningLibrary adds
-    // elapsed duration without inflating play/start counts.
-    @SerialName("checkpoint") val isCheckpoint: Boolean = false,
+    // Set to true only for mid-session periodic/foreground checkpoints so ListeningLibrary adds
+    // elapsed duration without inflating play/start counts (omitted from JSON when null/false).
+    @SerialName("checkpoint") val isCheckpoint: Boolean? = null,
     // Empty for contiguous sessions and legacy events.
     @SerialName("intervals") val intervals: List<PlayedInterval> = emptyList()
 )
@@ -424,7 +424,7 @@ class MediaSessionAccumulator(
 
         val emitted = ArrayList<CompletedMediaSession>()
 
-        if (canSplitMusicLoops && trackDur != null && total >= trackDur) {
+        if (canSplitMusicLoops && total >= trackDur!!) {
             var remaining = total.coerceAtMost(MAX_SINGLE_SESSION_MS)
             val loopCount = (remaining / trackDur).toInt().coerceAtMost(MAX_SPLIT_LOOPS)
             val baseStartMs = effectiveEndMs - remaining
@@ -637,7 +637,7 @@ class MediaSessionAccumulator(
                 volumeStep = state.lastVolumeStep,
                 volumeMax = state.lastVolumeMax,
                 contentType = contentKind.id,
-                isCheckpoint = isCheckpoint,
+                isCheckpoint = if (isCheckpoint) true else null,
                 intervals = intervals.takeIf { it.size > 1 }.orEmpty()
             )
         )

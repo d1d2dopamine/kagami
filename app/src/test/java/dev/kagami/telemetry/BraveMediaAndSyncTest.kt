@@ -189,13 +189,13 @@ class BraveMediaAndSyncTest {
         val loop1 = acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0 + 135_000L, playbackPositionMs = 0L)
         assertEquals(1, loop1.size)
         assertEquals(135_000L, loop1.first().playedMs)
-        assertEquals(false, loop1.first().meta.isCheckpoint)
+        assertTrue(loop1.first().meta.isCheckpoint != true)
 
         // Second loop -> checkpoint mid-song when user opens Kagami (45s into loop #2)
         val midCheckpoint = acc.checkpointActiveSessions(t0 + 180_000L)
         assertEquals(1, midCheckpoint.size)
         assertEquals(45_000L, midCheckpoint.first().playedMs)
-        assertEquals(false, midCheckpoint.first().meta.isCheckpoint)
+        assertTrue(midCheckpoint.first().meta.isCheckpoint != true)
 
         // Remainder of loop #2 (90s) finishes -> emitted with isCheckpoint=true so loop #2 isn't counted twice
         val loop2Tail = acc.onPlaybackUpdate("com.skiy.lane", false, true, track, "bluetooth", t0 + 270_000L, playbackPositionMs = 135_000L)
@@ -245,7 +245,7 @@ class BraveMediaAndSyncTest {
         assertEquals(6, chunks.size) // 5 full 140s loops + 25s active partial
         assertEquals(725_000L, chunks.sumOf { it.playedMs })
         assertEquals(6, chunks.map { it.endTsMs }.toSet().size)
-        assertTrue(chunks.all { !it.meta.isCheckpoint })
+        assertTrue(chunks.all { it.meta.isCheckpoint != true })
     }
 
     @Test

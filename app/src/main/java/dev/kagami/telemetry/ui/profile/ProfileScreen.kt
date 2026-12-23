@@ -152,7 +152,7 @@ fun ProfileScreen(
                     } else NA_LABEL
                     val freqText = if (mus != null && mus.activeMusicDays > 0) {
                         val avg = mus.avgPerMusicDayMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL
-                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)}, ~$avg в день"
+                        "${TelemetryFormatters.formatDaysRu(mus.activeMusicDays)} · $avg в день"
                     } else NA_LABEL
                     val peakText = mus?.peakHour?.let {
                         String.format(Locale.US, "%02d:00", it)
@@ -178,68 +178,38 @@ fun ProfileScreen(
                         "${mus.uniqueTracks} треков, ${mus.likedCount} любимых"
                     } else NA_LABEL
 
-                    KagamiKeyValueRow("всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
+                    KagamiKeyValueRow("Всего", totalText, valueColor = if (totalText != NA_LABEL) colors.accent else colors.faint)
                     KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("частота", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiKeyValueRow("Дни с музыкой", freqText, valueColor = if (freqText != NA_LABEL) colors.ink else colors.faint)
                     KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("громкость", volumeText, valueColor = if (volumeText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiKeyValueRow("Громкость", volumeText, valueColor = if (volumeText != NA_LABEL) colors.ink else colors.faint)
                     if (volumeSplitText != null) {
                         KagamiListDivider(verticalPadding = 0.dp)
-                        KagamiKeyValueRow("вывод звука", volumeSplitText, valueColor = colors.muted)
+                        KagamiKeyValueRow("Устройства", volumeSplitText, valueColor = colors.muted)
                     }
                     if (volumeDayNightText != null) {
                         KagamiListDivider(verticalPadding = 0.dp)
-                        KagamiKeyValueRow("днём и ночью", volumeDayNightText, valueColor = colors.muted)
+                        KagamiKeyValueRow("Днём и ночью", volumeDayNightText, valueColor = colors.muted)
                     }
                     KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("пик музыки", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiKeyValueRow("Пик прослушиваний", peakText, valueColor = if (peakText != NA_LABEL) colors.ink else colors.faint)
                     KagamiListDivider(verticalPadding = 0.dp)
-                    KagamiKeyValueRow("каталог", catalogText, valueColor = if (catalogText != NA_LABEL) colors.ink else colors.faint)
+                    KagamiKeyValueRow("Каталог", catalogText, valueColor = if (catalogText != NA_LABEL) colors.ink else colors.faint)
 
                     val topArtists = mus?.topArtists.orEmpty().take(5)
                     if (topArtists.isNotEmpty()) {
                         Spacer(Modifier.height(KagamiSpace.sm))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            topArtists.forEachIndexed { idx, artist ->
-                                val lead = artist.tracks.maxByOrNull { it.totalMs }
-                                val chipShape = kagamiCompactShape()
-                                Row(
-                                    modifier = Modifier
-                                        .clip(chipShape)
-                                        .background(if (idx == 0) colors.panelRaised else colors.background)
-                                        .clickable(onClick = onOpenMusic)
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    TrackCoverArt(
-                                        artist = lead?.artist ?: artist.name,
-                                        title = lead?.title,
-                                        packageName = lead?.packageName,
-                                        size = 20.dp
-                                    )
-                                    Text(
-                                        text = artist.name.lowercase(Locale.getDefault()),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = TelemetryFormatters.formatDurationCompact(artist.totalMs),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = PlexMonoFamily,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = if (idx == 0) colors.accent else colors.muted,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                        Text("Чаще всего слушаешь", color = colors.muted, style = MaterialTheme.typography.bodyMedium)
+                        topArtists.forEach { artist ->
+                            val lead = artist.tracks.maxByOrNull { it.totalMs }
+                            Row(
+                                Modifier.fillMaxWidth().clickable(onClick = onOpenMusic).padding(vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                TrackCoverArt(lead?.artist ?: artist.name, lead?.title, lead?.packageName, size = 36.dp)
+                                Text(artist.name, Modifier.weight(1f), color = colors.ink, style = MaterialTheme.typography.bodyLarge)
+                                Text(TelemetryFormatters.formatDuration(artist.totalMs), color = colors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }

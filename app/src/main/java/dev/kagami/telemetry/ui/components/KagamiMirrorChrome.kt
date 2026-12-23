@@ -254,7 +254,7 @@ fun DualScreenSplitCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "пк и телефон",
+                text = "ПК и телефон",
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.ink,
                 maxLines = 1,

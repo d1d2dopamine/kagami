@@ -141,7 +141,7 @@ fun HomeScreen(
                     Row(Modifier.weight(1f).heightIn(min=44.dp).clickable { picker=!picker },
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(if(state.isToday)"Мой день" else state.selectedDate.format(dayFormat),style=MaterialTheme.typography.headlineSmall,color=colors.ink)
-                        KagamiGlyphIcon(if(picker)KagamiGlyph.CLOSE else KagamiGlyph.CHEVRON_DOWN,colors.muted)
+                        KagamiGlyphIcon(if(picker)KagamiGlyph.CHEVRON_UP else KagamiGlyph.CHEVRON_DOWN,colors.muted)
                     }
                     if(state.isToday && !recordingMode && (geoTrackingEnabled || settings.homeNetworkHash!=null)){
                         val last=summary?.daySnapshots?.lastOrNull()
@@ -149,8 +149,8 @@ fun HomeScreen(
                         val wifi=last!=null && now-last.first in 0L..900000L &&
                             dev.kagami.telemetry.collector.HomePresenceAnalyzer.classifySnapshot(last.second,settings.allHomeNetworkHashes)==dev.kagami.telemetry.collector.PresenceState.HOME
                         val label=currentPlace(if(geoTrackingEnabled)state.geoLiveStatus else dev.kagami.telemetry.geo.GeoLiveStatus(),wifi,now)
-                        Row(Modifier.weight(.85f,false).heightIn(min=44.dp).clickable(enabled=geoTrackingEnabled){showGeoMapSheet=true},
-                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        Row(Modifier.weight(.85f).heightIn(min=44.dp).clickable(enabled=geoTrackingEnabled){showGeoMapSheet=true},
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp, Alignment.End)){
                             KagamiGlyphIcon(if(label=="Дома")KagamiGlyph.HOME else KagamiGlyph.LOCATION,colors.accent)
                             Text(label?:"Место неизвестно",color=colors.ink,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
                         }
@@ -313,7 +313,7 @@ fun HomeScreen(
                                 softWrap = false
                             )
                             KagamiGlyphIcon(
-                                glyph = if (moodComposerOpen) KagamiGlyph.CHEVRON_DOWN else KagamiGlyph.PLUS,
+                                glyph = if (moodComposerOpen) KagamiGlyph.CHEVRON_UP else KagamiGlyph.PLUS,
                                 color = colors.accent,
                                 size = 16.dp
                             )
@@ -528,7 +528,7 @@ private fun AppsUsageSection(
                     selectedCategory = null
                 }, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (showAll) "Свернуть" else "Все " + apps.size, color = colors.accent)
-                    KagamiGlyphIcon(if (showAll) KagamiGlyph.CLOSE else KagamiGlyph.CHEVRON_DOWN, colors.accent)
+                    KagamiGlyphIcon(if (showAll) KagamiGlyph.CHEVRON_UP else KagamiGlyph.CHEVRON_DOWN, colors.accent)
                 }
             }
         }

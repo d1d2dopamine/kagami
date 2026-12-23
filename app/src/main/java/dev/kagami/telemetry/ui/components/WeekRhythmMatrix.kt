@@ -111,7 +111,7 @@ fun WeekRhythmMatrix(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "ритм недели",
+                    text = "Ритм недели",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.ink,
                     maxLines = 1,
@@ -252,7 +252,7 @@ fun WeekRhythmMatrix(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "открыть",
+                        text = "Открыть",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = colors.ink,
                         maxLines = 1,

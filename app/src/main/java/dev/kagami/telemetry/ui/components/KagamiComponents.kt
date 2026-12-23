@@ -484,7 +484,6 @@ fun KagamiSectionHeader(
 
 @Composable
 fun KagamiSettingsJumpRow(
-    glyph: KagamiGlyph,
     title: String,
     subtitle: String? = null,
     value: String? = null,
@@ -507,12 +506,7 @@ fun KagamiSettingsJumpRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KagamiSpace.md)
         ) {
-            KagamiGlyphIcon(
-                glyph = glyph,
-                color = colors.ink,
-                size = 19.dp
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,

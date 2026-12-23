@@ -79,14 +79,14 @@ import dev.kagami.telemetry.ui.theme.kagamiCompactShape
 import dev.kagami.telemetry.update.UpdateLogic
 import java.util.Locale
 
-private enum class SettingsPage(val title: String, val hint: String, val icon: KagamiGlyph) {
-    THEME("Внешний вид", "Цвета и форма элементов", KagamiGlyph.PALETTE),
-    SOURCES("Сбор данных", "Медиа, уведомления, сон и состояние", KagamiGlyph.MODULES),
-    ACCESS("Приватность и доступы", "Скрытие личных данных и разрешения Android", KagamiGlyph.SHIELD_KEY),
-    PLACES("Места и маршруты", "Зоны, карта и домашняя сеть", KagamiGlyph.MAP),
-    DATA("Данные и архивы", "Экспорт, импорт и размер истории", KagamiGlyph.DATABASE),
-    PC("Синхронизация с ПК", "Подключение и обмен по локальной сети", KagamiGlyph.SYNC_LAN),
-    UPDATES("Обновления", "Версия приложения и новые сборки", KagamiGlyph.DOWNLOAD)
+private enum class SettingsPage(val title: String, val hint: String) {
+    THEME("Внешний вид", "Цвета и форма элементов"),
+    SOURCES("Сбор данных", "Медиа, уведомления, сон и состояние"),
+    ACCESS("Приватность и доступы", "Скрытие личных данных и разрешения Android"),
+    PLACES("Места и маршруты", "Зоны, карта и домашняя сеть"),
+    DATA("Данные и архивы", "Экспорт, импорт и размер истории"),
+    PC("Синхронизация с ПК", "Подключение и обмен по локальной сети"),
+    UPDATES("Обновления", "Версия приложения и новые сборки")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -237,10 +237,10 @@ fun HealthScreen(
                         }
                     }
                 }
-                if(matches.isEmpty()) item { Text("Подходящих разделов нет",color=colors.muted) }
+                if(matches.isEmpty() && !"О приложении и диагностика".contains(searchTerm, ignoreCase = true)) item { Text("Подходящих разделов нет",color=colors.muted) }
                 matches.filterNot{it==SettingsPage.THEME && searchTerm.isBlank()}.forEach { entry ->
                     item(key = entry.name) {
-                        KagamiSettingsJumpRow(entry.icon, entry.title, entry.hint, onClick = { page = entry })
+                        KagamiSettingsJumpRow(entry.title, entry.hint, onClick = { page = entry })
                     }
                 }
             }
@@ -1001,9 +1001,8 @@ fun HealthScreen(
                 }
             }
 
-            if (page == null) item(key = "details_jump") {
+            if (page == null && (searchTerm.isBlank() || "О приложении и диагностика".contains(searchTerm, ignoreCase = true))) item(key = "details_jump") {
                 KagamiSettingsJumpRow(
-                    glyph = KagamiGlyph.INFO,
                     title = "О приложении и диагностика",
                     subtitle = RecordingMask.deviceSummary(
                         profile.manufacturer,

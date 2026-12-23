@@ -15,12 +15,14 @@ import androidx.compose.ui.unit.dp
 
 /** Original 24-unit paths shared with the home prototypes. Parse each variant only on first use. */
 enum class KagamiGlyph(private val data: String, private val canFill: Boolean = false) {
+    AWARD("M18.5 9a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M8 14l-2 7 6-2 6 2-2-7"),
     MIRROR("M4 2h16v20H4zM8 16l8-8M8 11l3-3"),
     RHYTHM("M2 13h4l3-9 5 16 3-10 2 3h3"),
-    SLIDERS("M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
+    SLIDERS("M3 7h3m5.5 0H21M3 17h9.5m5.5 0h3M11.5 7a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 1 1 5.5 0M18 17a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 1 1 5.5 0", true),
     CHECK("M4 12l5 5L20 6"),
     CHEVRON_LEFT("M15 5l-7 7 7 7"),
     CHEVRON_RIGHT("M9 5l7 7-7 7"),
+    CHEVRON_UP("M6 15l6-6 6 6"),
     CHEVRON_DOWN("M6 9l6 6 6-6"),
     MORE_VERT("M12 5v.3M12 12v.3M12 19v.3"),
     COPY("M9 8h12v13H9zM5 16H3V3h12v2"),
@@ -36,14 +38,14 @@ enum class KagamiGlyph(private val data: String, private val canFill: Boolean = 
     VOLUME("M3 9h4l5-5v16l-5-5H3zM16 9q3 3 0 6M19 6q6 6 0 12"),
     VIBRATE("M8 4h8v16H8zM4 8v8M20 8v8M1 10v4M23 10v4"),
     SILENT("M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5"),
-    HOME("M3 10Q3 9 5 7.5L11 3Q12 2.3 13 3L20 8Q21 9 21 10V19Q21 21 19 21H15V15H9V21H5Q3 21 3 19Z", true),
+    HOME("M3.3 10.1Q3.3 8.7 4.5 7.8L10.3 3.4Q12 2.1 13.7 3.4L19.5 7.8Q20.7 8.7 20.7 10.1V18Q20.7 21 17.7 21H15V16Q15 14 13 14H11Q9 14 9 16V21H6.3Q3.3 21 3.3 18Z", true),
     OUTSIDE("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2 6-6 2 2-6z"),
     BELL("M4 17q2-3 2-8a6 6 0 0 1 12 0q0 5 2 8zM10 20q2 2 4 0", true),
     VINYL("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 12q0-5 5-6"),
-    MEDIA("M9 17V5L21 3V15M9 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M9 9L21 7"),
-    PERSON("M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7Z", true),
-    HEART_FILLED("M12 21L4 13C-3 5 7 0 12 6C17 0 27 5 20 13Z"),
-    HEART_OUTLINE("M12 21L4 13C-3 5 7 0 12 6C17 0 27 5 20 13Z"),
+    MEDIA("M9 17V6Q9 4.7 10.4 4.5L19 3Q20.5 2.8 20.5 4.4V15M9 17a3.2 2.9 0 1 1-6.4 0 3.2 2.9 0 1 1 6.4 0M20.5 15a3.2 2.9 0 1 1-6.4 0 3.2 2.9 0 1 1 6.4 0", true),
+    PERSON("M16 7.2a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4.6 18.8C5.4 12.5 18.6 12.5 19.4 18.8Q19.6 21 17 21H7Q4.4 21 4.6 18.8Z", true),
+    HEART_FILLED("M12 20.7C10.8 19.8 2.6 14.4 2.6 8.9C2.6 3.3 9 1.8 12 6.4C15 1.8 21.4 3.3 21.4 8.9C21.4 14.4 13.2 19.8 12 20.7Z"),
+    HEART_OUTLINE("M12 20.7C10.8 19.8 2.6 14.4 2.6 8.9C2.6 3.3 9 1.8 12 6.4C15 1.8 21.4 3.3 21.4 8.9C21.4 14.4 13.2 19.8 12 20.7Z"),
     REPEAT("M3 11V8q0-2 2-2h15l-3-3M20 6l-3 3M21 13v3q0 2-2 2H4l3-3M4 18l3 3"),
     ARROW_RIGHT("M3 12h18l-7-7M21 12l-7 7"),
     CLOSE("M6 6l12 12M6 18L18 6"),
@@ -56,7 +58,7 @@ enum class KagamiGlyph(private val data: String, private val canFill: Boolean = 
     SHIELD_KEY("M12 2l8 3v6q0 6-8 11-8-5-8-11V5zM8 11l3 3 5-5"),
     DOWNLOAD("M12 3v12l-5-5M12 15l5-5M4 16v5h16v-5"),
     INFO("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.2"),
-    FOOTSTEPS("M9 13H4Q1 3 6 3T9 13M4 16h5v2q-3 3-5-2M15 10h5q3-9-2-9t-3 9M15 13h5v2q-3 3-5-2"),
+    FOOTSTEPS("M4 13C2 8 4 4 6 4S10 8 9 13Z M4.5 16H9V18A2.25 2.25 0 1 1 4.5 18Z M15 10C14 5 16 1.5 18 1.5S22 5 20 10Z M15 13H19.5V15A2.25 2.25 0 1 1 15 15Z"),
     SPARK("M14 2L4 14h7l-1 8L20 9h-7z"),
     PLAY("M6 3l15 9-15 9z", true),
     GAMEPAD("M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6ZM6 11h4m-2-2v4M15 12v.2M18 10v.2"),
@@ -71,7 +73,7 @@ enum class KagamiGlyph(private val data: String, private val canFill: Boolean = 
     CALENDAR("M7 3v4M17 3v4M3 10h18M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2"),
     TREND_DOWN("M3 5l7 7 4-4 7 8M14 16h7V9"),
     TREND_UP("M3 17l7-7 4 4 7-8M14 6h7v7"),
-    UNLOCK("M4 10h16v11H4zM7 10V7a5 5 0 0 1 10 0M12 14v3");
+    UNLOCK("M6 10H18Q20 10 20 12V19Q20 21 18 21H6Q4 21 4 19V12Q4 10 6 10ZM7 10V7a5 5 0 0 1 9.5-2M12 14v3");
 
     private val outline by lazy { buildVector(this == HEART_FILLED) }
     private val solid by lazy { buildVector(true) }
@@ -85,7 +87,7 @@ enum class KagamiGlyph(private val data: String, private val canFill: Boolean = 
                 pathData = PathParser().parsePathString(data).toNodes(),
                 fill = if (solidShape) ink else null,
                 stroke = ink,
-                strokeLineWidth = if (this == MORE_VERT) 3f else 1.85f,
+                strokeLineWidth = if (this == MORE_VERT) 3f else 1.75f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ).build()

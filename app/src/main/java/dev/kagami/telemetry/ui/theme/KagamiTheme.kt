@@ -85,7 +85,7 @@ data class KagamiColors(
     val line: Color
         get() = mixColor(background, ink, 0.19f)
     val faint: Color
-        get() = mixColor(background, ink, 0.34f)
+        get() = mixColor(background, ink, 0.56f)
 }
 
 data class KagamiPaletteSpec(
@@ -291,24 +291,24 @@ private val KagamiTypography = Typography(
         lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = PlexMonoFamily,
+        fontFamily = GeologicaFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 18.sp,
         fontFeatureSettings = "tnum"
     ),
     labelMedium = TextStyle(
-        fontFamily = PlexMonoFamily,
+        fontFamily = GeologicaFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     ),
     labelSmall = TextStyle(
-        fontFamily = PlexMonoFamily,
+        fontFamily = GeologicaFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
         fontFeatureSettings = "tnum"
     )
 )

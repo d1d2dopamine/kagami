@@ -248,40 +248,19 @@ fun <T> KagamiSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKagamiColors.current
-    val outerShape = kagamiControlShape()
-    val innerShape = kagamiCompactShape()
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup()
-            .clip(outerShape)
-            .background(colors.panel)
-            .border(1.dp, colors.line.copy(alpha = 0.45f), outerShape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
+    Row(modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.Bottom) {
         options.forEach { (value, label) ->
-            val isSelected = value == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .clip(innerShape)
-                    .background(if (isSelected) colors.panelRaised else Color.Transparent)
-                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(value) })
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
+            val chosen = value == selected
+            Column(Modifier.weight(1f)
+                .selectable(selected = chosen, role = Role.Tab, onClick = { onSelect(value) }),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    textAlign = TextAlign.Center,
-                    color = if (isSelected) colors.accent else colors.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 3.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                        color = if (chosen) colors.accent else colors.muted)
+                }
+                Box(Modifier.fillMaxWidth().height(2.dp).background(if (chosen) colors.accent else colors.line))
             }
         }
     }
@@ -604,10 +583,7 @@ fun KagamiKeyValueRow(
         Spacer(Modifier.width(KagamiSpace.md))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontFamily = PlexMonoFamily,
-                fontFeatureSettings = "tnum"
-            ),
+            style = MaterialTheme.typography.bodyMedium,
             color = valueColor,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1.25f)

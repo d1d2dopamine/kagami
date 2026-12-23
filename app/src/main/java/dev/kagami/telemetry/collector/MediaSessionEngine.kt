@@ -763,7 +763,7 @@ class MediaSessionEngine(
         }.getOrNull() ?: return
         if (bitmap.isRecycled) return
         scope.launch {
-            app.mediaArtCache.storeIfAbsent(artist, title, pkg, bitmap)
+            app.mediaArtCache.storePlayerArt(artist, title, pkg, bitmap)
         }
     }
 

@@ -104,6 +104,7 @@ fun HomeScreen(
 ) {
     val colors = LocalKagamiColors.current
     val recordingMode = LocalRecordingMode.current
+    val dayFormat = remember { java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.forLanguageTag("ru")) }
     val summary = state.daySummary
     val attention = summary?.attention
     val day = state.personal
@@ -139,7 +140,7 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).heightIn(min=44.dp).clickable { picker=!picker },
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text(if(state.isToday)"Мой день" else state.selectedDate.toString(),style=MaterialTheme.typography.headlineSmall,color=colors.ink)
+                        Text(if(state.isToday)"Мой день" else state.selectedDate.format(dayFormat),style=MaterialTheme.typography.headlineSmall,color=colors.ink)
                         KagamiGlyphIcon(if(picker)KagamiGlyph.CLOSE else KagamiGlyph.CHEVRON_DOWN,colors.muted)
                     }
                     if(state.isToday && !recordingMode && (geoTrackingEnabled || settings.homeNetworkHash!=null)){
@@ -222,7 +223,7 @@ fun HomeScreen(
             if (expanded) {
                 item(key = "day_rhythm") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically){
-                        Text("По календарю · "+state.selectedDate,Modifier.weight(1f),color=colors.muted)
+                        Text(state.selectedDate.format(dayFormat) + " · с полуночи",Modifier.weight(1f),color=colors.muted)
                         if(mediaTrackingEnabled) KagamiTextAction("Видео",onOpenVideos,color=colors.accent)
                     }
                     DayTimelineCard(
@@ -274,14 +275,19 @@ fun HomeScreen(
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     QuietFigure(if(state.permissions?.usageStatsGranted==true) day.unlocks.toString() else "—","Разблокировки",Modifier.weight(1f),KagamiGlyph.UNLOCK)
                     val steps=day.movement.sum()
-                    QuietFigure(if(steps>0 || (state.permissions?.activityRecognitionGranted==true && state.permissions?.stepCounterHardwarePresent==true))steps.toString() else "—","Шаги",Modifier.weight(1f),KagamiGlyph.FOOTSTEPS)
+                    QuietFigure(if(steps>0 || (state.permissions?.activityRecognitionGranted==true && state.permissions?.stepCounterHardwarePresent==true))TelemetryFormatters.formatCount(steps.toInt()) else "—","Шаги",Modifier.weight(1f),KagamiGlyph.FOOTSTEPS)
                 }
                 state.lastFeedback?.let { Text(it,color=colors.muted) }
             }
             if(expanded){
                 item(key="signals"){
-                    Text("За календарный день",color=colors.muted,style=MaterialTheme.typography.bodyMedium)
-                    state.latestSnapshotMeta?.let { DeviceStatusIconStrip(snap=it,homePresence=null) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Устройство", Modifier.weight(1f), color = colors.ink, style = MaterialTheme.typography.titleLarge)
+                        Text(state.selectedDate.format(dayFormat), color = colors.muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (state.isToday) state.latestSnapshotMeta?.let {
+                        DeviceStatusIconStrip(snap=it,homePresence=null,modifier=Modifier.padding(bottom=12.dp))
+                    }
                     DaySignalsStrip(state.dayNotifications,state.dayCharging,state.dayNetworkTraffic){showEnvironmentSheet=true}
                 }
                 state.dualScreenSplit?.takeIf{it.hasPcData}?.let { split ->
@@ -300,7 +306,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "метка состояния",
+                                text = "Метка состояния",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = colors.ink,
                                 maxLines = 1,
@@ -424,19 +430,19 @@ private fun DaySignalsStrip(
             verticalAlignment = Alignment.CenterVertically
         ) {
             SignalColumn(
-                title = "уведомления",
+                title = "Уведомления",
                 value = notifValue,
                 subtitle = notifSub,
                 modifier = Modifier.weight(1f)
             )
             SignalColumn(
-                title = "батарея",
+                title = "Батарея",
                 value = batteryValue,
                 subtitle = batterySub,
                 modifier = Modifier.weight(1f)
             )
             SignalColumn(
-                title = "трафик",
+                title = "Трафик",
                 value = trafficValue,
                 subtitle = trafficSub,
                 modifier = Modifier.weight(1f)
@@ -609,7 +615,7 @@ private fun AppBadgeRow(
                         style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(6.dp))
                     Text(TelemetryFormatters.formatDuration(app.totalMs), color = colors.ink,
-                        fontFamily = PlexMonoFamily, fontSize = 14.sp)
+                        style = MaterialTheme.typography.bodyMedium)
                 }
                 Box(Modifier.fillMaxWidth().height(4.dp).clip(kagamiCompactShape()).background(colors.line)) {
                     Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(colors.accent))
@@ -630,16 +636,14 @@ private fun AppBadgeRow(
             }
             if (parts.isNotEmpty()) {
                 FlowRow(
+                    modifier = Modifier.padding(start = 46.dp, top = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     parts.forEach { part ->
                         Text(
                             text = part,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
+                            style = MaterialTheme.typography.bodySmall,
                             color = colors.muted,
                             maxLines = 1,
                             softWrap = false

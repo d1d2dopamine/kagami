@@ -25,9 +25,31 @@ class MediaArtCache(context: Context) {
     private val cacheDir = File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }
     private val memory = object : LruCache<String, ImageBitmap>(MEMORY_MAX_ITEMS) {}
 
+    // Retain full detail for the player without expanding the thumbnail cache.
+    private val playerArt = LruCache<String, ImageBitmap>(2)
+
+    fun playerCover(artist: String?, title: String?, packageName: String?): ImageBitmap? =
+        artKey(artist, title, packageName)?.let { playerArt.get(it) }
+
+    @Synchronized
+    fun storePlayerArt(artist: String?, title: String?, packageName: String?, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        val key = artKey(artist, title, packageName) ?: return
+        val edge = maxOf(bitmap.width, bitmap.height)
+        val current = playerArt.get(key)
+        if (current == null || maxOf(current.width, current.height) < minOf(edge, PLAYER_EDGE)) {
+            runCatching { scaleDown(bitmap, PLAYER_EDGE).asImageBitmap() }.getOrNull()?.let {
+                playerArt.put(key, it)
+                _revision.value += 1
+            }
+        }
+        storeIfAbsent(artist, title, packageName, bitmap)
+    }
+
     private val _revision = MutableStateFlow(0)
     val revision: StateFlow<Int> = _revision.asStateFlow()
 
+    @Synchronized
     fun storeIfAbsent(artist: String?, title: String?, packageName: String?, bitmap: Bitmap?) {
         if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
         val key = artKey(artist, title, packageName) ?: return
@@ -105,6 +127,7 @@ class MediaArtCache(context: Context) {
 
     companion object {
         private const val DIR_NAME = "media_art"
+        private const val PLAYER_EDGE = 640
         private const val MAX_EDGE_PX = 160
         private const val WEBP_QUALITY = 82
         private const val MEMORY_MAX_ITEMS = 72

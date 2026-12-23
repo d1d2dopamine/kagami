@@ -117,70 +117,70 @@ internal fun ProfileDial(range: ProfileRange, open: () -> Unit) {
     val avg = range.portrait.attention.avgScreenTimeMs
     val max = range.dial.maxOrNull() ?: 0L
     val peak = range.dial.indexOf(max)
-    Box(Modifier.fillMaxWidth().clickable(onClick = open), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(254.dp)) {
-            val r = size.minDimension / 2
-            drawCircle(
-                c.accent.copy(.18f),
-                r * .62f,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
-            )
-            repeat(120) { i ->
-                val t = i % 5 / 5f
-                val level =
-                    (range.dial[i / 5] * (1 - t) + range.dial[(i / 5 + 1) % 24] * t) /
-                        max.coerceAtLeast(1L)
-                val angle = i * PI / 60
-                val unit = Offset(sin(angle).toFloat(), -cos(angle).toFloat())
-                drawLine(
-                    c.accent.copy(.22f + .78f * level),
-                    center + unit * (r * .66f),
-                    center + unit * (r * (.69f + .29f * level)),
-                    2.35.dp.toPx(),
-                    StrokeCap.Round,
-                )
-            }
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.widthIn(max = 155.dp),
-        ) {
-            Text("Экран в день", color = c.muted, style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                avg?.let { formatDuration(it) } ?: "—",
-                color = c.ink,
-                style = MaterialTheme.typography.headlineSmall,
+                "Экранное время в день",
+                modifier = Modifier.weight(1f),
+                color = c.muted,
+                style = MaterialTheme.typography.bodyMedium,
             )
-            if (avg != null && range.previous != null) {
-                val delta = avg - range.previous
-                Text(
-                    (if (delta < 0) "− " else "+ ") + formatDuration(abs(delta)),
-                    color = c.accent,
+            KagamiGlyphIcon(KagamiGlyph.CHEVRON_RIGHT, c.muted, size = 17.dp)
+        }
+        Text(
+            avg?.let { formatDuration(it) } ?: "—",
+            color = c.ink,
+            style = MaterialTheme.typography.headlineMedium,
+        )
+        if (avg != null && range.previous != null) {
+            val delta = avg - range.previous
+            Text(
+                when {
+                    abs(delta) < 60_000L -> "Как в прошлом периоде"
+                    delta < 0 -> "На " + formatDuration(abs(delta)) + " меньше, чем раньше"
+                    else -> "На " + formatDuration(delta) + " больше, чем раньше"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = c.muted,
+            )
+        }
+        if (max > 0) {
+            Canvas(Modifier.fillMaxWidth().padding(top = 18.dp).height(90.dp)) {
+                val step = size.width / 24
+                range.dial.forEachIndexed { index, ms ->
+                    val height = (size.height * ms / max).coerceAtLeast(2.dp.toPx())
+                    drawRoundRect(
+                        if (ms == max) c.accent
+                        else if (ms > 0) c.muted.copy(alpha = .7f) else c.line,
+                        Offset(step * (index + .15f), size.height - height),
+                        androidx.compose.ui.geometry.Size(step * .7f, height),
+                        androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                for (tick in listOf("00", "06", "12", "18", "24")) Text(
+                    tick,
+                    color = c.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
+        Text(
+            if (max > 0) "Самый активный час   %02d:00 – %02d:00".format(peak, (peak + 1) % 24)
+            else "Пока нет данных по часам",
+            Modifier.padding(top = 12.dp),
+            color = c.ink,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
-    Text(
-        if (avg == null) "Нужно хотя бы два дня с данными"
-        else if (max > 0)
-            "Больше всего экранного времени с %02d:00 до %02d:00".format(peak, (peak + 1) % 24)
-        else "Недостаточно данных по часам",
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        color = c.muted,
-        style = MaterialTheme.typography.bodyMedium,
-    )
 }
 
 @Composable
-internal fun Habit(
-    icon: KagamiGlyph,
-    label: String,
-    value: String?,
-    data: List<Long>,
-    open: () -> Unit,
-) {
+internal fun Habit(label: String, value: String?, data: List<Long>, open: () -> Unit) {
     val c = LocalKagamiColors.current
     KagamiListDivider(verticalPadding = 0.dp)
     Row(
@@ -193,7 +193,6 @@ internal fun Habit(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KagamiGlyphIcon(icon, c.accent, size = 17.dp)
                 Text(label, style = MaterialTheme.typography.bodyMedium, color = c.muted)
             }
             Text(value ?: "—", style = MaterialTheme.typography.titleLarge, color = c.ink)
@@ -204,11 +203,11 @@ internal fun Habit(
             data.forEachIndexed { i, v ->
                 val x = step * (i + .5f)
                 drawLine(
-                    if (v > 0) c.accent else c.line,
+                    if (v > 0) c.muted else c.line,
                     Offset(x, size.height),
                     Offset(x, size.height - size.height * v / max),
-                    step * .6f,
-                    StrokeCap.Round,
+                    step * .5f,
+                    StrokeCap.Butt,
                 )
             }
         }

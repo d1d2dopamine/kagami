@@ -126,8 +126,8 @@ fun MusicScreen(
     val tracks = state.tracks
     val artists = state.artists
 
-    var search by rememberSaveable { mutableStateOf(false) }
     var periods by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf(false) }
     val playing = live.activeSessions.firstOrNull { tracking && access && !isVideo && it.isPlaying && !it.isVideo &&
         (days==0 || endDay==LocalDate.now()) && !liked && query.isBlank() && (source==SOURCE_NO_VIDEO || source==SOURCE_ALL || it.packageName==source) }
     val lastTrack = remember(tracks,playing?.packageName,playing?.title,playing?.artist) {
@@ -201,7 +201,7 @@ fun MusicScreen(
 
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable(section) { mutableStateOf(false) }
-    val hasFilters = liked || (source != defaultSectionSource && source != SOURCE_ALL) || order != TrackOrder.RECENT
+    val hasFilters = (source != defaultSectionSource && source != SOURCE_ALL) || order != TrackOrder.RECENT
     val orderLabels = listOf(
         TrackOrder.TIME to "По длительности",
         TrackOrder.COUNT to if (isVideo) "По числу просмотров" else "По числу запусков",
@@ -287,7 +287,7 @@ fun MusicScreen(
     ) {
         item(key = "header") {
             val tools: @Composable ()->Unit = {
-                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("Медиа",Modifier.weight(1f),style=type.headlineSmall,color=colors.ink)
                     androidx.compose.material3.IconButton(onClick={search=!search;if(!search)onQueryChange("")}){
                         KagamiGlyphIcon(if(search)KagamiGlyph.CLOSE else KagamiGlyph.SEARCH,colors.ink,contentDescription="Поиск")
@@ -347,30 +347,23 @@ fun MusicScreen(
                 )
             )
             }
-            Row(Modifier.fillMaxWidth().heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
-                KagamiTextAction(when(days){0->"За всё время";1->if(endDay==LocalDate.now())"Сегодня" else endDay.toString();else->"За "+days+" дней"}+"  ▾",{periods=!periods})
-                Spacer(Modifier.weight(1f))
-                if(library!=null && library.totalMs>0)KagamiTextAction("Статистика",{showStats=true},color=colors.accent)
-            }
-            if(periods) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(1 to "День", 7 to "7 дней", 30 to "30 дней", 0 to "Всё").forEach { (dVal, label) ->
-                    KagamiPill(
-                        label = label,
-                        selected = days == dVal,
-                        onClick = { onDays(dVal) }
-                    )
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { periods = !periods },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (periods) "Период" else if (days == 0) "Всё время" else periodLabel(endDay, days, LocalDate.now()),
+                        style = type.bodyMedium, color = colors.ink, modifier = Modifier.weight(1f, fill = false))
+                    KagamiGlyphIcon(if (periods) KagamiGlyph.CHEVRON_UP else KagamiGlyph.CHEVRON_DOWN, colors.muted, size = 16.dp)
                 }
+                if (library != null && library.totalMs > 0)
+                    KagamiTextAction("Статистика", { showStats = true }, color = colors.accent)
             }
-            if (days > 0) {
-                KagamiPeriodNavigator(endDay, days, onSelectPeriodEnd)
-            } else {
-                Spacer(Modifier.height(KagamiSpace.md))
-            }
-
+            if (periods) {
+                KagamiSegmentedControl(
+                    options = listOf(1 to "День", 7 to "7 дней", 30 to "30 дней", 0 to "Всё"),
+                    selected = days,
+                    onSelect = { onDays(it); if (it == 0) periods = false }
+                )
+                if (days > 0) KagamiPeriodNavigator(endDay, days, onSelectPeriodEnd)
             }
             if (!tracking || !access || live.saveFailed || (isVideo && live.activeSessions.any { it.isVideo })) {
                 StableNowPlayingBar(
@@ -383,7 +376,6 @@ fun MusicScreen(
             }
             if (hasFilters) {
                 val filters = buildList {
-                    if (liked) add("Любимые")
                     if (source != defaultSectionSource && source != SOURCE_ALL) add(sectionPlayers[source] ?: "Один плеер")
                     if (order != TrackOrder.RECENT) add(orderLabels.first { it.first == order }.second)
                 }
@@ -489,7 +481,7 @@ fun MusicScreen(
                     }
                 }
                 if (library.tracks.isNotEmpty()) {
-                    item(key = "filters") {
+                    if (!isVideo || hasFilters || query.isNotBlank() || showArtists || tracks.isEmpty()) item(key = "filters") {
                         if(showArtists) KagamiSegmentedControl(
                             options = if (isVideo) {
                                 listOf(false to "Видео", true to "Источники")
@@ -513,7 +505,7 @@ fun MusicScreen(
                                 else -> number(tracks.size, "трек", "трека", "треков")
                             }
                             Text(
-                                text = countLabel,
+                                text = if (hasFilters || query.isNotBlank() || liked || showArtists) countLabel else "",
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(vertical = KagamiSpace.sm),
@@ -585,6 +577,7 @@ fun MusicScreen(
                                 track = track,
                                 order = order,
                                 onToggleFavorite = { onToggleFavorite(track.artist, track.title) },
+                                singleDay = days == 1,
                                 onClick = { selected = track.key }
                             )
                         }
@@ -959,6 +952,7 @@ internal fun TrackHistory(
 @Composable
 private fun TrackRow(
     track: LibraryTrack,
+    singleDay: Boolean = false,
     order: TrackOrder,
     onToggleFavorite: () -> Unit,
     onClick: () -> Unit
@@ -983,6 +977,8 @@ private fun TrackRow(
             artist = track.artist,
             title = track.title,
             packageName = track.packageName,
+            video = track.isVideo,
+            observeLiveUpdates = true,
             size = 44.dp
         )
         Column(
@@ -1015,7 +1011,8 @@ private fun TrackRow(
             lastMs = track.lastMs,
             volumePct = track.peakVolumePct ?: track.avgVolumePct,
             order = order,
-            isVideo = track.isVideo
+            isVideo = track.isVideo,
+            singleDay = singleDay
         )
     }
     KagamiListDivider(verticalPadding = 0.dp)
@@ -1093,7 +1090,8 @@ private fun MetricTrailing(
     lastMs: Long,
     volumePct: Int? = null,
     order: TrackOrder,
-    isVideo: Boolean = false
+    isVideo: Boolean = false,
+    singleDay: Boolean = false
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
@@ -1106,7 +1104,7 @@ private fun MetricTrailing(
     val main = when (order) {
         TrackOrder.TIME -> time
         TrackOrder.COUNT -> startsLabel
-        TrackOrder.RECENT -> Instant.ofEpochMilli(lastMs - 1)
+        TrackOrder.RECENT -> if (singleDay) TelemetryFormatters.formatTimeHm(lastMs - 1) else Instant.ofEpochMilli(lastMs - 1)
             .atZone(ZoneId.systemDefault()).format(shortDate)
         TrackOrder.LOUDEST -> volumePct?.let { "$it%" } ?: "—"
     }

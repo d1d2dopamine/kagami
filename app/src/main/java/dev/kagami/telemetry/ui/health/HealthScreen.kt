@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -216,21 +218,20 @@ fun HealthScreen(
                         Row(Modifier.fillMaxWidth().clickable { page=SettingsPage.THEME }.heightIn(min=42.dp),
                             verticalAlignment=Alignment.CenterVertically){
                             Text("Внешний вид",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,color=colors.ink)
-                            Text("Открыть",color=colors.accent)
                             KagamiGlyphIcon(KagamiGlyph.CHEVRON_RIGHT,colors.accent)
                         }
                         dev.kagami.telemetry.ui.home.FocusOptions(settings,prefs::setHomeFocus)
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text("Цвет",color=colors.ink,modifier=Modifier.weight(1f))
-                            androidx.compose.foundation.lazy.LazyRow(Modifier.weight(3f),horizontalArrangement=Arrangement.End){
-                                KagamiPalettes.forEach { spec ->
-                                    item(key=spec.id){
-                                        Box(Modifier.size(42.dp).selectable(selected=settings.paletteId==spec.id,
-                                            role=Role.RadioButton){onSelectPalette(spec.id)},contentAlignment=Alignment.Center){
-                                            Box(Modifier.size(24.dp).background(spec.dark.accent,androidx.compose.foundation.shape.CircleShape))
-                                            if(settings.paletteId==spec.id)KagamiGlyphIcon(KagamiGlyph.CHECK,spec.dark.background,size=16.dp)
-                                        }
-                                    }
+                        Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                            KagamiPalettes.forEach { spec ->
+                                val selected = settings.paletteId == spec.id
+                                Box(
+                                    Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .semantics { contentDescription = spec.nameRu }
+                                        .selectable(selected = selected, role = Role.RadioButton) { onSelectPalette(spec.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(Modifier.size(27.dp).background(spec.dark.accent, androidx.compose.foundation.shape.CircleShape))
+                                    if (selected) KagamiGlyphIcon(KagamiGlyph.CHECK, spec.dark.background, size = 17.dp)
                                 }
                             }
                         }

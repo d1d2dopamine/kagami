@@ -424,6 +424,7 @@ class HomeViewModel(
             dayEndMs = summary.dayEndMs
         )
         val dayTimeline = buildDayTimeline(
+            personalSleep = personal.sleep,
             summary = summary,
             effectiveDayRows = effectiveDayRows,
             dualSplit = dualSplit,
@@ -431,6 +432,7 @@ class HomeViewModel(
             dayNotifications = dayNotifications
         )
         val dayChronology = buildDayChronology(
+            personalSleep = personal.sleep,
             summary = summary,
             effectiveDayRows = effectiveDayRows,
             geoOverview = geoOverview,
@@ -616,6 +618,7 @@ class HomeViewModel(
     }
 
     private fun buildDayTimeline(
+        personalSleep: MainSleep?,
         summary: DaySummarySnapshot,
         effectiveDayRows: List<DayTimelineEventRow>,
         dualSplit: DualScreenDaySplit?,
@@ -745,7 +748,7 @@ class HomeViewModel(
                 phoneMs = bucket?.activeMs ?: 0L,
                 pcMs = dualSplit?.pcHourlyMs?.getOrElse(h) { 0L } ?: 0L,
                 overlapMs = dualSplit?.overlapHourlyMs?.getOrElse(h) { 0L } ?: 0L,
-                inSleepWindow = bucket?.inSleepWindow ?: false,
+                inSleepWindow = personalSleep != null && personalSleep.start < hEnd && personalSleep.end > hStart,
                 unlocks = bucket?.unlocks ?: 0,
                 steps = bucket?.steps ?: 0,
                 notificationsCount = dayNotifications.hourlyDensity.getOrElse(h) { 0 },
@@ -765,6 +768,7 @@ class HomeViewModel(
     }
 
     private fun buildDayChronology(
+        personalSleep: MainSleep?,
         summary: DaySummarySnapshot,
         effectiveDayRows: List<DayTimelineEventRow>,
         geoOverview: GeoDayOverview,
@@ -776,19 +780,19 @@ class HomeViewModel(
         val dayEndMs = summary.dayEndMs
         val effectiveEndMs = minOf(dayEndMs, System.currentTimeMillis()).coerceAtLeast(dayStartMs)
 
-        // 1. Sleep estimate
-        summary.attention.sleepEstimate?.let { sleep ->
+        personalSleep?.takeIf { it.end > dayStartMs && it.start < dayEndMs }?.let { sleep ->
+            val start = maxOf(dayStartMs, sleep.start)
+            val end = minOf(dayEndMs, sleep.end)
+            val formatter = dev.kagami.telemetry.ui.components.TelemetryFormatters
             items.add(
                 DayChronologyItem(
-                    id = "sleep_${sleep.startMs}",
-                    startMs = sleep.startMs,
-                    endMs = sleep.endMs,
+                    id = "sleep_${sleep.start}",
+                    startMs = start,
+                    endMs = end,
                     kind = ChronologyKind.SLEEP,
-                    title = "сон",
-                    subtitle = if (sleep.nightChecksCount > 0) {
-                        dev.kagami.telemetry.ui.components.TelemetryFormatters.formatWakeupsRu(sleep.nightChecksCount)
-                    } else null,
-                    durationMs = sleep.durationMs
+                    title = "Сон",
+                    subtitle = "До " + formatter.formatTimeHm(end) + " · " + sleep.source,
+                    durationMs = if (start == sleep.start && end == sleep.end) sleep.asleep else 0L
                 )
             )
         }
@@ -905,7 +909,7 @@ class HomeViewModel(
         }
         for (b in appBlocks) {
             if (b.activeMs < 12L * 60_000L) continue
-            val lbl = (pkgLabels[b.pkg] ?: b.pkg.substringAfterLast('.')).lowercase(Locale.getDefault())
+            val lbl = pkgLabels[b.pkg] ?: b.pkg.substringAfterLast('.')
             items.add(
                 DayChronologyItem(
                     id = "app_${b.startMs}_${b.pkg}",

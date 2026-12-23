@@ -56,72 +56,11 @@ private fun sceneRes(key: String) =
 internal fun FocusOptions(settings: KagamiSettings, choose: (String) -> Unit) {
     val c = LocalKagamiColors.current
     Text("Акцент на главной", color = c.muted, style = MaterialTheme.typography.bodyMedium)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf("sleep" to "Сон", "pulse" to "Пульс", "music" to "Музыка").forEach { (key, title) ->
-            val selected = key == settings.homeFocus
-            Column(
-                Modifier.weight(1f).clickable { choose(key) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val shape = kagamiCompactShape()
-                Box(
-                    Modifier.fillMaxWidth()
-                        .aspectRatio(1.13f)
-                        .clip(shape)
-                        .background(c.panel)
-                        .then(if (selected) Modifier.border(1.dp, c.accent, shape) else Modifier)
-                ) {
-                    if (key == "pulse")
-                        Canvas(Modifier.fillMaxSize()) {
-                            listOf(Color(0xff83ecda), Color(0xffb3a1ff), Color(0xffffb288))
-                                .forEachIndexed { j, tint ->
-                                    repeat(84) { i ->
-                                        val x = size.width * i / 84
-                                        val y = size.height * (j + 1) / 4
-                                        val h =
-                                            size.height *
-                                                (.012f +
-                                                    .078f *
-                                                        abs(sin(i * .12f + j) * cos(i * .22f - j)))
-                                        drawLine(
-                                            tint,
-                                            Offset(x, y - h),
-                                            Offset(x, y + h),
-                                            size.width / 80,
-                                        )
-                                    }
-                                }
-                        }
-                    else
-                        Image(
-                            painterResource(
-                                if (key == "sleep") sceneRes(settings.sleepScene)
-                                else R.drawable.kagami_vinyl
-                            ),
-                            null,
-                            Modifier.fillMaxSize(),
-                            alignment = Alignment.CenterEnd,
-                            contentScale = ContentScale.Crop,
-                        )
-                    if (selected)
-                        Box(
-                            Modifier.align(Alignment.BottomEnd)
-                                .padding(6.dp)
-                                .background(c.accent, androidx.compose.foundation.shape.CircleShape)
-                                .padding(3.dp)
-                        ) {
-                            KagamiGlyphIcon(KagamiGlyph.CHECK, c.background, size = 16.dp)
-                        }
-                }
-                Text(
-                    title,
-                    Modifier.padding(vertical = 7.dp),
-                    color = if (selected) c.accent else c.ink,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-    }
+    KagamiSegmentedControl(
+        options = listOf("sleep" to "Сон", "pulse" to "Пульс", "music" to "Музыка"),
+        selected = settings.homeFocus,
+        onSelect = choose,
+    )
 }
 
 @Composable
@@ -160,7 +99,7 @@ internal fun SceneOptions(
 }
 
 @Composable
-private fun Sparkles() {
+private fun Sparkles(modifier: Modifier) {
     val time = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -170,7 +109,7 @@ private fun Sparkles() {
             delay(65)
         }
     }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(modifier) {
         val t = time.floatValue
         repeat(24) { i ->
             val alpha = .42f + .38f * sin(t * 9 + i * 5)
@@ -222,7 +161,8 @@ internal fun SleepArtwork(
                 scaleX = 1.04f
                 translationX = ((progress ?: .5f) - .5f) * size.width * .035f
             },
-            contentScale = ContentScale.FillBounds,
+            alignment = Alignment.CenterEnd,
+            contentScale = ContentScale.Crop,
         )
         Box(
             Modifier.matchParentSize()
@@ -238,7 +178,7 @@ internal fun SleepArtwork(
                     )
                 )
         )
-        if (settings.sceneMotion && active) Sparkles()
+        if (settings.sceneMotion && active) Sparkles(Modifier.matchParentSize())
         Column(Modifier.padding(horizontal = KagamiSpace.edge, vertical = 14.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -254,16 +194,17 @@ internal fun SleepArtwork(
             }
             Spacer(Modifier.height(9.dp))
             Text(
-                if (sleep == null) "Нет данных" else formatDuration(sleep.asleep),
-                style = MaterialTheme.typography.displaySmall,
-                fontSize = if (sleep == null) 28.sp else 39.sp,
+                if (sleep == null) "Нет записи" else formatDuration(sleep.asleep),
+                style = MaterialTheme.typography.headlineMedium,
+                fontSize = if (sleep == null) 26.sp else 36.sp,
+                lineHeight = 43.sp,
                 color = Color.White,
             )
-            Text(
-                if (sleep == null) if (today) "Указать время" else "Сон не определён"
-                else formatTimeHm(sleep.start) + " – " + formatTimeHm(sleep.end),
-                color = Color.White,
-            )
+            if (sleep != null)
+                Text(
+                    formatTimeHm(sleep.start) + " – " + formatTimeHm(sleep.end),
+                    color = Color.White,
+                )
             Text(
                 sleep?.source.orEmpty(),
                 color = Color(0xffded8e5),
@@ -281,8 +222,8 @@ internal fun SleepArtwork(
             } else
                 Text(
                     if (today && sleep != null)
-                        "С пробуждения · " + formatDuration(day.to - sleep.end)
-                    else "За календарный день",
+                        "С пробуждения " + formatDuration(day.to - sleep.end)
+                    else if (sleep == null) "Добавить сон вручную" else "Изменить время сна",
                     color = c.ink,
                     style = MaterialTheme.typography.bodyMedium,
                 )

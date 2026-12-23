@@ -50,7 +50,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -61,39 +60,45 @@ import dev.kagami.telemetry.ui.theme.LocalKagamiColors
 import dev.kagami.telemetry.ui.theme.LocalKagamiRounded
 import dev.kagami.telemetry.ui.theme.PlexMonoFamily
 import dev.kagami.telemetry.ui.theme.kagamiCompactShape
-import dev.kagami.telemetry.ui.theme.kagamiControlShape
 import kotlin.math.roundToInt
 
 /**
  * Interactive 3D badge inspection sheet inspired by Lane's badge viewer:
- * - Drag in any direction to tilt in 3D perspective with layered extrusion thickness + live specular highlight.
+ * - Drag in any direction to tilt in 3D perspective with layered extrusion thickness + live
+ *   specular highlight.
  * - Releases smoothly back to center with spring physics.
- * - Shows personal difficulty tier (`TIER I..IV`), progress, and real unlock metric — zero circulation/supply.
- * - Automatically renders custom PNG stickers from `assets/badges/<artAssetName>` when present,
- *   or falls back to an optical metallic vector medallion.
+ * - Shows personal difficulty tier (`TIER I..IV`), progress, and real unlock metric — zero
+ *   circulation/supply.
+ * - Automatically renders custom PNG stickers from `assets/badges/<artAssetName>` when present, or
+ *   falls back to an optical metallic vector medallion.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Badge3DViewerSheet(
-    badge: KagamiBadge,
-    onDismiss: () -> Unit
-) {
+fun Badge3DViewerSheet(badge: KagamiBadge, onDismiss: () -> Unit) {
     val colors = LocalKagamiColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val hasArtwork =
+        remember(badge.artAssetName) {
+            runCatching { context.assets.list("badges")?.contains(badge.artAssetName) == true }
+                .getOrDefault(false)
+        }
     var targetRotX by remember { mutableFloatStateOf(0f) }
     var targetRotY by remember { mutableFloatStateOf(0f) }
     var expandedStage by remember { mutableStateOf(false) }
 
-    val rotX by animateFloatAsState(
-        targetValue = targetRotX,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
-        label = "badge-rot-x"
-    )
-    val rotY by animateFloatAsState(
-        targetValue = targetRotY,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
-        label = "badge-rot-y"
-    )
+    val rotX by
+        animateFloatAsState(
+            targetValue = targetRotX,
+            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
+            label = "badge-rot-x",
+        )
+    val rotY by
+        animateFloatAsState(
+            targetValue = targetRotY,
+            animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
+            label = "badge-rot-y",
+        )
 
     val tierAccent = badgeTierColor(badge.difficulty)
 
@@ -101,122 +106,108 @@ fun Badge3DViewerSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.panel,
-        dragHandle = null
+        dragHandle = null,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            tierAccent.copy(alpha = if (badge.unlocked) 0.22f else 0.08f),
-                            colors.panel,
-                            colors.background
-                        ),
-                        radius = 720f
-                    )
-                )
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = KagamiSpace.edge, vertical = KagamiSpace.lg),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = KagamiSpace.edge, vertical = KagamiSpace.lg),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Top bar: difficulty tag + expand stage button
+                if (hasArtwork) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = badge.difficulty.signalTag,
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            color = tierAccent,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = if (expandedStage) "свернуть" else "3D осмотр",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier =
+                                Modifier.clip(kagamiCompactShape())
+                                    .clickable { expandedStage = !expandedStage }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    // Interactive 3D touch stage
+                    Box(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .height(if (expandedStage) 320.dp else 230.dp)
+                                .pointerInput(badge.id) {
+                                    detectDragGestures(
+                                        onDragEnd = {
+                                            targetRotX = 0f
+                                            targetRotY = 0f
+                                        },
+                                        onDragCancel = {
+                                            targetRotX = 0f
+                                            targetRotY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            targetRotY =
+                                                (targetRotY + dragAmount.x * 0.24f).coerceIn(
+                                                    -34f,
+                                                    34f,
+                                                )
+                                            targetRotX =
+                                                (targetRotX - dragAmount.y * 0.24f).coerceIn(
+                                                    -34f,
+                                                    34f,
+                                                )
+                                        },
+                                    )
+                                },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Badge3DObject(
+                            badge = badge,
+                            rotX = rotX,
+                            rotY = rotY,
+                            size = if (expandedStage) 210.dp else 164.dp,
+                        )
+                    }
+
+                    Spacer(Modifier.height(KagamiSpace.sm))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = badge.difficulty.signalTag,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = PlexMonoFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = tierAccent,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = if (expandedStage) "свернуть" else "3D осмотр",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.muted,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(kagamiCompactShape())
-                            .clickable { expandedStage = !expandedStage }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                // Interactive 3D touch stage
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (expandedStage) 320.dp else 230.dp)
-                        .pointerInput(badge.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    targetRotX = 0f
-                                    targetRotY = 0f
-                                },
-                                onDragCancel = {
-                                    targetRotX = 0f
-                                    targetRotY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    targetRotY = (targetRotY + dragAmount.x * 0.24f).coerceIn(-34f, 34f)
-                                    targetRotX = (targetRotX - dragAmount.y * 0.24f).coerceIn(-34f, 34f)
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Badge3DObject(
-                        badge = badge,
-                        rotX = rotX,
-                        rotY = rotY,
-                        size = if (expandedStage) 210.dp else 164.dp
-                    )
-                }
-
-                Spacer(Modifier.height(KagamiSpace.sm))
-
-                // Footer metadata matching Lane's crisp layout (difficulty bars instead of circulation)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = badge.title,
                             style = MaterialTheme.typography.headlineSmall,
                             color = colors.ink,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = badge.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    DifficultySignalBars(
-                        difficulty = badge.difficulty,
-                        accent = tierAccent
-                    )
+                    DifficultySignalBars(difficulty = badge.difficulty, accent = tierAccent)
                 }
 
                 Spacer(Modifier.height(KagamiSpace.md))
@@ -224,43 +215,31 @@ fun Badge3DViewerSheet(
                 // Progress bar + factual metric
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (badge.unlocked) "получен" else "в процессе",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (badge.unlocked) colors.ok else colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = badge.metricText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = colors.ink,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text(
+                        if (badge.unlocked) "Получена" else "В процессе",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted,
+                    )
+                    Text(
+                        badge.metricText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.ink,
+                    )
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(kagamiCompactShape())
-                            .background(colors.line.copy(alpha = 0.4f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(badge.progress.coerceIn(0.03f, 1f))
+                        modifier =
+                            Modifier.fillMaxWidth()
                                 .height(4.dp)
                                 .clip(kagamiCompactShape())
-                                .background(if (badge.unlocked) tierAccent else colors.muted)
+                                .background(colors.line.copy(alpha = 0.4f))
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier.fillMaxWidth(badge.progress.coerceIn(0f, 1f))
+                                    .height(4.dp)
+                                    .clip(kagamiCompactShape())
+                                    .background(if (badge.unlocked) tierAccent else colors.muted)
                         )
                     }
                 }
@@ -270,7 +249,7 @@ fun Badge3DViewerSheet(
                 KagamiSecondaryButton(
                     label = "Закрыть",
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(KagamiSpace.md))
             }
@@ -279,51 +258,38 @@ fun Badge3DViewerSheet(
 }
 
 @Composable
-fun BadgeThumbnailTile(
-    badge: KagamiBadge,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+fun BadgeThumbnailTile(badge: KagamiBadge, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalKagamiColors.current
-    val shape = kagamiControlShape()
-    val tierColor = badgeTierColor(badge.difficulty)
-
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.panel)
-            .border(
-                width = 0.8.dp,
-                color = if (badge.unlocked) tierColor.copy(alpha = 0.45f) else colors.line.copy(alpha = 0.35f),
-                shape = shape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+    KagamiListDivider(verticalPadding = 0.dp)
+    Row(
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Badge3DObject(
-            badge = badge,
-            rotX = 0f,
-            rotY = 0f,
-            size = 54.dp,
-            showExtrusion = false
-        )
-        Text(
-            text = badge.title,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (badge.unlocked) colors.ink else colors.faint,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(badge.title, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+            Text(badge.subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+        }
+        if (badge.unlocked)
+            KagamiGlyphIcon(
+                KagamiGlyph.CHECK,
+                colors.accent,
+                size = 20.dp,
+                contentDescription = "Получена",
+            )
+        else
+            Text(
+                "${(badge.progress.coerceIn(0f,1f)*100).toInt()}%",
+                color = colors.muted,
+                style = MaterialTheme.typography.bodyMedium,
+            )
     }
 }
 
 /**
  * Layered 3D sticker/medallion renderer:
- * - Renders stacked extrusion layers behind the front face offset opposite the tilt vector so
- *   the badge visibly exhibits physical thickness when rotated with a finger.
+ * - Renders stacked extrusion layers behind the front face offset opposite the tilt vector so the
+ *   badge visibly exhibits physical thickness when rotated with a finger.
  * - Overlays a dynamic specular highlight moving across the surface with [rotX]/[rotY].
  */
 @Composable
@@ -332,7 +298,7 @@ fun Badge3DObject(
     rotX: Float,
     rotY: Float,
     size: Dp,
-    showExtrusion: Boolean = true
+    showExtrusion: Boolean = true,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -341,27 +307,27 @@ fun Badge3DObject(
     val tierColor = badgeTierColor(badge.difficulty)
     val shape = if (rounded) RoundedCornerShape(percent = 24) else RoundedCornerShape(0.dp)
 
-    val customArt: ImageBitmap? = remember(badge.artAssetName) {
-        runCatching {
-            context.assets.open("badges/${badge.artAssetName}").use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
-            }
-        }.getOrNull()
-    }
+    val customArt: ImageBitmap? =
+        remember(badge.artAssetName) {
+            runCatching {
+                    context.assets.open("badges/${badge.artAssetName}").use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                }
+                .getOrNull()
+        }
 
     val glyph = remember(badge.id) { badgeFallbackGlyph(badge.id) }
     val alphaMod = if (badge.unlocked) 1f else 0.42f
 
     Box(
-        modifier = Modifier
-            .size(size)
-            .alpha(alphaMod)
-            .graphicsLayer {
+        modifier =
+            Modifier.size(size).alpha(alphaMod).graphicsLayer {
                 rotationX = rotX
                 rotationY = rotY
                 cameraDistance = 14f * density
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.Center,
     ) {
         // Extrusion thickness slices (visible depth when tilted)
         if (showExtrusion) {
@@ -369,60 +335,57 @@ fun Badge3DObject(
                 val dx = (-rotY * 0.28f * layer).roundToInt()
                 val dy = (rotX * 0.28f * layer).roundToInt()
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .offset { IntOffset(dx, dy) }
-                        .clip(shape)
-                        .background(
-                            if (badge.unlocked) {
-                                tierColor.copy(alpha = 0.22f - layer * 0.025f)
-                            } else {
-                                colors.line.copy(alpha = 0.28f)
-                            }
-                        )
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .offset { IntOffset(dx, dy) }
+                            .clip(shape)
+                            .background(
+                                if (badge.unlocked) {
+                                    tierColor.copy(alpha = 0.22f - layer * 0.025f)
+                                } else {
+                                    colors.line.copy(alpha = 0.28f)
+                                }
+                            )
                 )
             }
         }
 
         // Front face
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            colors.panelRaised,
-                            colors.background
-                        )
+            modifier =
+                Modifier.fillMaxSize()
+                    .clip(shape)
+                    .background(
+                        Brush.linearGradient(colors = listOf(colors.panelRaised, colors.background))
                     )
-                )
-                .border(
-                    width = 1.4.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            tierColor.copy(alpha = 0.85f),
-                            colors.ink.copy(alpha = 0.22f),
-                            tierColor.copy(alpha = 0.40f)
-                        )
+                    .border(
+                        width = 1.4.dp,
+                        brush =
+                            Brush.linearGradient(
+                                colors =
+                                    listOf(
+                                        tierColor.copy(alpha = 0.85f),
+                                        colors.ink.copy(alpha = 0.22f),
+                                        tierColor.copy(alpha = 0.40f),
+                                    )
+                            ),
+                        shape = shape,
                     ),
-                    shape = shape
-                ),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             if (customArt != null) {
                 Image(
                     bitmap = customArt,
                     contentDescription = badge.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 KagamiGlyphIcon(
                     glyph = glyph,
                     color = colors.ink,
                     accentColor = tierColor,
-                    size = size * 0.44f
+                    size = size * 0.44f,
                 )
             }
 
@@ -431,14 +394,16 @@ fun Badge3DObject(
                 val cx = this.size.width * (0.5f + (rotY / 55f))
                 val cy = this.size.height * (0.38f - (rotX / 55f))
                 drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (badge.unlocked) 0.24f else 0.08f),
-                            Color.Transparent
-                        ),
-                        center = Offset(cx, cy),
-                        radius = this.size.minDimension * 0.72f
-                    )
+                    brush =
+                        Brush.radialGradient(
+                            colors =
+                                listOf(
+                                    Color.White.copy(alpha = if (badge.unlocked) 0.24f else 0.08f),
+                                    Color.Transparent,
+                                ),
+                            center = Offset(cx, cy),
+                            radius = this.size.minDimension * 0.72f,
+                        )
                 )
             }
         }
@@ -446,10 +411,7 @@ fun Badge3DObject(
 }
 
 @Composable
-private fun DifficultySignalBars(
-    difficulty: BadgeDifficulty,
-    accent: Color
-) {
+private fun DifficultySignalBars(difficulty: BadgeDifficulty, accent: Color) {
     val colors = LocalKagamiColors.current
     val rounded = LocalKagamiRounded.current
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -465,7 +427,7 @@ private fun DifficultySignalBars(
                     color = if (active) accent else colors.line.copy(alpha = 0.55f),
                     topLeft = Offset(i * (barW + gap), size.height - h),
                     size = Size(barW, h),
-                    cornerRadius = r
+                    cornerRadius = r,
                 )
             }
         }
@@ -474,7 +436,7 @@ private fun DifficultySignalBars(
             style = MaterialTheme.typography.labelSmall,
             color = accent,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
         )
     }
 }
@@ -490,14 +452,15 @@ private fun badgeTierColor(difficulty: BadgeDifficulty): Color {
     }
 }
 
-private fun badgeFallbackGlyph(id: String): KagamiGlyph = when (id) {
-    "on_repeat" -> KagamiGlyph.REPEAT
-    "max_volume" -> KagamiGlyph.VOLUME
-    "night_soundtrack" -> KagamiGlyph.VINYL
-    "dual_screen" -> KagamiGlyph.SYNC_LAN
-    "night_owl" -> KagamiGlyph.MOON
-    "deep_focus" -> KagamiGlyph.SPARK
-    "collector" -> KagamiGlyph.HEART_FILLED
-    "ten_k_steps" -> KagamiGlyph.FOOTSTEPS
-    else -> KagamiGlyph.MIRROR
-}
+private fun badgeFallbackGlyph(id: String): KagamiGlyph =
+    when (id) {
+        "on_repeat" -> KagamiGlyph.REPEAT
+        "max_volume" -> KagamiGlyph.VOLUME
+        "night_soundtrack" -> KagamiGlyph.VINYL
+        "dual_screen" -> KagamiGlyph.SYNC_LAN
+        "night_owl" -> KagamiGlyph.MOON
+        "deep_focus" -> KagamiGlyph.SPARK
+        "collector" -> KagamiGlyph.HEART_FILLED
+        "ten_k_steps" -> KagamiGlyph.FOOTSTEPS
+        else -> KagamiGlyph.MIRROR
+    }

@@ -101,7 +101,7 @@ fun ProfileScreen(
                 Text(when(section){1->"Неделя";2->"Награды";else->"Профиль"},Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall,color=colors.ink)
                 if(section==0){
                     androidx.compose.material3.IconButton(onClick={section=1}){KagamiGlyphIcon(KagamiGlyph.CALENDAR,colors.ink,contentDescription="Неделя")}
-                    androidx.compose.material3.IconButton(onClick={section=2}){KagamiGlyphIcon(KagamiGlyph.SPARK,colors.accent,contentDescription="Награды")}
+                    androidx.compose.material3.IconButton(onClick={section=2}){KagamiGlyphIcon(KagamiGlyph.AWARD,colors.accent,contentDescription="Награды")}
                 }else KagamiTextAction("К профилю",{section=0})
             }
             if(section==0) KagamiSegmentedControl(options=listOf(7 to "7 дней",30 to "30 дней",90 to "90 дней"),
@@ -112,9 +112,9 @@ fun ProfileScreen(
                 val range=state.range
                 if(range!=null) {
                     ProfileDial(range){inspectedTopic=PortraitTopic.FOCUS}
-                    Habit(KagamiGlyph.MOON,"Сон за сутки",portrait?.chronotype?.avgSleepMs?.let{TelemetryFormatters.formatDuration(it)},range.sleep){inspectedTopic=PortraitTopic.CHRONOTYPE}
-                    Habit(KagamiGlyph.FOOTSTEPS,"Шагов в день",portrait?.movement?.avgStepsPerDay?.let{TelemetryFormatters.formatCount(it)},range.steps){inspectedTopic=PortraitTopic.MOVEMENT}
-                    Habit(KagamiGlyph.MEDIA,"В дни с музыкой",portrait?.music?.avgPerMusicDayMs?.let{TelemetryFormatters.formatDuration(it)},range.music){inspectedTopic=PortraitTopic.MUSIC}
+                    Habit("Сон за сутки",portrait?.chronotype?.avgSleepMs?.let{TelemetryFormatters.formatDuration(it)},range.sleep){inspectedTopic=PortraitTopic.CHRONOTYPE}
+                    Habit("Шагов в день",portrait?.movement?.avgStepsPerDay?.let{TelemetryFormatters.formatCount(it)},range.steps){inspectedTopic=PortraitTopic.MOVEMENT}
+                    Habit("Музыка в дни прослушивания",portrait?.music?.avgPerMusicDayMs?.let{TelemetryFormatters.formatDuration(it)},range.music){inspectedTopic=PortraitTopic.MUSIC}
                     KagamiListDivider(verticalPadding=0.dp)
                     if(state.geoTrackingEnabled && state.weekGeoOverview.hasData) KagamiTextAction("Места и пути за неделю",{showWeekGeoMap=true},color=colors.accent)
                     KagamiTextAction("Активность за неделю",{section=1},color=colors.accent)
@@ -122,9 +122,9 @@ fun ProfileScreen(
             }
             if ((portrait?.music?.totalListeningMs ?: 0L) > 0L) item(key = "music_taste") {
                 val mus = portrait?.music
-                KagamiMirrorCard {
+                Column {
                     KagamiSectionHeader(
-                        title = "Статистика музыки",
+                        title = "Музыка",
                         trailing = {
                             Row(
                                 modifier = Modifier
@@ -298,24 +298,8 @@ fun ProfileScreen(
                                 color = colors.muted
                             )
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(KagamiSpace.sm)) {
-                                visibleBadges.chunked(3).forEach { rowBadges ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
-                                    ) {
-                                        rowBadges.forEach { badge ->
-                                            BadgeThumbnailTile(
-                                                badge = badge,
-                                                onClick = { inspectedBadge = badge },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        repeat(3 - rowBadges.size) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
+                            visibleBadges.forEach { badge ->
+                                BadgeThumbnailTile(badge, onClick = { inspectedBadge = badge })
                             }
                         }
                     }

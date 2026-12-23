@@ -104,9 +104,15 @@ internal fun ScreenTotal(day: PersonalDay, expanded: Boolean, toggle: () -> Unit
     ) {
         Column(Modifier.weight(1.2f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Экранное время", color = c.muted, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Экранное время",
+                    Modifier.weight(1f, fill = false),
+                    color = c.muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.width(6.dp))
                 KagamiGlyphIcon(
-                    if (expanded) KagamiGlyph.CLOSE else KagamiGlyph.CHEVRON_RIGHT,
+                    if (expanded) KagamiGlyph.CHEVRON_UP else KagamiGlyph.CHEVRON_DOWN,
                     c.muted,
                     size = 15.dp,
                 )
@@ -127,8 +133,8 @@ internal fun ScreenTotal(day: PersonalDay, expanded: Boolean, toggle: () -> Unit
                         if (ms == 0L) c.line else c.accent,
                         Offset(x, size.height),
                         Offset(x, size.height - (size.height * ms / max).coerceAtLeast(2f)),
-                        step * .65f,
-                        StrokeCap.Round,
+                        step * .58f,
+                        StrokeCap.Butt,
                     )
                 }
             }

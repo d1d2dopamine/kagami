@@ -581,8 +581,8 @@ class GeoEngineTest {
         // Zoom 3.5x: residential road & minor shop appear, and full label is preserved
         assertTrue(GeoMapEngine.isLabelVisibleAtScale(residentialRoad, 3.5f))
         assertTrue(GeoMapEngine.isLabelVisibleAtScale(smallShop, 3.5f))
-        assertEquals("Кафе", GeoMapEngine.compactMapLabel("Кафе (ул. Тихая, 5)", 2.0f))
-        assertEquals("Кафе (ул. Тихая, 5)", GeoMapEngine.compactMapLabel("Кафе (ул. Тихая, 5)", 3.5f))
+        assertEquals("Пятёрочка", GeoMapEngine.compactMapLabel("Пятёрочка (ул. Центральная, 15)", 2.0f))
+        assertEquals("Пятёрочка (ул. Центральная, 15)", GeoMapEngine.compactMapLabel("Пятёрочка (ул. Центральная, 15)", 3.5f))
 
         // Hit-test directly on school center hits school_1 (not road)
         val vp = GeoMapEngine.buildViewport(GeoBBoxHelper(50.0, 50.01, 30.0, 30.01), 400f, 400f, 20f, 1f, Offset.Zero)

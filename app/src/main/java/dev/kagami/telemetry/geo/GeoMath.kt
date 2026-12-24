@@ -134,17 +134,67 @@ object GeoMath {
             is GeoGeometry.Circle -> haversineMeters(lat, lon, geometry.lat, geometry.lon) <= geometry.radiusM
             is GeoGeometry.Polygon -> pointInPolygon(lat, lon, geometry.rings)
             is GeoGeometry.MultiPolygon -> geometry.polygons.any { pointInPolygon(lat, lon, it) }
+            is GeoGeometry.LineString, is GeoGeometry.MultiLineString -> false
         }
     }
 
     /**
-     * Resolves the winning [GeoZone] for a coordinate using fast bbox prefiltering + exact
+     * Returns the visual center coordinate of any [GeoGeometry] (circle center, polygon bbox center,
+     * or midpoint of a polyline) for map labels, markers, and recentering.
+     */
+    fun geometryCenter(geometry: GeoGeometry): GeoCoord = when (geometry) {
+        is GeoGeometry.Circle -> GeoCoord(geometry.lat, geometry.lon)
+        is GeoGeometry.Polygon -> {
+            val ring = geometry.rings.firstOrNull().orEmpty()
+            if (ring.isEmpty()) {
+                GeoCoord((geometry.bbox.minLat + geometry.bbox.maxLat) * 0.5, (geometry.bbox.minLon + geometry.bbox.maxLon) * 0.5)
+            } else {
+                var sumLat = 0.0
+                var sumLon = 0.0
+                val n = if (ring.size > 1 && ring.first() == ring.last()) ring.size - 1 else ring.size
+                for (i in 0 until n) {
+                    sumLat += ring[i].lat
+                    sumLon += ring[i].lon
+                }
+                GeoCoord(sumLat / n.coerceAtLeast(1), sumLon / n.coerceAtLeast(1))
+            }
+        }
+        is GeoGeometry.MultiPolygon -> {
+            val largest = geometry.polygons.maxByOrNull { approximateRingAreaSqM(it.firstOrNull().orEmpty()) }
+            val ring = largest?.firstOrNull().orEmpty()
+            if (ring.isEmpty()) {
+                GeoCoord((geometry.bbox.minLat + geometry.bbox.maxLat) * 0.5, (geometry.bbox.minLon + geometry.bbox.maxLon) * 0.5)
+            } else {
+                var sumLat = 0.0
+                var sumLon = 0.0
+                val n = if (ring.size > 1 && ring.first() == ring.last()) ring.size - 1 else ring.size
+                for (i in 0 until n) {
+                    sumLat += ring[i].lat
+                    sumLon += ring[i].lon
+                }
+                GeoCoord(sumLat / n.coerceAtLeast(1), sumLon / n.coerceAtLeast(1))
+            }
+        }
+        is GeoGeometry.LineString -> {
+            if (geometry.points.isEmpty()) GeoCoord(0.0, 0.0)
+            else geometry.points[geometry.points.size / 2]
+        }
+        is GeoGeometry.MultiLineString -> {
+            val longest = geometry.lines.maxByOrNull { computePathDistanceMeters(it) }.orEmpty()
+            if (longest.isEmpty()) GeoCoord(0.0, 0.0)
+            else longest[longest.size / 2]
+        }
+    }
+
+    /**
+     * Resolves the winning navigable [GeoZone] for a coordinate using fast bbox prefiltering + exact
      * geometry check. Higher `priority` wins; ties break by smaller area/radius then `id`.
-     * Returns null when the point is outside all zones (`outside`).
+     * Roads and water layers are ignored. Returns null when outside all zones (`outside`).
      */
     fun resolveZone(lat: Double, lon: Double, zones: List<GeoZone>): GeoZone? {
         var best: GeoZone? = null
         for (zone in zones) {
+            if (!zone.category.isNavigableZone) continue
             if (!zone.contains(lat, lon)) continue
             if (best == null) {
                 best = zone

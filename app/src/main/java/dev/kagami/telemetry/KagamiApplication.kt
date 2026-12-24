@@ -42,8 +42,11 @@ import dev.kagami.telemetry.data.export.BackupTransferManager
 import dev.kagami.telemetry.data.prefs.KagamiPrefsStore
 import dev.kagami.telemetry.data.repo.TelemetryRepository
 import dev.kagami.telemetry.geo.GeoLocationCollector
+import dev.kagami.telemetry.geo.GeoProximityRegistrar
 import dev.kagami.telemetry.geo.GeoTripTrackStore
 import dev.kagami.telemetry.geo.GeoZoneStore
+import dev.kagami.telemetry.geo.HomeWifiPresenceMonitor
+import kotlinx.coroutines.flow.combine
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncStore
 import dev.kagami.telemetry.worker.KagamiWorkScheduler
@@ -86,6 +89,9 @@ class KagamiApplication : Application() {
     val geoTripTrackStore: GeoTripTrackStore by lazy { GeoTripTrackStore(this) }
     val geoCollector: GeoLocationCollector by lazy {
         GeoLocationCollector(this, repository, prefsStore, geoZoneStore, geoTripTrackStore)
+    }
+    val homeWifiPresenceMonitor: HomeWifiPresenceMonitor by lazy {
+        HomeWifiPresenceMonitor(this, prefsStore, repository, geoCollector)
     }
     val networkTrafficStore: NetworkTrafficStore by lazy { NetworkTrafficStore(this) }
     val networkTrafficCollector: NetworkTrafficCollector by lazy {
@@ -222,10 +228,23 @@ class KagamiApplication : Application() {
             }
         }
         runCatching { KagamiWorkScheduler.ensureScheduled(this) }
+        runCatching { homeWifiPresenceMonitor.start() }
         runCatching {
             if (prefsStore.settings.value.geoTrackingEnabled) {
                 KagamiWorkScheduler.ensureGeoScheduled(this)
             }
+        }
+        // Keep framework LocationManager proximity alert synchronized with home zone & toggle (0% GMS)
+        appScope.launch {
+            combine(
+                prefsStore.settings.map { it.geoTrackingEnabled }.distinctUntilChanged(),
+                geoZoneStore.zones
+            ) { enabled, zones -> enabled to zones }
+                .collect { (enabled, zones) ->
+                    runCatching {
+                        GeoProximityRegistrar.syncHomeGeofence(this@KagamiApplication, enabled, zones)
+                    }
+                }
         }
         appScope.launch {
             runCatching {

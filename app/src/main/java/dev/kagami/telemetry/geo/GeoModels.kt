@@ -17,8 +17,13 @@ enum class GeoCategory(
     LEISURE("leisure", "отдых", 95),
     CIVIC("civic", "учреждения", 95),
     VILLAGE("village", "населённый пункт", 10),
+    ROAD("road", "дороги", 5),
+    WATER("water", "водоёмы", 4),
     CUSTOM("custom", "места", 80),
     OUTSIDE("outside", "вне зон", 0);
+
+    val isNavigableZone: Boolean
+        get() = this != ROAD && this != WATER
 
     companion object {
         fun fromId(raw: String?): GeoCategory {
@@ -94,6 +99,26 @@ sealed interface GeoGeometry {
         override val bbox: GeoBBox = GeoMath.circleBBox(lat, lon, radiusM),
         override val areaProxySqM: Double = Math.PI * radiusM * radiusM
     ) : GeoGeometry
+
+    /**
+     * Standard GeoJSON LineString (used for offline map streets, rivers, and orientation lines).
+     * Never matches point-in-zone hitbox checks.
+     */
+    data class LineString(
+        val points: List<GeoCoord>,
+        override val bbox: GeoBBox,
+        override val areaProxySqM: Double = 0.0
+    ) : GeoGeometry
+
+    /**
+     * Standard GeoJSON MultiLineString (used for multi-segment streets and rivers).
+     * Never matches point-in-zone hitbox checks.
+     */
+    data class MultiLineString(
+        val lines: List<List<GeoCoord>>,
+        override val bbox: GeoBBox,
+        override val areaProxySqM: Double = 0.0
+    ) : GeoGeometry
 }
 
 data class GeoZone(
@@ -101,9 +126,11 @@ data class GeoZone(
     val label: String,
     val category: GeoCategory,
     val priority: Int,
-    val geometry: GeoGeometry
+    val geometry: GeoGeometry,
+    val roadClass: String? = null
 ) {
-    fun contains(lat: Double, lon: Double): Boolean = GeoMath.contains(geometry, lat, lon)
+    fun contains(lat: Double, lon: Double): Boolean =
+        category.isNavigableZone && GeoMath.contains(geometry, lat, lon)
 }
 
 /**
@@ -117,7 +144,8 @@ data class ZoneTransitionMeta(
     @SerialName("category") val category: String,
     @SerialName("prev_zone_id") val prevZoneId: String? = null,
     @SerialName("dur_ms") val durMs: Long = 0L,
-    @SerialName("steps") val steps: Int = 0
+    @SerialName("steps") val steps: Int = 0,
+    @SerialName("trigger") val trigger: String? = null
 )
 
 /**
@@ -209,6 +237,13 @@ data class GeoDayOverview(
     val hasData: Boolean get() = zoneSlices.isNotEmpty() || trips.isNotEmpty()
 }
 
+data class ZoneVisitStats(
+    val zoneId: String,
+    val totalVisits: Int,
+    val totalDurationMs: Long,
+    val lastVisitTsMs: Long?
+)
+
 data class GeoLiveStatus(
     val currentZoneId: String? = null,
     val currentZoneLabel: String? = null,
@@ -216,12 +251,25 @@ data class GeoLiveStatus(
     val onHomeWifi: Boolean = false,
     val gpsSleeping: Boolean = true,
     val inActiveTrip: Boolean = false,
+    val lastFixLat: Double? = null,
+    val lastFixLon: Double? = null,
     val lastFixTsMs: Long = 0L,
-    val lastAccuracyM: Float? = null,
+    val lastFixAccuracyM: Float? = null,
+    val lastFixProvider: String? = null,
+    val lastTransitionTsMs: Long = 0L,
+    val lastTrigger: String? = null,
     val nextRecommendedIntervalMs: Long = 0L
-)
+) {
+    val lastAccuracyM: Float? get() = lastFixAccuracyM
+}
 
 const val ZONE_ID_HOME: String = "home"
 const val ZONE_ID_OUTSIDE: String = "outside"
 const val ZONE_LABEL_HOME_RU: String = "дома"
+const val ZONE_LABEL_AWAY_RU: String = "вне дома"
 const val ZONE_LABEL_OUTSIDE_RU: String = "вне зон"
+const val TRIGGER_WIFI_DISCONNECT: String = "wifi_disconnect"
+const val TRIGGER_WIFI_RECONNECT: String = "wifi_reconnect"
+const val TRIGGER_PROXIMITY_EXIT: String = "proximity_exit"
+const val TRIGGER_PROXIMITY_ENTER: String = "proximity_enter"
+const val TRIGGER_GPS: String = "gps"

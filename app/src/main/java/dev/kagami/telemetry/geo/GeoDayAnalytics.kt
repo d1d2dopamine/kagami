@@ -2,17 +2,20 @@ package dev.kagami.telemetry.geo
 
 import dev.kagami.telemetry.data.db.DayTimelineEventRow
 import dev.kagami.telemetry.data.db.EventKind
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 
 /**
  * Pure day/week aggregator for geozone dwell times (`k=70`), trips (`k=71` + polylines),
  * and frequent routes.
  */
+@OptIn(ExperimentalSerializationApi::class)
 object GeoDayAnalytics {
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     fun parseTransitionMeta(metaJson: String?): ZoneTransitionMeta? {
@@ -165,5 +168,60 @@ object GeoDayAnalytics {
             totalDistanceM = rangeTrips.sumOf { it.distM },
             totalTripDurationMs = rangeTrips.sumOf { it.durMs }
         )
+    }
+
+    /**
+     * Aggregates per-zone visit history (visit count, total duration, last visit timestamp)
+     * from local `k=70` transitions for interactive tap-to-inspect map sheets.
+     */
+    fun computeZoneVisitStats(
+        rows: List<DayTimelineEventRow>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Map<String, ZoneVisitStats> {
+        data class Acc(
+            var visits: Int = 0,
+            var totalDurMs: Long = 0L,
+            var lastVisitTsMs: Long? = null
+        )
+
+        val transitions = rows
+            .asSequence()
+            .filter { it.kind == EventKind.ZONE_TRANSITION && it.tsMs <= nowMs }
+            .mapNotNull { row -> parseTransitionMeta(row.metaJson)?.let { row.tsMs to it } }
+            .sortedBy { it.first }
+            .toList()
+
+        if (transitions.isEmpty()) return emptyMap()
+        val accMap = LinkedHashMap<String, Acc>()
+        var prevZoneId: String? = null
+        var prevTsMs: Long = 0L
+
+        for ((ts, meta) in transitions) {
+            if (prevZoneId != null && ts > prevTsMs) {
+                val span = (ts - prevTsMs).coerceIn(0L, 48L * 3_600_000L)
+                val prevAcc = accMap.getOrPut(prevZoneId) { Acc() }
+                prevAcc.totalDurMs += span
+            }
+            val curAcc = accMap.getOrPut(meta.zoneId) { Acc() }
+            curAcc.visits += 1
+            curAcc.lastVisitTsMs = maxOf(curAcc.lastVisitTsMs ?: 0L, ts)
+            prevZoneId = meta.zoneId
+            prevTsMs = ts
+        }
+
+        // Credit ongoing stay for the most recent zone up to now (capped at 24h to avoid stale tails)
+        if (prevZoneId != null && nowMs > prevTsMs) {
+            val tail = (nowMs - prevTsMs).coerceIn(0L, 24L * 3_600_000L)
+            accMap.getOrPut(prevZoneId) { Acc() }.totalDurMs += tail
+        }
+
+        return accMap.mapValues { (zoneId, acc) ->
+            ZoneVisitStats(
+                zoneId = zoneId,
+                totalVisits = acc.visits,
+                totalDurationMs = acc.totalDurMs,
+                lastVisitTsMs = acc.lastVisitTsMs
+            )
+        }
     }
 }

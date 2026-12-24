@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import dev.kagami.telemetry.data.music.clipSessions
+import dev.kagami.telemetry.geo.GeoDayAnalytics
+import dev.kagami.telemetry.geo.ZoneVisitStats
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -542,6 +544,17 @@ class TelemetryRepository(
         } else {
             packageDao.findByName(pkgName)?.id ?: insertedId
         }
+    }
+
+    suspend fun getTimelineEventsInRange(fromTsMs: Long, toTsMs: Long): List<DayTimelineEventRow> {
+        return eventDao.getTimelineEventsInRange(fromTsMs, toTsMs)
+    }
+
+    suspend fun getZoneVisitStats(lookbackDays: Int = 90): Map<String, ZoneVisitStats> {
+        val nowMs = System.currentTimeMillis()
+        val fromMs = nowMs - lookbackDays.coerceAtLeast(1).toLong() * 24L * 3_600_000L
+        val rows = eventDao.getTimelineEventsInRange(fromMs, nowMs + 1L)
+        return GeoDayAnalytics.computeZoneVisitStats(rows, nowMs)
     }
 
     private fun resolvePackageMeta(pkgName: String): Pair<String, Int> {

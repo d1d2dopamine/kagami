@@ -132,6 +132,210 @@ class GeoLocationCollector(
     }
 
     /**
+     * Event-driven leave-home handler triggered by [HomeWifiPresenceMonitor] after the 50s
+     * disconnect debounce. Emits an objective leave-home transition and runs ONE bounded
+     * single-shot location check (no continuous GPS, no wakelock).
+     */
+    suspend fun onHomeWifiDisconnectedEvent(
+        nowMs: Long = System.currentTimeMillis()
+    ): GeoTickResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val settings = prefsStore.settings.value
+            val currentState = loadState()
+            val zones = zoneStore.zones.value
+
+            // Optional single-shot fast fix (only if geo tracking & fine location are enabled)
+            val quickFix = if (settings.geoTrackingEnabled && PermissionInspector.hasFineLocationPermission(appContext)) {
+                acquireSingleFix(timeoutMs = QUICK_SINGLE_FIX_TIMEOUT_MS)
+            } else {
+                null
+            }
+
+            // If a high-accuracy GPS fix confirms the user is still squarely inside their compact
+            // home geofence (e.g. manually turned off Wi-Fi while sitting at home), don't fake an outing.
+            if (quickFix != null && quickFix.accuracyM <= 25f) {
+                val matched = GeoMath.resolveZone(quickFix.lat, quickFix.lon, zones)
+                if (matched != null && (matched.category == GeoCategory.HOME || matched.id == ZONE_ID_HOME)) {
+                    val updatedState = currentState.copy(
+                        onHomeWifi = false,
+                        lastFixLat = quickFix.lat,
+                        lastFixLon = quickFix.lon,
+                        lastFixTsMs = quickFix.tsMs,
+                        lastFixAccuracyM = quickFix.accuracyM,
+                        lastFixProvider = quickFix.provider
+                    )
+                    saveState(updatedState)
+                    val status = toLiveStatus(updatedState, gpsSleeping = true, nextIntervalMs = 0L)
+                    _liveStatus.value = status
+                    return@withContext GeoTickResult("wifi_off_at_home", status, 0L)
+                }
+            }
+
+            var update = GeoStateMachine.onHomeWifiDisconnected(
+                state = currentState,
+                zones = zones,
+                nowMs = nowMs
+            )
+            persistUpdate(update, nowMs, TRIGGER_WIFI_DISCONNECT)
+
+            // If we got a valid fix outside home, feed it immediately so zone & trip start accurately
+            if (quickFix != null) {
+                val fixUpdate = GeoStateMachine.onLocationFix(
+                    state = update.nextState,
+                    fix = quickFix,
+                    zones = zones
+                )
+                persistUpdate(fixUpdate, nowMs, "wifi_leave_fix")
+                update = fixUpdate
+            }
+
+            val status = toLiveStatus(
+                update.nextState,
+                gpsSleeping = !settings.geoTrackingEnabled,
+                nextIntervalMs = if (settings.geoTrackingEnabled) update.nextRecommendedIntervalMs else 0L
+            )
+            _liveStatus.value = status
+            GeoTickResult(TRIGGER_WIFI_DISCONNECT, status, status.nextRecommendedIntervalMs)
+        }
+    }
+
+    /**
+     * Event-driven return-home handler triggered immediately when physical home Wi-Fi reconnects.
+     * Closes short 3-10 minute outings cleanly and puts GPS back to sleep.
+     */
+    suspend fun onHomeWifiReconnectedEvent(
+        nowMs: Long = System.currentTimeMillis()
+    ): GeoTickResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val currentState = loadState()
+            val zones = zoneStore.zones.value
+            val update = GeoStateMachine.onHomeWifiTick(
+                state = currentState,
+                zones = zones,
+                nowMs = nowMs,
+                trigger = TRIGGER_WIFI_RECONNECT
+            )
+            persistUpdate(update, nowMs, TRIGGER_WIFI_RECONNECT)
+            val status = toLiveStatus(update.nextState, gpsSleeping = true, nextIntervalMs = 0L)
+            _liveStatus.value = status
+            GeoTickResult(TRIGGER_WIFI_RECONNECT, status, 0L)
+        }
+    }
+
+    /**
+     * Event-driven handler for Android framework `LocationManager.addProximityAlert` on the
+     * compact home geofence. Cross-checks home Wi-Fi and uses at most one quick single-shot fix.
+     */
+    suspend fun onProximityAlertEvent(
+        entering: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): GeoTickResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val settings = prefsStore.settings.value
+            val currentState = loadState()
+            if (!settings.geoTrackingEnabled) {
+                val status = toLiveStatus(currentState, gpsSleeping = true, nextIntervalMs = 0L)
+                _liveStatus.value = status
+                return@withContext GeoTickResult("disabled", status, 0L)
+            }
+
+            val zones = zoneStore.zones.value
+            val homeHashes = settings.allHomeNetworkHashes
+            val (onWifi, currentWifiHash) = runCatching {
+                DeviceSnapshotCollector(appContext, repository).readCurrentWifiState()
+            }.getOrDefault(false to null)
+            val onHomeWifiNow = onWifi && !currentWifiHash.isNullOrBlank() && currentWifiHash in homeHashes
+
+            // If proximity says EXIT while still solidly on home Wi-Fi, ignore GPS drift indoors.
+            if (!entering && onHomeWifiNow) {
+                val status = toLiveStatus(currentState, gpsSleeping = true, nextIntervalMs = 0L)
+                _liveStatus.value = status
+                return@withContext GeoTickResult("proximity_ignored_home_wifi", status, 0L)
+            }
+
+            var update = GeoStateMachine.onProximityAlert(
+                state = currentState,
+                zones = zones,
+                entering = entering,
+                nowMs = nowMs
+            )
+            val tag = if (entering) TRIGGER_PROXIMITY_ENTER else TRIGGER_PROXIMITY_EXIT
+            persistUpdate(update, nowMs, tag)
+
+            if (!entering && PermissionInspector.hasFineLocationPermission(appContext)) {
+                val fix = acquireSingleFix(timeoutMs = QUICK_SINGLE_FIX_TIMEOUT_MS)
+                if (fix != null) {
+                    val fixUpdate = GeoStateMachine.onLocationFix(update.nextState, fix, zones)
+                    persistUpdate(fixUpdate, nowMs, "proximity_fix")
+                    update = fixUpdate
+                }
+            }
+
+            val status = toLiveStatus(
+                update.nextState,
+                gpsSleeping = entering || onHomeWifiNow,
+                nextIntervalMs = if (entering || onHomeWifiNow) 0L else update.nextRecommendedIntervalMs
+            )
+            _liveStatus.value = status
+            GeoTickResult(tag, status, status.nextRecommendedIntervalMs)
+        }
+    }
+
+    /**
+     * Interactive one-shot position refresh for the offline map's "Обновить позицию" button.
+     * Respects home Wi-Fi and never starts continuous GPS.
+     */
+    suspend fun refreshSingleFixNow(
+        nowMs: Long = System.currentTimeMillis()
+    ): GeoLiveStatus = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val settings = prefsStore.settings.value
+            val currentState = loadState()
+            val zones = zoneStore.zones.value
+            val homeHashes = settings.allHomeNetworkHashes
+            val (onWifi, currentWifiHash) = runCatching {
+                DeviceSnapshotCollector(appContext, repository).readCurrentWifiState()
+            }.getOrDefault(false to null)
+            val onHomeWifiNow = onWifi && !currentWifiHash.isNullOrBlank() && currentWifiHash in homeHashes
+
+            if (PermissionInspector.hasFineLocationPermission(appContext)) {
+                val fix = acquireSingleFix(timeoutMs = QUICK_SINGLE_FIX_TIMEOUT_MS)
+                if (fix != null) {
+                    val updatedState = if (settings.geoTrackingEnabled && !onHomeWifiNow) {
+                        val upd = GeoStateMachine.onLocationFix(currentState, fix, zones)
+                        persistUpdate(upd, nowMs, "map_refresh")
+                        upd.nextState
+                    } else {
+                        val next = currentState.copy(
+                            onHomeWifi = onHomeWifiNow,
+                            lastFixLat = fix.lat,
+                            lastFixLon = fix.lon,
+                            lastFixTsMs = fix.tsMs,
+                            lastFixAccuracyM = fix.accuracyM,
+                            lastFixProvider = fix.provider
+                        )
+                        saveState(next)
+                        next
+                    }
+                    val status = toLiveStatus(updatedState, gpsSleeping = onHomeWifiNow, nextIntervalMs = 0L)
+                    _liveStatus.value = status
+                    return@withContext status
+                }
+            }
+
+            val fallback = if (onHomeWifiNow) {
+                val upd = GeoStateMachine.onHomeWifiTick(currentState, zones, nowMs)
+                saveState(upd.nextState)
+                toLiveStatus(upd.nextState, gpsSleeping = true, nextIntervalMs = 0L)
+            } else {
+                toLiveStatus(currentState, gpsSleeping = false, nextIntervalMs = 0L)
+            }
+            _liveStatus.value = fallback
+            fallback
+        }
+    }
+
+    /**
      * Grabs a single fresh coordinate fix for the in-app "Запомнить текущее место" flow.
      */
     suspend fun captureCurrentFixForZone(timeoutMs: Long = GPS_FIX_TIMEOUT_MS): GeoFix? =
@@ -267,8 +471,13 @@ class GeoLocationCollector(
         onHomeWifi = s.onHomeWifi,
         gpsSleeping = gpsSleeping,
         inActiveTrip = s.activeTripStartMs > 0L,
+        lastFixLat = s.lastFixLat,
+        lastFixLon = s.lastFixLon,
         lastFixTsMs = s.lastFixTsMs,
-        lastAccuracyM = s.lastFixAccuracyM,
+        lastFixAccuracyM = s.lastFixAccuracyM,
+        lastFixProvider = s.lastFixProvider,
+        lastTransitionTsMs = s.lastTransitionTsMs,
+        lastTrigger = s.lastTrigger,
         nextRecommendedIntervalMs = nextIntervalMs
     )
 
@@ -276,5 +485,6 @@ class GeoLocationCollector(
         private const val PREFS_NAME = "kagami_geo_engine_state"
         private const val KEY_SNAPSHOT = "snapshot_json"
         private const val GPS_FIX_TIMEOUT_MS = 12_000L
+        private const val QUICK_SINGLE_FIX_TIMEOUT_MS = 8_000L
     }
 }

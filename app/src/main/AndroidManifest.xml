@@ -64,6 +64,11 @@
         </receiver>
 
         <receiver
+            android:name=".geo.GeoProximityReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.KagamiTodayWidgetProvider"
             android:exported="true"
             android:label="@string/app_name">

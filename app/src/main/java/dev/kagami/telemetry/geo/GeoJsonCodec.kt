@@ -17,12 +17,14 @@ import java.util.Locale
 
 /**
  * Pure Kotlin RFC 7946 GeoJSON FeatureCollection parser & encoder.
- * Supports `Polygon`, `MultiPolygon`, and `Point` (with `properties.radius_m`).
+ * Supports `Polygon`, `MultiPolygon`, `Point` (with `properties.radius_m`),
+ * `LineString`, and `MultiLineString` (streets & rivers for offline map orientation).
  * Keeps coordinate order `[lon, lat]` strictly compliant with RFC 7946.
  */
 object GeoJsonCodec {
 
     const val DEFAULT_CIRCLE_RADIUS_M: Double = 60.0
+    const val DEFAULT_HOME_RADIUS_M: Double = 40.0
 
     private val prettyJson = Json {
         prettyPrint = true
@@ -50,7 +52,11 @@ object GeoJsonCodec {
             val geometry = parseGeometry(geomObj, props) ?: return@forEachIndexed
 
             val rawCategory = props?.stringField("category")
-            val category = GeoCategory.fromId(rawCategory)
+            val category = when {
+                !rawCategory.isNullOrBlank() -> GeoCategory.fromId(rawCategory)
+                geometry is GeoGeometry.LineString || geometry is GeoGeometry.MultiLineString -> GeoCategory.ROAD
+                else -> GeoCategory.CUSTOM
+            }
             val label = props?.stringField("label")
                 ?: props?.stringField("name")
                 ?: props?.stringField("id")
@@ -65,13 +71,15 @@ object GeoJsonCodec {
                 suffix++
             }
             val priority = props?.intField("priority") ?: category.defaultPriority
+            val roadClass = props?.stringField("road_class") ?: props?.stringField("highway")
 
             result += GeoZone(
                 id = uniqueId,
                 label = label.trim(),
                 category = category,
                 priority = priority,
-                geometry = geometry
+                geometry = geometry,
+                roadClass = roadClass
             )
         }
         return result
@@ -91,6 +99,9 @@ object GeoJsonCodec {
                             put("priority", zone.priority)
                             if (zone.geometry is GeoGeometry.Circle) {
                                 put("radius_m", zone.geometry.radiusM.toInt())
+                            }
+                            if (!zone.roadClass.isNullOrBlank()) {
+                                put("road_class", zone.roadClass)
                             }
                         })
                         put("geometry", encodeGeometry(zone.geometry))
@@ -131,8 +142,27 @@ object GeoJsonCodec {
                 val area = polygons.sumOf { GeoMath.approximateRingAreaSqM(it[0]) }
                 GeoGeometry.MultiPolygon(polygons = polygons, bbox = bbox, areaProxySqM = area)
             }
+            "LineString" -> {
+                val pts = parseLine(coordsElem)
+                if (pts.size < 2) return null
+                GeoGeometry.LineString(points = pts, bbox = GeoMath.computeBBox(listOf(pts)))
+            }
+            "MultiLineString" -> {
+                val arr = runCatching { coordsElem.jsonArray }.getOrNull() ?: return null
+                val lines = arr.mapNotNull { lineElem ->
+                    val pts = parseLine(lineElem)
+                    pts.takeIf { it.size >= 2 }
+                }
+                if (lines.isEmpty()) return null
+                GeoGeometry.MultiLineString(lines = lines, bbox = GeoMath.computeBBox(lines))
+            }
             else -> null
         }
+    }
+
+    private fun parseLine(elem: JsonElement): List<GeoCoord> {
+        val arr = runCatching { elem.jsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { parseCoord(it) }
     }
 
     private fun parseRings(elem: JsonElement): List<List<GeoCoord>> {
@@ -173,6 +203,27 @@ object GeoJsonCodec {
                 for (poly in geometry.polygons) {
                     add(encodeRings(poly))
                 }
+            })
+        }
+        is GeoGeometry.LineString -> buildJsonObject {
+            put("type", "LineString")
+            put("coordinates", encodeLine(geometry.points))
+        }
+        is GeoGeometry.MultiLineString -> buildJsonObject {
+            put("type", "MultiLineString")
+            put("coordinates", buildJsonArray {
+                for (line in geometry.lines) {
+                    add(encodeLine(line))
+                }
+            })
+        }
+    }
+
+    private fun encodeLine(points: List<GeoCoord>): JsonArray = buildJsonArray {
+        for (pt in points) {
+            add(buildJsonArray {
+                add(JsonPrimitive(roundCoord(pt.lon)))
+                add(JsonPrimitive(roundCoord(pt.lat)))
             })
         }
     }

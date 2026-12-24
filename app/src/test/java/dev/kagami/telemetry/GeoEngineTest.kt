@@ -11,14 +11,23 @@ import dev.kagami.telemetry.geo.GeoEngineSnapshot
 import dev.kagami.telemetry.geo.GeoFix
 import dev.kagami.telemetry.geo.GeoGeometry
 import dev.kagami.telemetry.geo.GeoJsonCodec
+import dev.kagami.telemetry.geo.GeoLiveStatus
 import dev.kagami.telemetry.geo.GeoMath
 import dev.kagami.telemetry.geo.GeoStateMachine
 import dev.kagami.telemetry.geo.GeoZone
+import dev.kagami.telemetry.geo.HomeWifiPresenceMonitor
 import dev.kagami.telemetry.geo.StoredGeoTrip
+import dev.kagami.telemetry.geo.TRIGGER_PROXIMITY_ENTER
+import dev.kagami.telemetry.geo.TRIGGER_PROXIMITY_EXIT
+import dev.kagami.telemetry.geo.TRIGGER_WIFI_DISCONNECT
+import dev.kagami.telemetry.geo.TRIGGER_WIFI_RECONNECT
 import dev.kagami.telemetry.geo.TripSummaryMeta
 import dev.kagami.telemetry.geo.ZONE_ID_HOME
 import dev.kagami.telemetry.geo.ZONE_ID_OUTSIDE
 import dev.kagami.telemetry.geo.ZoneTransitionMeta
+import dev.kagami.telemetry.ui.components.GeoMapEngine
+import androidx.compose.ui.geometry.Offset
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -442,5 +451,161 @@ class GeoEngineTest {
         )
         assertEquals(2, replaced.size)
         assertEquals("Remote Home", replaced.first { it.id == "home" }.label)
+    }
+
+    @Test
+    fun shortWifiOuting_andProximityAlert_emitExactTriggersAndDurations() {
+        val home = GeoZone("home", "дом", GeoCategory.HOME, 100, GeoGeometry.Circle(50.010, 30.010, 40.0))
+        val zones = listOf(home)
+        val t0 = 1_700_000_000_000L
+
+        // Start at home on Wi-Fi
+        var u = GeoStateMachine.onHomeWifiTick(GeoEngineSnapshot(), zones, t0)
+        assertEquals(ZONE_ID_HOME, u.nextState.currentZoneId)
+        assertTrue(u.nextState.onHomeWifi)
+
+        // Disconnect from home Wi-Fi for a 5-minute errand
+        val tLeave = t0 + 3_600_000L
+        u = GeoStateMachine.onHomeWifiDisconnected(u.nextState, zones, tLeave)
+        assertEquals(ZONE_ID_OUTSIDE, u.nextState.currentZoneId)
+        assertFalse(u.nextState.onHomeWifi)
+        assertEquals(TRIGGER_WIFI_DISCONNECT, u.emittedTransition?.second?.trigger)
+
+        // Reconnect 5 minutes later -> return transition carries exact 5m duration
+        val tReturn = tLeave + 5L * 60_000L
+        u = GeoStateMachine.onHomeWifiTick(u.nextState, zones, tReturn, stepDeltaSinceLastTick = 320, trigger = TRIGGER_WIFI_RECONNECT)
+        assertEquals(ZONE_ID_HOME, u.nextState.currentZoneId)
+        assertTrue(u.nextState.onHomeWifi)
+        assertEquals(0L, u.nextRecommendedIntervalMs)
+        assertEquals(TRIGGER_WIFI_RECONNECT, u.emittedTransition?.second?.trigger)
+        assertEquals(5L * 60_000L, u.emittedTransition?.second?.durMs)
+        assertEquals(320, u.emittedTransition?.second?.steps)
+
+        // Framework proximity alert exit & enter (0% GMS)
+        val tProxExit = tReturn + 600_000L
+        u = GeoStateMachine.onProximityAlert(u.nextState, zones, entering = false, nowMs = tProxExit)
+        assertEquals(ZONE_ID_OUTSIDE, u.nextState.currentZoneId)
+        assertEquals(TRIGGER_PROXIMITY_EXIT, u.emittedTransition?.second?.trigger)
+
+        val tProxEnter = tProxExit + 4L * 60_000L
+        u = GeoStateMachine.onProximityAlert(u.nextState, zones, entering = true, nowMs = tProxEnter)
+        assertEquals(ZONE_ID_HOME, u.nextState.currentZoneId)
+        assertFalse("Proximity enter alone must not pretend Wi-Fi is connected", u.nextState.onHomeWifi)
+        assertEquals(TRIGGER_PROXIMITY_ENTER, u.emittedTransition?.second?.trigger)
+    }
+
+    @Test
+    fun geoJsonLineStringAndWater_roundTripAndNeverHijackZoneMatching() {
+        val raw = """
+        {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "properties": {"id": "road_main", "label": "ул. Центральная", "category": "road", "road_class": "primary", "priority": 8},
+              "geometry": {"type": "LineString", "coordinates": [[30.000, 50.000], [30.020, 50.000]]}
+            },
+            {
+              "type": "Feature",
+              "properties": {"id": "river_1", "label": "р. Река", "category": "water", "priority": 4},
+              "geometry": {"type": "MultiLineString", "coordinates": [[[30.000, 50.005], [30.020, 50.005]]]}
+            },
+            {
+              "type": "Feature",
+              "properties": {"id": "shop_1", "label": "Магазин", "category": "shop", "priority": 96, "radius_m": 45},
+              "geometry": {"type": "Point", "coordinates": [30.010, 50.000]}
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val parsed = GeoJsonCodec.parseFeatureCollection(raw)
+        assertEquals(3, parsed.size)
+        val road = parsed.first { it.id == "road_main" }
+        assertEquals(GeoCategory.ROAD, road.category)
+        assertEquals("primary", road.roadClass)
+        assertTrue(road.geometry is GeoGeometry.LineString)
+        assertFalse(road.contains(50.000, 30.005))
+
+        // Standing directly on the road away from the shop resolves to null (outside), NOT road_main
+        assertNull(GeoMath.resolveZone(50.000, 30.002, parsed))
+        assertEquals("shop_1", GeoMath.resolveZone(50.000, 30.010, parsed)?.id)
+
+        // Round-trip encode/decode preserves LineString & MultiLineString
+        val reparsed = GeoJsonCodec.parseFeatureCollection(GeoJsonCodec.encodeFeatureCollection(parsed))
+        assertEquals(3, reparsed.size)
+        assertTrue(reparsed.first { it.id == "river_1" }.geometry is GeoGeometry.MultiLineString)
+    }
+
+    @Test
+    fun homeWifiAutoDetect_requiresMultiNightDominance() {
+        val day1 = 1_700_000_000_000L
+        val day2 = day1 + 24L * 3_600_000L
+        val goodSamples = listOf(
+            day1 to "hash_home",
+            day1 + 3_600_000L to "hash_home",
+            day2 to "hash_home",
+            day2 + 3_600_000L to "hash_other"
+        )
+        assertEquals("hash_home", HomeWifiPresenceMonitor.inferDominantHomeWifiHash(goodSamples, ZoneOffset.UTC))
+
+        // Single night only -> must NOT auto-lock
+        val singleNight = listOf(day1 to "hash_home", day1 + 1000L to "hash_home", day1 + 2000L to "hash_home")
+        assertNull(HomeWifiPresenceMonitor.inferDominantHomeWifiHash(singleNight, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun mapEngine_zoomLabelsHitTestAndVisitStatsWorkDeterministically() {
+        val primaryRoad = GeoZone(
+            "r1", "ул. Главная", GeoCategory.ROAD, 8,
+            GeoGeometry.LineString(listOf(GeoCoord(50.0, 30.0), GeoCoord(50.01, 30.01)), GeoBBoxHelper(50.0, 50.01, 30.0, 30.01)),
+            roadClass = "primary"
+        )
+        val residentialRoad = GeoZone(
+            "r2", "ул. Тихая", GeoCategory.ROAD, 5,
+            GeoGeometry.LineString(listOf(GeoCoord(50.0, 30.0), GeoCoord(50.01, 30.0)), GeoBBoxHelper(50.0, 50.01, 30.0, 30.0)),
+            roadClass = "residential"
+        )
+        val home = GeoZone("home", "Дом", GeoCategory.HOME, 100, GeoGeometry.Circle(50.005, 30.005, 40.0))
+        val school = GeoZone("school_1", "Школа №1", GeoCategory.SCHOOL, 100, GeoGeometry.Circle(50.008, 30.008, 60.0))
+        val smallShop = GeoZone("shop_1", "Кафе (ул. Тихая, 5)", GeoCategory.SHOP, 95, GeoGeometry.Circle(50.002, 30.002, 35.0))
+        val zones = listOf(primaryRoad, residentialRoad, home, school, smallShop)
+
+        // Zoom 1.0x: primary road, home, school visible; residential road & minor shop hidden
+        assertTrue(GeoMapEngine.isLabelVisibleAtScale(primaryRoad, 1.0f))
+        assertTrue(GeoMapEngine.isLabelVisibleAtScale(home, 1.0f))
+        assertTrue(GeoMapEngine.isLabelVisibleAtScale(school, 1.0f))
+        assertFalse(GeoMapEngine.isLabelVisibleAtScale(residentialRoad, 1.0f))
+        assertFalse(GeoMapEngine.isLabelVisibleAtScale(smallShop, 1.0f))
+
+        // Zoom 3.5x: residential road & minor shop appear, and full label is preserved
+        assertTrue(GeoMapEngine.isLabelVisibleAtScale(residentialRoad, 3.5f))
+        assertTrue(GeoMapEngine.isLabelVisibleAtScale(smallShop, 3.5f))
+        assertEquals("Кафе", GeoMapEngine.compactMapLabel("Кафе (ул. Тихая, 5)", 2.0f))
+        assertEquals("Кафе (ул. Тихая, 5)", GeoMapEngine.compactMapLabel("Кафе (ул. Тихая, 5)", 3.5f))
+
+        // Hit-test directly on school center hits school_1 (not road)
+        val vp = GeoMapEngine.buildViewport(GeoBBoxHelper(50.0, 50.01, 30.0, 30.01), 400f, 400f, 20f, 1f, Offset.Zero)
+        val schoolScreenPt = vp.project(GeoCoord(50.008, 30.008))
+        assertEquals("school_1", GeoMapEngine.hitTestZone(schoolScreenPt, vp, zones, touchRadiusPx = 24f)?.id)
+
+        // Marker resolves cleanly for Home Wi-Fi vs GPS
+        val markerWifi = GeoMapEngine.resolveCurrentMarker(GeoLiveStatus(onHomeWifi = true), zones)
+        assertNotNull(markerWifi)
+        assertTrue(markerWifi!!.isHomeWifi)
+        assertEquals("сейчас · дома по Wi-Fi", markerWifi.statusText)
+
+        // Visit stats aggregation
+        val t0 = 1_700_000_000_000L
+        val rows = listOf(
+            DayTimelineEventRow(t0, EventKind.ZONE_TRANSITION, null, null, 0L, GeoDayAnalytics.encodeTransitionMeta(ZoneTransitionMeta("home", "Дом", "home"))),
+            DayTimelineEventRow(t0 + 3_600_000L, EventKind.ZONE_TRANSITION, null, null, 0L, GeoDayAnalytics.encodeTransitionMeta(ZoneTransitionMeta("school_1", "Школа №1", "school"))),
+            DayTimelineEventRow(t0 + 7_200_000L, EventKind.ZONE_TRANSITION, null, null, 0L, GeoDayAnalytics.encodeTransitionMeta(ZoneTransitionMeta("home", "Дом", "home")))
+        )
+        val stats = GeoDayAnalytics.computeZoneVisitStats(rows, nowMs = t0 + 9_000_000L)
+        assertEquals(2, stats["home"]?.totalVisits)
+        assertEquals(1, stats["school_1"]?.totalVisits)
+        assertEquals(3_600_000L, stats["school_1"]?.totalDurationMs)
+        assertEquals(t0 + 3_600_000L, stats["school_1"]?.lastVisitTsMs)
     }
 }

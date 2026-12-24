@@ -410,13 +410,16 @@ fun HealthScreen(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Offline geozones & paths (opt-in, GPS 100% OFF on home Wi-Fi)
                     val geoLive = state.geoLiveStatus
+                    val navigableGeoZones = remember(state.geoZones) {
+                        state.geoZones.filter { it.category.isNavigableZone }
+                    }
                     val geoSub = when {
                         !settings.geoTrackingEnabled -> "выключено"
-                        recordingMode -> "активно, зон: ${state.geoZones.size}"
+                        recordingMode -> "активно, зон: ${navigableGeoZones.size}"
                         geoLive.onHomeWifi -> "дома (Wi-Fi), GPS спит"
                         perms?.fineLocationGranted != true -> "нужен доступ к геолокации"
-                        !geoLive.currentZoneLabel.isNullOrBlank() -> "сейчас: ${geoLive.currentZoneLabel.lowercase(Locale.getDefault())}, зон: ${state.geoZones.size}"
-                        else -> "зон: ${state.geoZones.size}, путей: ${state.geoTrips.size}"
+                        !geoLive.currentZoneLabel.isNullOrBlank() -> "сейчас: ${geoLive.currentZoneLabel.lowercase(Locale.getDefault())}, зон: ${navigableGeoZones.size}"
+                        else -> "зон: ${navigableGeoZones.size}, путей: ${state.geoTrips.size}"
                     }
                     ToggleSettingRow(
                         title = "Геозоны и пути",
@@ -527,9 +530,9 @@ fun HealthScreen(
                                 )
                             }
 
-                            if (state.geoZones.isNotEmpty() && !recordingMode) {
+                            if (navigableGeoZones.isNotEmpty() && !recordingMode) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    state.geoZones.take(8).forEach { z ->
+                                    navigableGeoZones.take(8).forEach { z ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -569,9 +572,9 @@ fun HealthScreen(
                                             }
                                         }
                                     }
-                                    if (state.geoZones.size > 8) {
+                                    if (navigableGeoZones.size > 8) {
                                         Text(
-                                            text = "и ещё ${state.geoZones.size - 8} зон",
+                                            text = "и ещё ${navigableGeoZones.size - 8} зон",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = colors.faint
                                         )

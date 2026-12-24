@@ -18,6 +18,9 @@ data class GeoEngineSnapshot(
     val lastFixLon: Double? = null,
     val lastFixTsMs: Long = 0L,
     val lastFixAccuracyM: Float? = null,
+    val lastFixProvider: String? = null,
+    val lastTransitionTsMs: Long = 0L,
+    val lastTrigger: String? = null,
     val activeTripStartMs: Long = 0L,
     val activeTripFromZoneId: String? = null,
     val activeTripFromLabel: String? = null,
@@ -83,7 +86,8 @@ object GeoStateMachine {
         state: GeoEngineSnapshot,
         zones: List<GeoZone>,
         nowMs: Long,
-        stepDeltaSinceLastTick: Int = 0
+        stepDeltaSinceLastTick: Int = 0,
+        trigger: String? = null
     ): GeoEngineUpdate {
         val homeZone = zones.firstOrNull { it.category == GeoCategory.HOME || it.id == ZONE_ID_HOME }
         val homeId = homeZone?.id ?: ZONE_ID_HOME
@@ -103,13 +107,15 @@ object GeoStateMachine {
             val prevDur = if (state.currentZoneEnteredAtMs > 0L) {
                 (nowMs - state.currentZoneEnteredAtMs).coerceAtLeast(0L)
             } else 0L
+            val effTrigger = trigger ?: if (state.currentZoneId != null) TRIGGER_WIFI_RECONNECT else null
             transition = nowMs to ZoneTransitionMeta(
                 zoneId = homeId,
                 label = homeLabel,
                 category = GeoCategory.HOME.id,
                 prevZoneId = state.currentZoneId,
                 durMs = prevDur,
-                steps = state.currentZoneSteps + steps
+                steps = state.currentZoneSteps + steps,
+                trigger = effTrigger
             )
             // If returning from an active away trip, close the trip into Home.
             if (state.activeTripStartMs > 0L && state.activeTripPoints.size >= 2) {
@@ -127,6 +133,8 @@ object GeoStateMachine {
                 currentZoneCategory = GeoCategory.HOME.id,
                 currentZoneEnteredAtMs = nowMs,
                 currentZoneSteps = 0,
+                lastTransitionTsMs = nowMs,
+                lastTrigger = effTrigger,
                 activeTripStartMs = 0L,
                 activeTripFromZoneId = null,
                 activeTripFromLabel = null,
@@ -143,6 +151,149 @@ object GeoStateMachine {
             emittedTrip = completedTrip,
             nextRecommendedIntervalMs = 0L // 0 = GPS completely off while on home Wi-Fi
         )
+    }
+
+    /**
+     * Event-driven leave-home transition fired after the debounced home Wi-Fi disconnect (45-60s).
+     * Captures short outings (3-10 min, e.g. taking out trash) even if no GPS polling tick ran.
+     */
+    fun onHomeWifiDisconnected(
+        state: GeoEngineSnapshot,
+        zones: List<GeoZone>,
+        nowMs: Long,
+        stepDeltaSinceLastTick: Int = 0
+    ): GeoEngineUpdate {
+        val wasAtHome = state.onHomeWifi ||
+            state.currentZoneId == ZONE_ID_HOME ||
+            state.currentZoneCategory == GeoCategory.HOME.id
+        if (!wasAtHome) {
+            return GeoEngineUpdate(
+                nextState = state.copy(onHomeWifi = false),
+                nextRecommendedIntervalMs = ACTIVE_MOVEMENT_INTERVAL_MS
+            )
+        }
+        val homeZone = zones.firstOrNull { it.category == GeoCategory.HOME || it.id == ZONE_ID_HOME }
+        val prevId = state.currentZoneId ?: homeZone?.id ?: ZONE_ID_HOME
+        val prevLabel = state.currentZoneLabel ?: homeZone?.label ?: ZONE_LABEL_HOME_RU
+        val steps = stepDeltaSinceLastTick.coerceAtLeast(0)
+        val prevDur = if (state.currentZoneEnteredAtMs > 0L) {
+            (nowMs - state.currentZoneEnteredAtMs).coerceAtLeast(0L)
+        } else 0L
+
+        val transition = nowMs to ZoneTransitionMeta(
+            zoneId = ZONE_ID_OUTSIDE,
+            label = ZONE_LABEL_AWAY_RU,
+            category = GeoCategory.OUTSIDE.id,
+            prevZoneId = prevId,
+            durMs = prevDur,
+            steps = state.currentZoneSteps + steps,
+            trigger = TRIGGER_WIFI_DISCONNECT
+        )
+
+        val seedPoints = if (homeZone != null) {
+            val c = GeoMath.geometryCenter(homeZone.geometry)
+            listOf(CompactTrackPoint(c.lat, c.lon, 0))
+        } else if (state.lastFixLat != null && state.lastFixLon != null) {
+            listOf(CompactTrackPoint(state.lastFixLat, state.lastFixLon, 0))
+        } else {
+            emptyList()
+        }
+
+        val next = state.copy(
+            currentZoneId = ZONE_ID_OUTSIDE,
+            currentZoneLabel = ZONE_LABEL_AWAY_RU,
+            currentZoneCategory = GeoCategory.OUTSIDE.id,
+            currentZoneEnteredAtMs = nowMs,
+            currentZoneSteps = 0,
+            pendingZoneId = null,
+            pendingZoneHits = 0,
+            onHomeWifi = false,
+            lastTransitionTsMs = nowMs,
+            lastTrigger = TRIGGER_WIFI_DISCONNECT,
+            activeTripStartMs = nowMs,
+            activeTripFromZoneId = prevId,
+            activeTripFromLabel = prevLabel,
+            activeTripSteps = 0,
+            activeTripPoints = seedPoints
+        )
+
+        return GeoEngineUpdate(
+            nextState = next,
+            emittedTransition = transition,
+            emittedTrip = null,
+            nextRecommendedIntervalMs = ACTIVE_MOVEMENT_INTERVAL_MS
+        )
+    }
+
+    /**
+     * Event-driven transition from Android framework `LocationManager.addProximityAlert`
+     * on the compact home geofence (zero GMS, zero continuous GPS).
+     */
+    fun onProximityAlert(
+        state: GeoEngineSnapshot,
+        zones: List<GeoZone>,
+        entering: Boolean,
+        nowMs: Long,
+        stepDeltaSinceLastTick: Int = 0
+    ): GeoEngineUpdate {
+        return if (entering) {
+            onHomeWifiTick(
+                state = state,
+                zones = zones,
+                nowMs = nowMs,
+                stepDeltaSinceLastTick = stepDeltaSinceLastTick,
+                trigger = TRIGGER_PROXIMITY_ENTER
+            ).let { upd ->
+                // Preserve real Wi-Fi flag (proximity enter doesn't guarantee Wi-Fi is connected yet)
+                upd.copy(nextState = upd.nextState.copy(onHomeWifi = state.onHomeWifi))
+            }
+        } else {
+            val wasAtHome = state.currentZoneId == ZONE_ID_HOME ||
+                state.currentZoneCategory == GeoCategory.HOME.id
+            if (!wasAtHome) {
+                return GeoEngineUpdate(
+                    nextState = state,
+                    nextRecommendedIntervalMs = ACTIVE_MOVEMENT_INTERVAL_MS
+                )
+            }
+            val homeZone = zones.firstOrNull { it.category == GeoCategory.HOME || it.id == ZONE_ID_HOME }
+            val prevId = state.currentZoneId ?: homeZone?.id ?: ZONE_ID_HOME
+            val prevLabel = state.currentZoneLabel ?: homeZone?.label ?: ZONE_LABEL_HOME_RU
+            val steps = stepDeltaSinceLastTick.coerceAtLeast(0)
+            val prevDur = if (state.currentZoneEnteredAtMs > 0L) {
+                (nowMs - state.currentZoneEnteredAtMs).coerceAtLeast(0L)
+            } else 0L
+            val transition = nowMs to ZoneTransitionMeta(
+                zoneId = ZONE_ID_OUTSIDE,
+                label = ZONE_LABEL_AWAY_RU,
+                category = GeoCategory.OUTSIDE.id,
+                prevZoneId = prevId,
+                durMs = prevDur,
+                steps = state.currentZoneSteps + steps,
+                trigger = TRIGGER_PROXIMITY_EXIT
+            )
+            val next = state.copy(
+                currentZoneId = ZONE_ID_OUTSIDE,
+                currentZoneLabel = ZONE_LABEL_AWAY_RU,
+                currentZoneCategory = GeoCategory.OUTSIDE.id,
+                currentZoneEnteredAtMs = nowMs,
+                currentZoneSteps = 0,
+                pendingZoneId = null,
+                pendingZoneHits = 0,
+                onHomeWifi = false,
+                lastTransitionTsMs = nowMs,
+                lastTrigger = TRIGGER_PROXIMITY_EXIT,
+                activeTripStartMs = if (state.activeTripStartMs > 0L) state.activeTripStartMs else nowMs,
+                activeTripFromZoneId = state.activeTripFromZoneId ?: prevId,
+                activeTripFromLabel = state.activeTripFromLabel ?: prevLabel
+            )
+            GeoEngineUpdate(
+                nextState = next,
+                emittedTransition = transition,
+                emittedTrip = null,
+                nextRecommendedIntervalMs = ACTIVE_MOVEMENT_INTERVAL_MS
+            )
+        }
     }
 
     /**
@@ -190,7 +341,8 @@ object GeoStateMachine {
             lastFixLat = fix.lat,
             lastFixLon = fix.lon,
             lastFixTsMs = fix.tsMs,
-            lastFixAccuracyM = fix.accuracyM
+            lastFixAccuracyM = fix.accuracyM,
+            lastFixProvider = fix.provider
         )
 
         var emittedTransition: Pair<Long, ZoneTransitionMeta>? = null
@@ -228,7 +380,8 @@ object GeoStateMachine {
                 category = candidateCategory.id,
                 prevZoneId = prevZoneId,
                 durMs = prevDur,
-                steps = state.currentZoneSteps + steps
+                steps = state.currentZoneSteps + steps,
+                trigger = TRIGGER_GPS
             )
 
             val enteringAnchor = isAnchorCategory(candidateCategory)
@@ -298,6 +451,8 @@ object GeoStateMachine {
                 currentZoneCategory = candidateCategory.id,
                 currentZoneEnteredAtMs = fix.tsMs,
                 currentZoneSteps = 0,
+                lastTransitionTsMs = fix.tsMs,
+                lastTrigger = TRIGGER_GPS,
                 pendingZoneId = null,
                 pendingZoneHits = 0
             )

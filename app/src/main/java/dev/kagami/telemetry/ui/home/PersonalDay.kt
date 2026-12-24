@@ -177,9 +177,12 @@ internal fun personalDay(
 }
 
 internal fun currentPlace(live: GeoLiveStatus, homeWifi: Boolean, now: Long): String? {
-    if (homeWifi) return "Дома"
-    if (live.lastFixTsMs <= 0 || now - live.lastFixTsMs !in 0..15 * 60000L) return null
+    if (live.onHomeWifi || homeWifi) return "Дома"
+    val recentFix = live.lastFixTsMs > 0L && now - live.lastFixTsMs in 0L..15 * 60_000L
+    val recentTransition = live.lastTransitionTsMs > 0L && now - live.lastTransitionTsMs in 0L..30 * 60_000L
+    if (!recentFix && !recentTransition) return null
     if (live.currentCategory == GeoCategory.HOME || live.currentZoneId == ZONE_ID_HOME)
         return "Дома"
     return live.currentZoneLabel?.takeIf { it.isNotBlank() }
+        ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 }

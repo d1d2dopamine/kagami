@@ -72,7 +72,10 @@ data class DailyScrollSummary(
 object ScrollBehaviorAnalyzer {
 
     const val STABLE_WATCH_THRESHOLD_MS: Long = 60_000L
-    const val SAME_TITLE_COALESCE_GAP_MS: Long = 60_000L
+    const val SAME_TITLE_COALESCE_GAP_MS: Long = 180_000L
+    const val SHORT_CLIP_MAX_TRACK_DUR_MS: Long = 180_000L
+    const val RAPID_FLIP_CLUSTER_GAP_MS: Long = 90_000L
+    const val RAPID_FLIP_MIN_RUN_ITEMS: Int = 2
     const val SESSION_MERGE_GAP_MS: Long = 30_000L
     const val BURST_ENTRY_DEDUP_GAP_MS: Long = 30_000L
     const val BURST_ENTRIES_PER_HOUR_THRESHOLD: Int = 4
@@ -354,7 +357,19 @@ object ScrollBehaviorAnalyzer {
         val titleKey: String,
         val rawPlayedMs: Long,
         val startMs: Long,
-        val endMs: Long
+        val endMs: Long,
+        val trackDurMs: Long?,
+        val isCheckpoint: Boolean
+    )
+
+    private data class CoalescedBlock(
+        val titleKey: String,
+        val totalRawMs: Long,
+        val startMs: Long,
+        val endMs: Long,
+        val maxTrackDurMs: Long?,
+        val hasCheckpoint: Boolean,
+        val intervals: List<TimeInterval>
     )
 
     private fun computeSingleVideoBreakdown(
@@ -428,25 +443,59 @@ object ScrollBehaviorAnalyzer {
                 titleKey = titleKey,
                 rawPlayedMs = played,
                 startMs = rawStart,
-                endMs = rawEnd
+                endMs = rawEnd,
+                trackDurMs = meta?.trackDurMs?.takeIf { it > 0L },
+                isCheckpoint = meta?.isCheckpoint == true
             )
         }.sortedBy { it.startMs }
 
-        // Coalesce consecutive plays of the same video title within <= 60s gap so a brief pause
-        // doesn't split one watched video into two short clips.
-        val coalescedBlocks = ArrayList<Pair<Long, MutableList<TimeInterval>>>()
+        // Titles that are clearly regular long-form videos (either duration > 3m, had a mid-video
+        // checkpoint, or accumulated >= 60s across the day) must never be mislabeled as Shorts/clips.
+        val totalMsByTitle = HashMap<String, Long>()
+        val longFormTitles = HashSet<String>()
+        for (play in plays) {
+            if (play.titleKey.isNotEmpty()) {
+                totalMsByTitle[play.titleKey] = (totalMsByTitle[play.titleKey] ?: 0L) + play.rawPlayedMs
+                if (play.isCheckpoint || (play.trackDurMs != null && play.trackDurMs > SHORT_CLIP_MAX_TRACK_DUR_MS)) {
+                    longFormTitles += play.titleKey
+                }
+            }
+        }
+        for ((titleKey, sumMs) in totalMsByTitle) {
+            if (sumMs >= STABLE_WATCH_THRESHOLD_MS) {
+                longFormTitles += titleKey
+            }
+        }
+
+        // Coalesce consecutive plays of the same video title within <= 3m gap so a pause or
+        // checkpoint doesn't split one watched video into fragments.
+        val coalescedBlocks = ArrayList<CoalescedBlock>()
         var currentTitle: String? = null
         var currentTotalRaw = 0L
+        var currentFirstStart = Long.MAX_VALUE
         var currentLastEnd = Long.MIN_VALUE
+        var currentMaxTrackDur: Long? = null
+        var currentHasCheckpoint = false
         var currentIntervals = ArrayList<TimeInterval>()
 
         fun flushBlock() {
             if (currentIntervals.isNotEmpty()) {
-                coalescedBlocks += currentTotalRaw to currentIntervals
+                coalescedBlocks += CoalescedBlock(
+                    titleKey = currentTitle.orEmpty(),
+                    totalRawMs = currentTotalRaw,
+                    startMs = currentFirstStart,
+                    endMs = currentLastEnd,
+                    maxTrackDurMs = currentMaxTrackDur,
+                    hasCheckpoint = currentHasCheckpoint,
+                    intervals = currentIntervals
+                )
             }
             currentTitle = null
             currentTotalRaw = 0L
+            currentFirstStart = Long.MAX_VALUE
             currentLastEnd = Long.MIN_VALUE
+            currentMaxTrackDur = null
+            currentHasCheckpoint = false
             currentIntervals = ArrayList()
         }
 
@@ -462,12 +511,19 @@ object ScrollBehaviorAnalyzer {
             if (canCoalesce) {
                 currentTotalRaw += play.rawPlayedMs
                 currentLastEnd = maxOf(currentLastEnd, play.endMs)
+                if (play.trackDurMs != null) {
+                    currentMaxTrackDur = maxOf(currentMaxTrackDur ?: 0L, play.trackDurMs)
+                }
+                if (play.isCheckpoint) currentHasCheckpoint = true
                 currentIntervals += TimeInterval(clippedStart, clippedEnd)
             } else {
                 flushBlock()
                 currentTitle = play.titleKey
                 currentTotalRaw = play.rawPlayedMs
+                currentFirstStart = play.startMs
                 currentLastEnd = play.endMs
+                currentMaxTrackDur = play.trackDurMs
+                currentHasCheckpoint = play.isCheckpoint
                 currentIntervals += TimeInterval(clippedStart, clippedEnd)
             }
         }
@@ -475,13 +531,34 @@ object ScrollBehaviorAnalyzer {
 
         val watchRaw = ArrayList<TimeInterval>()
         val rapidRaw = ArrayList<TimeInterval>()
-        for ((totalRawMs, intervals) in coalescedBlocks) {
-            if (totalRawMs >= STABLE_WATCH_THRESHOLD_MS) {
-                watchRaw += intervals
+        val pendingShorts = ArrayList<CoalescedBlock>()
+
+        fun flushPendingShorts() {
+            if (pendingShorts.isEmpty()) return
+            val target = if (pendingShorts.size >= RAPID_FLIP_MIN_RUN_ITEMS) rapidRaw else watchRaw
+            for (b in pendingShorts) {
+                target += b.intervals
+            }
+            pendingShorts.clear()
+        }
+
+        for (block in coalescedBlocks) {
+            val isLongFormOrStable = block.totalRawMs >= STABLE_WATCH_THRESHOLD_MS ||
+                block.hasCheckpoint ||
+                (block.maxTrackDurMs != null && block.maxTrackDurMs > SHORT_CLIP_MAX_TRACK_DUR_MS) ||
+                (block.titleKey.isNotEmpty() && block.titleKey in longFormTitles)
+            if (isLongFormOrStable) {
+                flushPendingShorts()
+                watchRaw += block.intervals
             } else {
-                rapidRaw += intervals
+                val prev = pendingShorts.lastOrNull()
+                if (prev != null && (block.startMs - prev.endMs) > RAPID_FLIP_CLUSTER_GAP_MS) {
+                    flushPendingShorts()
+                }
+                pendingShorts += block
             }
         }
+        flushPendingShorts()
 
         val watchInFg = intersectIntervals(coveredFg, mergeIntervals(watchRaw))
         val browseIntervals = subtractIntervals(coveredFg, watchInFg)

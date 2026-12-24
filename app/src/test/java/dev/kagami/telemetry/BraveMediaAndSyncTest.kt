@@ -331,4 +331,70 @@ class BraveMediaAndSyncTest {
         assertEquals(30_000L, tail.first().playedMs)
         assertEquals(true, tail.first().meta.isCheckpoint)
     }
+
+    @Test
+    fun mediaSessionAccumulator_pauseCheckpointPersistsImmediatelyAndPreservesRepeatOne() {
+        val acc = MediaSessionAccumulator()
+        val track = MediaTrackKey(
+            packageName = "com.skiy.lane",
+            artist = "Radiohead",
+            title = "Creep",
+            album = "Pablo Honey",
+            trackDurMs = 120_000L
+        )
+        val t0 = 1_700_000_000_000L
+        // Play 70s, then pause and immediately checkpoint to SQLite (protects against OEM process freeze)
+        acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0, playbackPositionMs = 0L)
+        acc.onPlaybackUpdate("com.skiy.lane", false, false, track, "bluetooth", t0 + 70_000L, playbackPositionMs = 70_000L)
+        val pauseSaved = acc.checkpointPackage("com.skiy.lane", t0 + 70_000L, flushPartial = true)
+        assertEquals(1, pauseSaved.size)
+        assertEquals(70_000L, pauseSaved.first().playedMs)
+        assertTrue(pauseSaved.first().meta.isCheckpoint != true)
+
+        // Resume 10s later (< 30s merge window) and play remaining 50s -> loops to pos=0 (Repeat-1!)
+        acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0 + 80_000L, playbackPositionMs = 70_000L)
+        assertEquals(120_000L, acc.currentPlayedMs("com.skiy.lane", t0 + 130_000L))
+        val repeatTail = acc.onPlaybackUpdate("com.skiy.lane", true, false, track, "bluetooth", t0 + 130_000L, playbackPositionMs = 0L)
+        assertEquals(1, repeatTail.size)
+        assertEquals(50_000L, repeatTail.first().playedMs)
+        assertEquals(true, repeatTail.first().meta.isCheckpoint)
+
+        // Loop #2 finishes after 120s -> counted as a brand-new start (starts = 2 total, 240s total)
+        val loop2 = acc.onPlaybackUpdate("com.skiy.lane", false, true, track, "bluetooth", t0 + 250_000L, playbackPositionMs = 120_000L)
+        assertEquals(1, loop2.size)
+        assertEquals(120_000L, loop2.first().playedMs)
+        assertTrue(loop2.first().meta.isCheckpoint != true)
+
+        val players = mapOf(1L to dev.kagami.telemetry.data.db.PackageEntity(1L, "com.skiy.lane", "Lane"))
+        val rows = (pauseSaved + repeatTail + loop2).map { s ->
+            dev.kagami.telemetry.data.db.EventEntity(
+                tsMs = s.endTsMs,
+                tzOffsetMin = 0,
+                kind = dev.kagami.telemetry.data.db.EventKind.MEDIA_SESSION,
+                pkgId = 1L,
+                valInt = s.playedMs,
+                metaJson = MediaSessionAccumulator.encodeMeta(s.meta)
+            )
+        }
+        val lib = dev.kagami.telemetry.data.music.listeningLibrary(
+            hot = rows,
+            cold = emptyList(),
+            players = players,
+            archiveErrors = 0,
+            from = t0 - 1_000L,
+            until = t0 + 3_600_000L,
+            zone = java.time.ZoneOffset.UTC
+        )
+        assertEquals(240_000L, lib.totalMs)
+        assertEquals(2, lib.tracks.single().starts)
+    }
+
+    @Test
+    fun cleanVideoTitle_truncatesSurrogatePairsSafelyWithoutBrokenUtf16() {
+        val glyph = "\uD80C\uDC1E" // U+1301E Egyptian hieroglyph (2 UTF-16 code units)
+        val raw = "A" + glyph.repeat(80) // odd offset puts a high surrogate right at index 139
+        val cleaned = MediaContentClassifier.cleanVideoTitle(raw, "channel")!!
+        assertTrue(cleaned.length <= 140)
+        assertTrue(!Character.isHighSurrogate(cleaned.last()))
+    }
 }

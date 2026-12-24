@@ -623,15 +623,17 @@ private fun AppBadgeRow(
             }
         }
         if (videoBreakdown != null && videoBreakdown.hasVerifiedCoverage) {
+            val showClips = videoBreakdown.rapidFlipMs >= 60_000L
+            val feedMs = if (showClips) videoBreakdown.silentBrowseMs else videoBreakdown.browseMs
             val parts = buildList {
                 if (videoBreakdown.watchMs > 0L) {
                     add("просмотр ${TelemetryFormatters.formatDurationCompact(videoBreakdown.watchMs)}")
                 }
-                if (videoBreakdown.rapidFlipMs >= 60_000L) {
+                if (showClips) {
                     add("клипы ${TelemetryFormatters.formatDurationCompact(videoBreakdown.rapidFlipMs)}")
                 }
-                if (videoBreakdown.browseMs > 0L) {
-                    add("лента ${TelemetryFormatters.formatDurationCompact(videoBreakdown.browseMs)}")
+                if (feedMs > 0L) {
+                    add("лента ${TelemetryFormatters.formatDurationCompact(feedMs)}")
                 }
             }
             if (parts.isNotEmpty()) {

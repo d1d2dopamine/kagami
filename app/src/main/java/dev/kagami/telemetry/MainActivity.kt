@@ -412,7 +412,8 @@ private fun KagamiRootApp(
                             }
                             MusicScreen(
                                 state = musicState,
-                                onSelectSection = musicViewModel::setSection,
+                                onSelectTab = musicViewModel::setTab,
+                                onSelectTopCategory = musicViewModel::setTopCategory,
                                 onSelectPeriodEnd = musicViewModel::selectPeriodEnd,
                                 onDays = musicViewModel::setDays,
                                 onSelectSource = musicViewModel::setSource,

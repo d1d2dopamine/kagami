@@ -241,11 +241,14 @@ fun AppDeepDiveSheet(
 
             // Verified video / browse split if available
             val vb = deepDive.videoBreakdown
-            if (vb != null && vb.hasVerifiedCoverage && (vb.watchMs + vb.rapidFlipMs + vb.browseMs) > 0L) {
-                val sum = (vb.watchMs + vb.rapidFlipMs + vb.browseMs).coerceAtLeast(1L)
+            if (vb != null && vb.hasVerifiedCoverage && (vb.watchMs + vb.rapidFlipMs + vb.silentBrowseMs) > 0L) {
+                val showClips = vb.rapidFlipMs >= 60_000L
+                val displayClipsMs = if (showClips) vb.rapidFlipMs else 0L
+                val displayFeedMs = if (showClips) vb.silentBrowseMs else vb.browseMs
+                val sum = (vb.watchMs + displayClipsMs + displayFeedMs).coerceAtLeast(1L)
                 val watchFrac = (vb.watchMs.toFloat() / sum.toFloat()).coerceIn(0f, 1f)
-                val clipFrac = (vb.rapidFlipMs.toFloat() / sum.toFloat()).coerceIn(0f, 1f)
-                val browseFrac = (vb.browseMs.toFloat() / sum.toFloat()).coerceIn(0f, 1f)
+                val clipFrac = (displayClipsMs.toFloat() / sum.toFloat()).coerceIn(0f, 1f)
+                val browseFrac = (displayFeedMs.toFloat() / sum.toFloat()).coerceIn(0f, 1f)
 
                 Column(
                     modifier = Modifier
@@ -310,9 +313,9 @@ fun AppDeepDiveSheet(
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (vb.rapidFlipMs >= 60_000L) {
+                        if (showClips) {
                             Text(
-                                text = "клипы ${TelemetryFormatters.formatDurationCompact(vb.rapidFlipMs)}",
+                                text = "клипы ${TelemetryFormatters.formatDurationCompact(displayClipsMs)}",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = PlexMonoFamily,
                                     fontFeatureSettings = "tnum"
@@ -322,16 +325,18 @@ fun AppDeepDiveSheet(
                                 softWrap = false
                             )
                         }
-                        Text(
-                            text = "лента ${TelemetryFormatters.formatDurationCompact(vb.browseMs)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = PlexMonoFamily,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = colors.muted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        if (displayFeedMs > 0L) {
+                            Text(
+                                text = "лента ${TelemetryFormatters.formatDurationCompact(displayFeedMs)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = PlexMonoFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = colors.muted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }

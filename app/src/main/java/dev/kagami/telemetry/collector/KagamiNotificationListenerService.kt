@@ -28,14 +28,25 @@ class KagamiNotificationListenerService : NotificationListenerService() {
     private val lastNotifTsByPkg = ConcurrentHashMap<String, Long>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        // PRIVACY GUARANTEE: notification titles, texts, senders, and extras are NEVER read.
+        // PRIVACY GUARANTEE: notification titles, texts, senders, and extras values are NEVER read.
+        if (sbn == null) return
+        val notif = sbn.notification ?: return
+        val app = applicationContext as? KagamiApplication ?: return
+
+        // Event-driven wakeup nudge for media transport notifications (0 text read): if a player
+        // starts or switches track while its controller wasn't yet attached, rescan immediately.
+        val isMediaTransport = notif.category == Notification.CATEGORY_TRANSPORT ||
+            (sbn.isOngoing && notif.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true)
+        if (isMediaTransport) {
+            app.mediaSessionEngine.onMediaNotificationSignal(sbn.packageName)
+            return
+        }
+
         // Only when the user explicitly opts into the notification-noise counter do we record
         // the bare packageName + timestamp (debounced per package).
-        if (sbn == null || sbn.isOngoing) return
-        val notif = sbn.notification ?: return
+        if (sbn.isOngoing) return
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if (notif.category in IGNORED_NOTIFICATION_CATEGORIES) return
-        val app = applicationContext as? KagamiApplication ?: return
         if (!app.prefsStore.settings.value.notificationCountEnabled) return
         val pkg = sbn.packageName?.takeIf { it.isNotBlank() } ?: return
         if (pkg == packageName || UsageEventsCollector.isSystemNoisePackage(pkg)) return

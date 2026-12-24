@@ -95,6 +95,7 @@ data class ActiveMediaSessionInfo(
 
 data class MediaSessionLiveState(
     val listenerConnected: Boolean = false,
+    val serviceBound: Boolean = false,
     val activeSessions: List<ActiveMediaSessionInfo> = emptyList(),
     val lastRecordedSummary: String? = null,
     val saveFailed: Boolean = false
@@ -109,6 +110,10 @@ object MediaSessionLiveRegistry {
             if (connected) state.copy(listenerConnected = true)
             else state.copy(listenerConnected = false, activeSessions = emptyList())
         }
+    }
+
+    fun setServiceBound(bound: Boolean) {
+        _state.update { it.copy(serviceBound = bound) }
     }
 
     fun updateActiveSessions(sessions: List<ActiveMediaSessionInfo>) {
@@ -151,6 +156,7 @@ class MediaSessionAccumulator(
         var track: MediaTrackKey,
         var audioOutput: String,
         var accumulatedPlayedMs: Long = 0L,
+        var flushedPlayedMsInCurrentLoop: Long = 0L,
         var playingSinceMs: Long? = null,
         var pausedAtMs: Long? = null,
         var lastPlaybackPosMs: Long? = null,
@@ -234,7 +240,8 @@ class MediaSessionAccumulator(
             val prevPos = existing.lastPlaybackPosMs
             val prevPosTs = existing.lastPlaybackPosTsMs
             val duration = existing.track.trackDurMs ?: cleanTrack.trackDurMs
-            val currentElapsed = existing.accumulatedPlayedMs +
+            val currentElapsed = existing.flushedPlayedMsInCurrentLoop +
+                existing.accumulatedPlayedMs +
                 (existing.playingSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L)
             val extrapolatedPrevPos = if (prevPos != null && prevPosTs != null && nowMs > prevPosTs && existing.pausedAtMs == null) {
                 prevPos + ((nowMs - prevPosTs) * existing.playbackSpeed).toLong()
@@ -357,7 +364,8 @@ class MediaSessionAccumulator(
     fun currentPlayedMs(packageName: String, nowMs: Long): Long {
         val state = sessionsByPkg[packageName] ?: return 0L
         val running = state.playingSinceMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L
-        return (state.accumulatedPlayedMs + running).coerceAtMost(MAX_SINGLE_SESSION_MS)
+        return (state.flushedPlayedMsInCurrentLoop + state.accumulatedPlayedMs + running)
+            .coerceAtMost(MAX_SINGLE_SESSION_MS)
     }
 
     @Synchronized
@@ -463,11 +471,13 @@ class MediaSessionAccumulator(
                     isCheckpoint = false
                 )
                 state.hasEmittedCheckpoint = true
+                state.flushedPlayedMsInCurrentLoop = remaining
                 state.accumulatedPlayedMs = 0L
                 state.intervals.clear()
                 if (started != null) state.playingSinceMs = nowMs
             } else {
                 // Keep remainder (< trackDur) accumulating into the next loop
+                state.flushedPlayedMsInCurrentLoop = 0L
                 state.accumulatedPlayedMs = if (started != null) 0L else remaining
                 state.intervals.clear()
                 if (started != null) {
@@ -494,6 +504,8 @@ class MediaSessionAccumulator(
             isCheckpoint = state.hasEmittedCheckpoint
         )
         state.hasEmittedCheckpoint = true
+        state.flushedPlayedMsInCurrentLoop = (state.flushedPlayedMsInCurrentLoop + cappedTotal)
+            .coerceAtMost(MAX_SINGLE_SESSION_MS)
         state.accumulatedPlayedMs = 0L
         state.intervals.clear()
         if (started != null) {

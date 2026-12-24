@@ -985,6 +985,45 @@ class TelemetryCoreTest {
     }
 
     @Test
+    fun scrollAnalyzer_doesNotMisclassifyLongVideosCheckpointsOrSingleShortAsClips() {
+        val minMs = 60_000L
+        val secMs = 1_000L
+        val hourMs = 60L * minMs
+        val dayStart = 1_700_006_400_000L
+        val dayEnd = dayStart + 24L * hourMs
+        val yt = "com.google.android.youtube"
+
+        fun meta(title: String, trackDurMs: Long? = null, checkpoint: Boolean? = null) =
+            MediaSessionAccumulator.encodeMeta(
+                MediaSessionMeta(artist = "Ch", title = title, trackDurMs = trackDurMs, isCheckpoint = checkpoint)
+            )
+
+        val fgStart = dayStart + 11L * hourMs
+        val fgEnd = fgStart + 20L * minMs
+
+        val rows = listOf(
+            DayTimelineEventRow(fgEnd, EventKind.ACTIVITY_PAUSED, 1L, yt, 20L * minMs),
+            // 1. Brief 35s preview of a 45-minute video (trackDurMs = 2700s) -> watch, NOT clips
+            DayTimelineEventRow(fgStart + 1L * minMs + 35L * secMs, EventKind.MEDIA_SESSION, 1L, yt, 35L * secMs, meta("Long Podcast", 2_700_000L)),
+            // 2. 45s checkpoint tail of a 20-minute video -> watch, NOT clips
+            DayTimelineEventRow(fgStart + 4L * minMs + 45L * secMs, EventKind.MEDIA_SESSION, 1L, yt, 45L * secMs, meta("Deep Essay", 1_200_000L, checkpoint = true)),
+            // 3. Single standalone 35s short meme with no consecutive shorts -> watch, NOT clips
+            DayTimelineEventRow(fgStart + 9L * minMs + 35L * secMs, EventKind.MEDIA_SESSION, 1L, yt, 35L * secMs, meta("Single Meme", 39_000L))
+        )
+
+        val breakdown = ScrollBehaviorAnalyzer.computeVideoBreakdowns(
+            rows = rows,
+            rangeStartMs = dayStart,
+            rangeEndMs = dayEnd,
+            mediaVerifiedSinceMs = dayStart
+        )[yt]
+        assertNotNull(breakdown)
+        assertEquals(0L, breakdown!!.rapidFlipMs)
+        assertEquals(115L * secMs, breakdown.watchMs)
+        assertEquals(20L * minMs - 115L * secMs, breakdown.silentBrowseMs)
+    }
+
+    @Test
     fun scrollAnalyzer_computesWatchlistBrowseLongSessionsNightAndBurstHours() {
         val minMs = 60_000L
         val hourMs = 60L * minMs

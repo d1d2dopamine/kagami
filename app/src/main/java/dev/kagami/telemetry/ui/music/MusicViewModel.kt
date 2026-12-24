@@ -30,7 +30,13 @@ import java.time.LocalDate
 
 enum class MediaSection { MUSIC, VIDEO }
 
+enum class MediaTab { RECENT, TOP, VIDEO }
+
+enum class MediaTopCategory { TRACKS, ARTISTS, VIDEOS }
+
 data class MusicUiState(
+    val tab: MediaTab = MediaTab.RECENT,
+    val topCategory: MediaTopCategory = MediaTopCategory.TRACKS,
     val section: MediaSection = MediaSection.MUSIC,
     val endDay: LocalDate = LocalDate.now(),
     val days: Int = 0,
@@ -50,22 +56,30 @@ private data class MusicPeriodRequest(
     val retry: Int
 )
 
+private data class MusicModeState(
+    val tab: MediaTab,
+    val topCategory: MediaTopCategory,
+    val section: MediaSection
+)
+
 private data class MusicFilterState(
-    val section: MediaSection,
+    val mode: MusicModeState,
     val order: TrackOrder,
     val query: String,
     val likedOnly: Boolean
 )
 
 /**
- * Activity-scoped ViewModel for the Media tab (separate Music & Video views) so switching tabs
- * NEVER drops the loaded [ListeningLibrary] or flashes an empty loading screen.
+ * Activity-scoped ViewModel for the Media tab (Recent Music, Top Rankings, Video) so switching
+ * tabs NEVER drops the loaded [ListeningLibrary] or flashes an empty loading screen.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MusicViewModel(
     private val store: ListeningStore
 ) : ViewModel() {
 
+    private val tabFlow = MutableStateFlow(MediaTab.RECENT)
+    private val topCategoryFlow = MutableStateFlow(MediaTopCategory.TRACKS)
     private val sectionFlow = MutableStateFlow(MediaSection.MUSIC)
     private val endDayFlow = MutableStateFlow(LocalDate.now())
     private val daysFlow = MutableStateFlow(0)
@@ -89,8 +103,12 @@ class MusicViewModel(
         store.observe(req.endDay, req.days, sourceFlow, contentKindFlow)
     }
 
-    private val filterFlow = combine(sectionFlow, orderFlow, queryFlow, likedOnlyFlow) { section, order, query, liked ->
-        MusicFilterState(section, order, query, liked)
+    private val modeFlow = combine(tabFlow, topCategoryFlow, sectionFlow) { tab, topCategory, section ->
+        MusicModeState(tab, topCategory, section)
+    }
+
+    private val filterFlow = combine(modeFlow, orderFlow, queryFlow, likedOnlyFlow) { mode, order, query, liked ->
+        MusicFilterState(mode, order, query, liked)
     }
 
     val uiState: StateFlow<MusicUiState> = combine(
@@ -99,20 +117,27 @@ class MusicViewModel(
         filterFlow,
         libraryFlow
     ) { period, source, filter, lib ->
-        val isVideo = filter.section == MediaSection.VIDEO
+        val isVideo = filter.mode.section == MediaSection.VIDEO
         val effectiveLikedOnly = !isVideo && filter.likedOnly
-        val rows = lib.select(filter.order, filter.query, effectiveLikedOnly)
-        val rankedGroups = if (isVideo) {
-            rankVideoSources(rows, filter.order)
+        val effectiveOrder = if (filter.mode.tab == MediaTab.TOP && filter.order == TrackOrder.RECENT) {
+            TrackOrder.TIME
         } else {
-            rankArtists(rows, filter.order)
+            filter.order
+        }
+        val rows = lib.select(effectiveOrder, filter.query, effectiveLikedOnly)
+        val rankedGroups = if (isVideo) {
+            rankVideoSources(rows, effectiveOrder)
+        } else {
+            rankArtists(rows, effectiveOrder)
         }
         MusicUiState(
-            section = filter.section,
+            tab = filter.mode.tab,
+            topCategory = filter.mode.topCategory,
+            section = filter.mode.section,
             endDay = period.endDay,
             days = period.days,
             source = source,
-            order = filter.order,
+            order = effectiveOrder,
             query = filter.query,
             likedOnly = effectiveLikedOnly,
             library = lib,
@@ -143,6 +168,44 @@ class MusicViewModel(
         }
     }
 
+    fun setTab(tab: MediaTab) {
+        val prevSection = sectionFlow.value
+        val nextSection = when (tab) {
+            MediaTab.RECENT -> MediaSection.MUSIC
+            MediaTab.VIDEO -> MediaSection.VIDEO
+            MediaTab.TOP -> if (topCategoryFlow.value == MediaTopCategory.VIDEOS) MediaSection.VIDEO else MediaSection.MUSIC
+        }
+        tabFlow.value = tab
+        if (prevSection != nextSection) {
+            queryFlow.value = ""
+            sectionFlow.value = nextSection
+            sourceFlow.value = if (nextSection == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+        }
+        if (nextSection == MediaSection.VIDEO) {
+            likedOnlyFlow.value = false
+        }
+        when (tab) {
+            MediaTab.RECENT, MediaTab.VIDEO -> orderFlow.value = TrackOrder.RECENT
+            MediaTab.TOP -> if (orderFlow.value == TrackOrder.RECENT) orderFlow.value = TrackOrder.TIME
+        }
+    }
+
+    fun setTopCategory(category: MediaTopCategory) {
+        if (topCategoryFlow.value == category && tabFlow.value == MediaTab.TOP) return
+        topCategoryFlow.value = category
+        if (tabFlow.value != MediaTab.TOP) return
+        val prevSection = sectionFlow.value
+        val nextSection = if (category == MediaTopCategory.VIDEOS) MediaSection.VIDEO else MediaSection.MUSIC
+        if (prevSection != nextSection) {
+            queryFlow.value = ""
+            sectionFlow.value = nextSection
+            sourceFlow.value = if (nextSection == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+        }
+        if (nextSection == MediaSection.VIDEO) {
+            likedOnlyFlow.value = false
+        }
+    }
+
     fun setSection(section: MediaSection) {
         if (sectionFlow.value == section) return
         sectionFlow.value = section
@@ -159,8 +222,10 @@ class MusicViewModel(
     ) {
         endDayFlow.value = endDay
         daysFlow.value = days
+        tabFlow.value = if (section == MediaSection.VIDEO) MediaTab.VIDEO else MediaTab.RECENT
         sectionFlow.value = section
         sourceFlow.value = if (section == MediaSection.VIDEO) SOURCE_VIDEO else SOURCE_NO_VIDEO
+        orderFlow.value = TrackOrder.RECENT
         queryFlow.value = ""
         likedOnlyFlow.value = false
     }

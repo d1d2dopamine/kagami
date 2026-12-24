@@ -53,21 +53,22 @@ fun MediaSessionDiagnosticsCard(
                 ) {
                     KagamiStatusDot(
                         when {
-                            liveState.listenerConnected -> colors.ok
-                            accessGranted -> colors.accent
+                            liveState.listenerConnected && liveState.serviceBound -> colors.ok
+                            liveState.listenerConnected || accessGranted -> colors.accent
                             else -> colors.danger
                         }
                     )
                     Text(
                         text = when {
-                            liveState.listenerConnected -> "MediaSession подключён"
+                            liveState.listenerConnected && liveState.serviceBound -> "MediaSession подключён"
+                            liveState.listenerConnected -> "MediaSession активен · сервис переподключается"
                             accessGranted -> "Доступ выдан · ожидание привязки"
                             else -> "Доступ к уведомлениям не выдан"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         color = when {
-                            liveState.listenerConnected -> colors.ok
-                            accessGranted -> colors.accent
+                            liveState.listenerConnected && liveState.serviceBound -> colors.ok
+                            liveState.listenerConnected || accessGranted -> colors.accent
                             else -> colors.ink
                         }
                     )

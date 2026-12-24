@@ -18,7 +18,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.kagami.telemetry.KagamiApplication
 import dev.kagami.telemetry.collector.KagamiNotificationListenerService
-import dev.kagami.telemetry.collector.MediaSessionLiveRegistry
 
 data class PermissionAudit(
     val usageStatsGranted: Boolean,
@@ -127,10 +126,14 @@ object PermissionInspector {
      */
     fun requestMediaListenerRebindIfGranted(context: Context, force: Boolean = false) {
         if (!hasNotificationListenerPermission(context)) return
+        val app = context.applicationContext as? KagamiApplication
         runCatching {
-            (context.applicationContext as? KagamiApplication)?.mediaSessionEngine?.ensureAttached()
+            app?.mediaSessionEngine?.ensureAttached()
         }
-        if (!force && MediaSessionLiveRegistry.state.value.listenerConnected) return
+        // Check actual NotificationListenerService bind status — NOT listenerConnected, which
+        // ensureAttached() sets to true even when ColorOS has dropped the NLS bind and is about
+        // to freeze or kill the process in background.
+        if (!force && app?.mediaSessionEngine?.isServiceBound == true) return
         runCatching {
             val component = ComponentName(context.applicationContext, KagamiNotificationListenerService::class.java)
             NotificationListenerService.requestRebind(component)

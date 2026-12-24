@@ -66,6 +66,10 @@ class MediaSessionEngine(
     private var attached: Boolean = false
     @Volatile
     private var serviceBound: Boolean = false
+    @Volatile
+    private var lastMediaNotifSignalMs: Long = 0L
+
+    val isServiceBound: Boolean get() = serviceBound
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var sessionsChangedListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
@@ -77,12 +81,36 @@ class MediaSessionEngine(
 
     fun onServiceBound(bound: Boolean) {
         serviceBound = bound
+        MediaSessionLiveRegistry.setServiceBound(bound)
         if (bound) {
             ensureAttached(attempt = 0)
         } else {
             // Flush elapsed sessions synchronously when NLS unbinds so nothing in RAM is lost,
             // but keep the engine attached if the app process stays alive.
             checkpointNow(blocking = true)
+        }
+    }
+
+    /**
+     * Event-driven nudge triggered when Android posts/updates a MediaStyle transport notification
+     * (zero notification text is read). Ensures MediaSessionEngine is attached and catches players
+     * whose active session callback was dropped by ColorOS/OEM background throttling.
+     */
+    fun onMediaNotificationSignal(pkgName: String?) {
+        if (!app.prefsStore.settings.value.mediaTrackingEnabled) return
+        val now = System.currentTimeMillis()
+        if (now - lastMediaNotifSignalMs < MEDIA_NOTIF_SIGNAL_DEBOUNCE_MS) return
+        val alreadyPlaying = !pkgName.isNullOrBlank() && trackedControllers.values.any { (ctrl, _) ->
+            ctrl.packageName == pkgName && ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
+        }
+        if (attached && alreadyPlaying) return
+        lastMediaNotifSignalMs = now
+        mainHandler.post {
+            if (!attached) {
+                ensureAttached(attempt = 0)
+            } else {
+                rescanActiveControllersInternal()
+            }
         }
     }
 
@@ -264,8 +292,10 @@ class MediaSessionEngine(
             }
         }
 
-        // Attach callbacks to newly appeared controllers
-        for (controller in activeList) {
+        // Attach callbacks to newly appeared controllers. Process inactive controllers first so
+        // an actively playing controller for the same package always wins over a dormant sibling.
+        val orderedActive = activeList.sortedBy { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        for (controller in orderedActive) {
             val token = controller.sessionToken
             if (trackedControllers.containsKey(token)) {
                 if (refreshExisting) {
@@ -340,6 +370,12 @@ class MediaSessionEngine(
         val isTerminalStop = pbState == PlaybackState.STATE_STOPPED ||
             pbState == PlaybackState.STATE_NONE ||
             pbState == PlaybackState.STATE_ERROR
+        // Players occasionally keep a second dormant MediaSession token alongside the active one;
+        // never let a paused/stopped sibling clobber an actively playing session of the same app.
+        if (!isPlaying && hasOtherPlayingSibling(pkg, controller.sessionToken)) {
+            publishLiveSessions()
+            return
+        }
         val positionMs = computeExtrapolatedPositionMs(pb, SystemClock.elapsedRealtime())
         val playbackSpeed = pb?.playbackSpeed?.takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f
 
@@ -409,6 +445,16 @@ class MediaSessionEngine(
             initialElapsedSeedMs = initialSeedMs
         )
 
+        // Immediately persist accumulated time to SQLite when playback pauses (not just buffering)
+        // so aggressive OEM process freezers (e.g. ColorOS Hans) can never wipe listening time
+        // waiting in RAM for the 30s/120s pause-merge timer. The session stays open in RAM so a
+        // quick resume continues with isCheckpoint=true (zero duplicate play counts).
+        val pauseCheckpoints = if (!isPlaying && !isTerminalStop && !isBuffering) {
+            accumulator.checkpointPackage(pkg, nowMs, flushPartial = true)
+        } else {
+            emptyList()
+        }
+
         synchronized(pauseFlushLock) {
             pauseFlushJobs.remove(pkg)?.cancel()
             if (!isPlaying && !isTerminalStop) {
@@ -442,7 +488,16 @@ class MediaSessionEngine(
         }
 
         completed.forEach { persistIfEnabled(it) }
+        pauseCheckpoints.forEach { persistIfEnabled(it) }
         publishLiveSessions()
+    }
+
+    private fun hasOtherPlayingSibling(pkg: String, token: MediaSession.Token): Boolean {
+        return trackedControllers.values.any { (other, _) ->
+            other.sessionToken != token &&
+                other.packageName == pkg &&
+                runCatching { other.playbackState?.state == PlaybackState.STATE_PLAYING }.getOrDefault(false)
+        }
     }
 
     private fun computeSafeInitialSeedMs(
@@ -495,11 +550,10 @@ class MediaSessionEngine(
                 if (pb?.state == PlaybackState.STATE_PLAYING) {
                     // Avoid cancelling ourselves mid-handler: update state, checkpoint, then schedule next!
                     handleControllerUpdate(controller, now, allowReschedule = false)
-                    val flushPartial = contentKind == MediaContentKind.VIDEO || trackDurMs == null
                     val flushed = accumulator.checkpointPackage(
                         packageName = pkg,
                         nowMs = now,
-                        flushPartial = flushPartial
+                        flushPartial = true
                     )
                     flushed.forEach { persistIfEnabled(it) }
                     publishLiveSessions()
@@ -554,11 +608,10 @@ class MediaSessionEngine(
                 val pb = runCatching { controller.playbackState }.getOrNull()
                 if (pb?.state == PlaybackState.STATE_PLAYING) {
                     handleControllerUpdate(controller, now, allowReschedule = false)
-                    val flushPartial = contentKind == MediaContentKind.VIDEO || trackDurMs == null
                     val flushed = accumulator.checkpointPackage(
                         packageName = pkg,
                         nowMs = now,
-                        flushPartial = flushPartial
+                        flushPartial = true
                     )
                     flushed.forEach { persistIfEnabled(it) }
                     publishLiveSessions()
@@ -893,6 +946,7 @@ class MediaSessionEngine(
         private const val TRACK_END_GRACE_MS: Long = 2_000L
         private const val LONG_CHECKPOINT_INTERVAL_MS: Long = 3L * 60L * 1000L
         private const val MAX_SEED_DURATION_MS: Long = 10L * 60L * 1000L
+        private const val MEDIA_NOTIF_SIGNAL_DEBOUNCE_MS: Long = 2_000L
         private val CONNECT_RETRY_DELAYS_MS: LongArray = longArrayOf(1_500L, 4_000L, 10_000L)
 
         private val LIKED_ACTION_KEYWORDS = listOf(

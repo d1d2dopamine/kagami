@@ -231,7 +231,16 @@ object MediaContentClassifier {
             val fallbackHost = cleanVideoSource(rawArtist)
             return fallbackHost ?: original
         }
-        return s.take(140)
+        return truncateCodePointSafe(s, 140)
+    }
+
+    private fun truncateCodePointSafe(s: String, maxChars: Int): String {
+        if (s.length <= maxChars) return s
+        var end = maxChars
+        if (end > 0 && Character.isHighSurrogate(s[end - 1])) {
+            end--
+        }
+        return s.substring(0, end)
     }
 
     /**

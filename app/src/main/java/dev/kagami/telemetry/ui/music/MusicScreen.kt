@@ -92,7 +92,8 @@ internal fun duration(ms: Long): String {
 @Composable
 fun MusicScreen(
     state: MusicUiState,
-    onSelectSection: (MediaSection) -> Unit,
+    onSelectTab: (MediaTab) -> Unit,
+    onSelectTopCategory: (MediaTopCategory) -> Unit,
     onDays: (Int) -> Unit,
     onSelectPeriodEnd: (LocalDate) -> Unit,
     onSelectSource: (String) -> Unit,
@@ -114,6 +115,9 @@ fun MusicScreen(
 ) {
     val colors = LocalKagamiColors.current
     val type = MaterialTheme.typography
+    val tab = state.tab
+    val topCategory = state.topCategory
+    val isTopMode = tab == MediaTab.TOP
     val section = state.section
     val isVideo = section == MediaSection.VIDEO
     val endDay = state.endDay
@@ -135,10 +139,11 @@ fun MusicScreen(
         else tracks.firstOrNull { it.packageName==playing.packageName && it.title==playing.title && it.artist==playing.artist }
     }
     var showArtists by rememberSaveable(section) { mutableStateOf(false) }
+    val showingArtists = (isTopMode && topCategory == MediaTopCategory.ARTISTS) || (!isTopMode && showArtists)
     var showImportedList by rememberSaveable { mutableStateOf(false) }
     var artistKey by rememberSaveable(section) { mutableStateOf<String?>(null) }
     var selected by rememberSaveable(section) { mutableStateOf<String?>(null) }
-    val list = key(section, endDay, days, showArtists) { rememberLazyListState() }
+    val list = key(tab, topCategory, section, endDay, days, showingArtists) { rememberLazyListState() }
     val artistList = key(section, artistKey) { rememberLazyListState() }
     val detail = selected?.let { id -> library?.tracks?.find { it.key == id } }
     val artist = artistKey?.let { id -> artists.find { it.key == id } }
@@ -201,13 +206,14 @@ fun MusicScreen(
 
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable(section) { mutableStateOf(false) }
-    val hasFilters = (source != defaultSectionSource && source != SOURCE_ALL) || order != TrackOrder.RECENT
-    val orderLabels = listOf(
-        TrackOrder.TIME to "По длительности",
-        TrackOrder.COUNT to if (isVideo) "По числу просмотров" else "По числу запусков",
-        TrackOrder.RECENT to "Сначала недавние",
-        TrackOrder.LOUDEST to "По громкости"
-    )
+    val defaultOrder = if (isTopMode) TrackOrder.TIME else TrackOrder.RECENT
+    val hasFilters = (source != defaultSectionSource && source != SOURCE_ALL) || order != defaultOrder || liked
+    val orderLabels = buildList {
+        add(TrackOrder.TIME to "По длительности")
+        add(TrackOrder.COUNT to if (isVideo) "По числу просмотров" else "По числу запусков")
+        if (!isTopMode) add(TrackOrder.RECENT to "Сначала недавние")
+        add(TrackOrder.LOUDEST to "По громкости")
+    }
     if (showFilters && isActiveTab) {
         ModalBottomSheet(
             onDismissRequest = { showFilters = false },
@@ -221,10 +227,12 @@ fun MusicScreen(
                     KagamiTextAction("Сбросить", {
                         onSelectSource(defaultSectionSource)
                         onToggleLikedOnly(false)
-                        onSelectOrder(TrackOrder.RECENT)
+                        onSelectOrder(defaultOrder)
                     }, color = colors.accent)
                 }
-                KagamiTextAction(if(isVideo)"По источникам" else "По исполнителям",{showArtists=true;showFilters=false})
+                if (!isTopMode) {
+                    KagamiTextAction(if (isVideo) "По источникам" else "По исполнителям", { showArtists = true; showFilters = false })
+                }
                 PlayerPicker(players = sectionPlayers, source = source, isVideo = isVideo, select = onSelectSource)
                 if (!isVideo) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggleLikedOnly(!liked) },
@@ -297,7 +305,7 @@ fun MusicScreen(
                     }
                 }
             }
-            if (!isVideo && (playing!=null || lastTrack!=null) && !search) {
+            if (!isVideo && !isTopMode && (playing!=null || lastTrack!=null) && !search) {
                 MusicArtwork(playing,lastTrack?.artist,lastTrack?.title,lastTrack?.packageName,isActiveTab,true,
                     { if(lastTrack!=null)selected=lastTrack.key else showStats=true },
                     if(lastTrack!=null && !lastTrack.favoriteLocked) ({ onToggleFavorite(lastTrack.artist,lastTrack.title) }) else null,
@@ -377,10 +385,15 @@ fun MusicScreen(
             if (hasFilters) {
                 val filters = buildList {
                     if (source != defaultSectionSource && source != SOURCE_ALL) add(sectionPlayers[source] ?: "Один плеер")
-                    if (order != TrackOrder.RECENT) add(orderLabels.first { it.first == order }.second)
+                    if (liked) add("Только любимые")
+                    if (order != defaultOrder) {
+                        orderLabels.firstOrNull { it.first == order }?.let { add(it.second) }
+                    }
                 }
-                Text(filters.joinToString(" · "), modifier = Modifier.fillMaxWidth().clickable { showFilters = true }
-                    .padding(vertical = 10.dp), style = type.bodyMedium, color = colors.accent)
+                if (filters.isNotEmpty()) {
+                    Text(filters.joinToString(" · "), modifier = Modifier.fillMaxWidth().clickable { showFilters = true }
+                        .padding(vertical = 10.dp), style = type.bodyMedium, color = colors.accent)
+                }
             }
             if (!isVideo && !importFeedback.isNullOrBlank()) {
                 Spacer(Modifier.height(KagamiSpace.xs))
@@ -410,16 +423,32 @@ fun MusicScreen(
                 }
             }
             KagamiSegmentedControl(
-                options=listOf(0 to if(order==TrackOrder.RECENT)"Недавние" else "Музыка",1 to "Избранное",2 to "Видео"),
-                selected=if(isVideo)2 else if(liked)1 else 0,
-                onSelect={index->
-                    val next=if(index==2)MediaSection.VIDEO else MediaSection.MUSIC
-                    if(section!=next)onQueryChange("")
-                    onSelectSection(next)
-                    onToggleLikedOnly(index==1)
-                    if(index==0)onSelectOrder(TrackOrder.RECENT)
-                    showArtists=false
-                })
+                options = listOf(
+                    MediaTab.RECENT to if (tab == MediaTab.RECENT && order != TrackOrder.RECENT) "Музыка" else "Недавние",
+                    MediaTab.TOP to "Топ",
+                    MediaTab.VIDEO to "Видео"
+                ),
+                selected = tab,
+                onSelect = { nextTab ->
+                    onSelectTab(nextTab)
+                    showArtists = false
+                }
+            )
+            if (isTopMode) {
+                Spacer(Modifier.height(8.dp))
+                KagamiSegmentedControl(
+                    options = listOf(
+                        MediaTopCategory.TRACKS to "Треки",
+                        MediaTopCategory.ARTISTS to "Исполнители",
+                        MediaTopCategory.VIDEOS to "Видео"
+                    ),
+                    selected = topCategory,
+                    onSelect = { nextCategory ->
+                        onSelectTopCategory(nextCategory)
+                        showArtists = false
+                    }
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
         when {
@@ -481,8 +510,8 @@ fun MusicScreen(
                     }
                 }
                 if (library.tracks.isNotEmpty()) {
-                    if (!isVideo || hasFilters || query.isNotBlank() || showArtists || tracks.isEmpty()) item(key = "filters") {
-                        if(showArtists) KagamiSegmentedControl(
+                    if (!isVideo || isTopMode || hasFilters || query.isNotBlank() || showingArtists || tracks.isEmpty()) item(key = "filters") {
+                        if (!isTopMode && showArtists) KagamiSegmentedControl(
                             options = if (isVideo) {
                                 listOf(false to "Видео", true to "Источники")
                             } else {
@@ -499,13 +528,13 @@ fun MusicScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             val countLabel = when {
-                                isVideo && showArtists -> number(artists.size, "источник", "источника", "источников")
+                                isVideo && showingArtists -> number(artists.size, "источник", "источника", "источников")
                                 isVideo -> "${tracks.size} видео"
-                                showArtists -> number(artists.size, "исполнитель", "исполнителя", "исполнителей")
+                                showingArtists -> number(artists.size, "исполнитель", "исполнителя", "исполнителей")
                                 else -> number(tracks.size, "трек", "трека", "треков")
                             }
                             Text(
-                                text = if (hasFilters || query.isNotBlank() || liked || showArtists) countLabel else "",
+                                text = if (hasFilters || query.isNotBlank() || liked || showingArtists || isTopMode) countLabel else "",
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(vertical = KagamiSpace.sm),
@@ -515,7 +544,7 @@ fun MusicScreen(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!isVideo) {
+                            if (!isVideo && !isTopMode) {
                                 Row(
                                     modifier = Modifier
                                         .clip(kagamiCompactShape())
@@ -542,7 +571,7 @@ fun MusicScreen(
                             }
                         }
                         KagamiHairline()
-                        if (showArtists && artists.isEmpty() && tracks.isNotEmpty()) {
+                        if (showingArtists && artists.isEmpty() && tracks.isNotEmpty()) {
                             Text(
                                 text = if (isVideo) "Источник не указан" else "Плеер не указал исполнителя",
                                 modifier = Modifier.padding(vertical = KagamiSpace.md),
@@ -555,11 +584,11 @@ fun MusicScreen(
                                 onQueryChange("")
                                 onToggleLikedOnly(false)
                                 onSelectSource(defaultSectionSource)
-                                onSelectOrder(TrackOrder.RECENT)
+                                onSelectOrder(defaultOrder)
                             }, color = colors.accent)
                         }
                     }
-                    if (showArtists) {
+                    if (showingArtists) {
                         itemsIndexed(artists, key = { _, a -> "artist:" + a.key }) { index, a ->
                             val leadTrack = a.tracks.maxByOrNull { it.totalMs }
                             ArtistRankedRow(
@@ -578,6 +607,7 @@ fun MusicScreen(
                                 order = order,
                                 onToggleFavorite = { onToggleFavorite(track.artist, track.title) },
                                 singleDay = days == 1,
+                                rank = if (isTopMode) index + 1 else null,
                                 onClick = { selected = track.key }
                             )
                         }
@@ -955,6 +985,7 @@ private fun TrackRow(
     singleDay: Boolean = false,
     order: TrackOrder,
     onToggleFavorite: () -> Unit,
+    rank: Int? = null,
     onClick: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
@@ -973,6 +1004,16 @@ private fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
     ) {
+        if (rank != null) {
+            Text(
+                text = rank.toString(),
+                style = type.labelMedium.copy(fontFamily = PlexMonoFamily, fontFeatureSettings = "tnum"),
+                color = if (rank == 1) colors.accent else colors.faint,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.width(24.dp)
+            )
+        }
         TrackCoverArt(
             artist = track.artist,
             title = track.title,

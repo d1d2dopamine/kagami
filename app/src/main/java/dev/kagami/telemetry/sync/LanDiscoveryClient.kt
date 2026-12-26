@@ -37,8 +37,9 @@ class LanDiscoveryClient(private val context: Context) {
 
             val discoveryListener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(regType: String?) = Unit
-                override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) = Unit
+                override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) = LanLog.error(context, "nsd $errorCode")
                 override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                    LanLog.error(context, "discovery start $errorCode")
                     runCatching { nsd.stopServiceDiscovery(this) }
                     finish(null)
                 }
@@ -53,7 +54,7 @@ class LanDiscoveryClient(private val context: Context) {
                     nsd.resolveService(
                         serviceInfo,
                         object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) = Unit
+                            override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) = LanLog.error(context, "nsd $errorCode")
 
                             override fun onServiceResolved(resolved: NsdServiceInfo?) {
                                 if (finished || resolved == null) return
@@ -80,8 +81,16 @@ class LanDiscoveryClient(private val context: Context) {
             }
 
             runCatching {
-                nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+                val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+                val wifi = cm?.let { dev.kagami.telemetry.collector.DeviceSnapshotCollector.findPhysicalWifiNetwork(it) }
+                if (android.os.Build.VERSION.SDK_INT >= 33 && wifi != null) {
+                    nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, wifi,
+                        context.mainExecutor, discoveryListener)
+                } else {
+                    nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+                }
             }.onFailure {
+                LanLog.error(context, "discovery", it)
                 finish(null)
             }
         }

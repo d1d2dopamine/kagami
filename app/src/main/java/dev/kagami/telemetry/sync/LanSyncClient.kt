@@ -175,13 +175,24 @@ class LanSyncClient(
     }
 
     suspend fun pairWithInvite(inviteUri: String): LanSyncOutcome = withContext(Dispatchers.IO) {
+        try {
+            pairInternal(inviteUri).also { if (!it.ok) LanLog.error(context, "pair failed") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LanLog.error(context, "pair", e)
+            LanSyncOutcome(false, message = "Ошибка сопряжения")
+        }
+    }
+
+    private suspend fun pairInternal(inviteUri: String): LanSyncOutcome {
         val invite = parseInviteUri(inviteUri)
-            ?: return@withContext LanSyncOutcome(false, message = "неверный формат приглашения hitaru-pair-v1://")
+            ?: return LanSyncOutcome(false, message = "неверный формат приглашения hitaru-pair-v1://")
 
         val (host, port) = runCatching {
             LanAddressGuard.requireAllowedLanEndpoint(invite.host, invite.port)
         }.getOrElse { err ->
-            return@withContext LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
+            return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
         }
 
         val currentCfg = store.config.value
@@ -203,7 +214,7 @@ class LanSyncClient(
                 headers = emptyMap()
             )
         }.getOrElse { err ->
-            return@withContext LanSyncOutcome(
+            return LanSyncOutcome(
                 ok = false,
                 unreachable = true,
                 message = "нет связи с $host:$port (${err.message ?: err::class.java.simpleName})"
@@ -211,7 +222,7 @@ class LanSyncClient(
         }
 
         if (resp.first != 200) {
-            return@withContext LanSyncOutcome(
+            return LanSyncOutcome(
                 ok = false,
                 message = "сервер отклонил сопряжение (HTTP ${resp.first})"
             )
@@ -222,7 +233,7 @@ class LanSyncClient(
         val devSecret = parsed?.get("device_secret")?.jsonPrimitive?.content
         val serverId = parsed?.get("server_id")?.jsonPrimitive?.content ?: invite.serverId
         if (devId.isNullOrBlank() || devSecret.isNullOrBlank()) {
-            return@withContext LanSyncOutcome(false, message = "некорректный ответ сопряжения")
+            return LanSyncOutcome(false, message = "некорректный ответ сопряжения")
         }
 
         store.savePairing(
@@ -233,7 +244,7 @@ class LanSyncClient(
             deviceId = devId,
             deviceSecret = devSecret
         )
-        LanSyncOutcome(ok = true, message = "сопряжено с ПК ($host:$port)")
+        return LanSyncOutcome(ok = true, message = "сопряжено с ПК ($host:$port)")
     }
 
     suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome {
@@ -260,6 +271,7 @@ class LanSyncClient(
                 }
             }
         } catch (e: TimeoutCancellationException) {
+            LanLog.error(context, "timeout", e)
             store.recordSyncStatus("timeout", "превышено время ожидания")
             LanSyncOutcome(
                 ok = false,
@@ -274,6 +286,7 @@ class LanSyncClient(
             }
             throw e
         } catch (t: Throwable) {
+            LanLog.error(context, "sync", t)
             store.recordSyncStatus("error", t.message ?: t::class.java.simpleName)
             LanSyncOutcome(
                 ok = false,
@@ -281,6 +294,7 @@ class LanSyncClient(
                 message = "ошибка синка: ${t.message ?: t::class.java.simpleName}"
             )
         }
+        if (!outcome.ok) LanLog.error(context, "sync failed")
         deferred.complete(outcome)
         synchronized(inFlightLock) {
             if (inFlightSync === deferred) inFlightSync = null
@@ -313,6 +327,7 @@ class LanSyncClient(
             savedEndpoint
         } else {
             val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
+            if (discovered == null) LanLog.error(context, "discovery no match")
             val rawHost = discovered?.host ?: cfg.host
             val rawPort = discovered?.port ?: cfg.port
             val checked = runCatching {
@@ -322,6 +337,10 @@ class LanSyncClient(
                 return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
             }
             if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
+                if (!probeHealth(checked.first, checked.second, pin, cfg.serverId)) {
+                    LanLog.error(context, "discovery verification failed")
+                    return LanSyncOutcome(false, unreachable = true, message = "Не удалось подтвердить ПК")
+                }
                 store.updateDiscoveredEndpoint(discovered.host, discovered.port)
             }
             checked
@@ -497,13 +516,13 @@ class LanSyncClient(
                 )
             }.getOrElse { err ->
                 store.recordSyncStatus("offline", err.message)
-                val vpnHint = if (isVpnCurrentlyActive()) " · проверь обход LAN в VPN" else ""
+                LanLog.error(context, "push", err)
                 return LanSyncOutcome(
                     ok = false,
                     unreachable = true,
                     pushedEvents = totalPushed,
                     ackedEventId = cursorId,
-                    message = "ПК недоступен в Wi-Fi ($host:$port)$vpnHint"
+                    message = "ПК недоступен в Wi-Fi ($host:$port)"
                 )
             }
 
@@ -519,7 +538,7 @@ class LanSyncClient(
             }
 
             if (resp.first != 200) {
-                store.recordSyncStatus("http_${resp.first}", resp.second.take(120))
+                store.recordSyncStatus("http_${resp.first}", "HTTP ${resp.first}")
                 return LanSyncOutcome(
                     ok = false,
                     pushedEvents = totalPushed,
@@ -567,8 +586,8 @@ class LanSyncClient(
                         "X-Kagami-Device-Secret" to secret
                     )
                 )
-                code == 200 && pcStore.saveFromRawJson(body)
-            }.getOrDefault(false)
+                code == 200 && pcStore.saveFromRawJson(body).also { if (!it) LanLog.error(context, "pc import") }
+            }.onFailure { LanLog.error(context, "pc pull", it) }.getOrDefault(false)
         } else false
 
         // Reverse LAN pull: auto-update offline geozones if PC serves a newer zones.geojson
@@ -601,7 +620,7 @@ class LanSyncClient(
                         } else false
                     } else false
                 } else false
-            }.getOrDefault(false)
+            }.onFailure { LanLog.error(context, "geo pull", it) }.getOrDefault(false)
         } else false
 
         val suffixes = buildList {
@@ -649,14 +668,30 @@ class LanSyncClient(
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
     }
 
-    private fun openLanHttpsConnection(url: URL): HttpsURLConnection {
-        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val wifiNet: Network? = if (cm != null) DeviceSnapshotCollector.findPhysicalWifiNetwork(cm) else null
-        if (wifiNet != null) {
-            val bound = runCatching { wifiNet.openConnection(url) as? HttpsURLConnection }.getOrNull()
-            if (bound != null) return bound
+    private fun openLanHttpsConnection(
+        url: URL,
+        configure: HttpsURLConnection.() -> Unit
+    ): HttpsURLConnection {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val wifi = cm?.let { DeviceSnapshotCollector.findPhysicalWifiNetwork(it) }
+        fun connect(network: Network?): HttpsURLConnection {
+            var conn: HttpsURLConnection? = null
+            try {
+                val proxy = java.net.Proxy.NO_PROXY
+                val opened = (network?.openConnection(url, proxy) ?: url.openConnection(proxy)) as HttpsURLConnection
+                conn = opened
+                opened.instanceFollowRedirects = false
+                opened.configure()
+                opened.connect()
+                return opened
+            } catch (e: Exception) {
+                val route = if (network == null) "default" else "wifi"
+                LanLog.error(context, "connect $route ${url.path} vpn=${isVpnCurrentlyActive()}", e)
+                conn?.disconnect()
+                throw e
+            }
         }
-        return url.openConnection() as HttpsURLConnection
+        return connectLan(wifi?.let { net -> { connect(net) } }) { connect(null) }
     }
 
     private fun getPinnedHttps(
@@ -671,7 +706,7 @@ class LanSyncClient(
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = openLanHttpsConnection(url).apply {
+        val conn = openLanHttpsConnection(url) {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
             connectTimeout = connectTimeoutMs
@@ -682,9 +717,13 @@ class LanSyncClient(
         }
         try {
             val code = conn.responseCode
+            if (code >= 300 && code != 304) LanLog.error(context, "${url.path} HTTP $code")
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return code to text
+        } catch (e: Exception) {
+            LanLog.error(context, "transfer ${url.path}", e)
+            throw e
         } finally {
             conn.disconnect()
         }
@@ -701,7 +740,7 @@ class LanSyncClient(
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = openLanHttpsConnection(url).apply {
+        val conn = openLanHttpsConnection(url) {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             // Certificate identity is cryptographically verified by exact SHA-256 pin above.
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
@@ -711,7 +750,7 @@ class LanSyncClient(
             doOutput = true
             setRequestProperty("Connection", "close")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Content-Length", bodyBytes.size.toString())
+            setFixedLengthStreamingMode(bodyBytes.size)
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
 
@@ -721,9 +760,13 @@ class LanSyncClient(
                 out.flush()
             }
             val code = conn.responseCode
+            if (code >= 300 && code != 304) LanLog.error(context, "${url.path} HTTP $code")
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return code to text
+        } catch (e: Exception) {
+            LanLog.error(context, "transfer ${url.path}", e)
+            throw e
         } finally {
             conn.disconnect()
         }

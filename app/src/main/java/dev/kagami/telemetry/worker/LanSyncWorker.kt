@@ -28,6 +28,8 @@ class LanSyncWorker(
             app.lanSyncClient.syncIfNeededInBackground(includeVespianBridge = includeVespian)
             Result.success()
         }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            dev.kagami.telemetry.sync.LanLog.error(app, "worker", it)
             Result.success()
         }
     }

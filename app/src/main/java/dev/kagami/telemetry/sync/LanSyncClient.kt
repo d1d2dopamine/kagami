@@ -157,21 +157,35 @@ class LanSyncClient(
      * - skips with 0 network packets if not paired or not on home Wi-Fi;
      * - skips if no new Room events exist since `lastSyncedEventId` (unless >= 4h since last PC pull).
      */
-    suspend fun syncIfNeededInBackground(includeVespianBridge: Boolean): LanSyncOutcome = withContext(Dispatchers.IO) {
+    suspend fun syncIfNeededInBackground(
+        includeVespianBridge: Boolean,
+        trigger: String = "bg"
+    ): LanSyncOutcome = withContext(Dispatchers.IO) {
         val cfg = store.config.value
         if (!cfg.isPaired) {
             return@withContext LanSyncOutcome(false, message = "ПК не привязан")
         }
-        if (!isOnHomeWifiForBackgroundSync()) {
+        val (onWifi, currentHash) = DeviceSnapshotCollector(
+            context.applicationContext,
+            TelemetryRepository(context.applicationContext, database)
+        ).readCurrentWifiState()
+        val savedHomeHashes = prefsStore?.settings?.value?.allHomeNetworkHashes.orEmpty()
+        if (!onWifi) {
+            LanLog.info(context, "$trigger skip no_wifi vpn=${isVpnCurrentlyActive()}")
+            return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "вне домашнего Wi-Fi")
+        }
+        if (savedHomeHashes.isNotEmpty() && !currentHash.isNullOrBlank() && currentHash !in savedHomeHashes) {
+            LanLog.info(context, "$trigger skip away_wifi savedHome=${savedHomeHashes.size} vpn=${isVpnCurrentlyActive()}")
             return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "вне домашнего Wi-Fi")
         }
         val latestId = database.eventDao().latestId() ?: 0L
         val hasNewEvents = latestId > cfg.lastSyncedEventId
         val pcRefreshDue = System.currentTimeMillis() - cfg.lastSyncAtMs >= BACKGROUND_PC_REFRESH_INTERVAL_MS
         if (!hasNewEvents && !pcRefreshDue) {
+            LanLog.info(context, "$trigger skip up_to_date latest=$latestId acked=${cfg.lastSyncedEventId}")
             return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "нет новых событий")
         }
-        syncIncremental(includeVespianBridge = includeVespianBridge)
+        syncIncremental(includeVespianBridge = includeVespianBridge, trigger = trigger)
     }
 
     suspend fun pairWithInvite(inviteUri: String): LanSyncOutcome = withContext(Dispatchers.IO) {
@@ -187,13 +201,19 @@ class LanSyncClient(
 
     private suspend fun pairInternal(inviteUri: String): LanSyncOutcome {
         val invite = parseInviteUri(inviteUri)
-            ?: return LanSyncOutcome(false, message = "неверный формат приглашения hitaru-pair-v1://")
+            ?: run {
+                LanLog.error(context, "pair bad_invite")
+                return LanSyncOutcome(false, message = "неверный формат приглашения hitaru-pair-v1://")
+            }
 
         val (host, port) = runCatching {
             LanAddressGuard.requireAllowedLanEndpoint(invite.host, invite.port)
         }.getOrElse { err ->
+            LanLog.error(context, "pair blocked_host")
             return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
         }
+
+        LanLog.info(context, "pair start target=$host:$port wifi=${hasPhysicalWifi()} vpn=${isVpnCurrentlyActive()}")
 
         val currentCfg = store.config.value
         val reqBody = json.encodeToString(
@@ -214,6 +234,7 @@ class LanSyncClient(
                 headers = emptyMap()
             )
         }.getOrElse { err ->
+            LanLog.error(context, "pair unreachable target=$host:$port", err)
             return LanSyncOutcome(
                 ok = false,
                 unreachable = true,
@@ -233,6 +254,7 @@ class LanSyncClient(
         val devSecret = parsed?.get("device_secret")?.jsonPrimitive?.content
         val serverId = parsed?.get("server_id")?.jsonPrimitive?.content ?: invite.serverId
         if (devId.isNullOrBlank() || devSecret.isNullOrBlank()) {
+            LanLog.error(context, "pair invalid_response")
             return LanSyncOutcome(false, message = "некорректный ответ сопряжения")
         }
 
@@ -244,10 +266,14 @@ class LanSyncClient(
             deviceId = devId,
             deviceSecret = devSecret
         )
+        LanLog.info(context, "pair ok target=$host:$port")
         return LanSyncOutcome(ok = true, message = "сопряжено с ПК ($host:$port)")
     }
 
-    suspend fun syncIncremental(includeVespianBridge: Boolean): LanSyncOutcome {
+    suspend fun syncIncremental(
+        includeVespianBridge: Boolean,
+        trigger: String = "manual"
+    ): LanSyncOutcome {
         val existing: CompletableDeferred<LanSyncOutcome>?
         val mine: CompletableDeferred<LanSyncOutcome>?
         synchronized(inFlightLock) {
@@ -261,17 +287,18 @@ class LanSyncClient(
             }
         }
         if (existing != null) {
+            LanLog.info(context, "sync join_in_flight trigger=$trigger")
             return existing.await()
         }
         val deferred = mine!!
         val outcome = try {
             withContext(Dispatchers.IO) {
                 withTimeout(OVERALL_SYNC_TIMEOUT_MS) {
-                    syncIncrementalLocked(includeVespianBridge)
+                    syncIncrementalLocked(includeVespianBridge, trigger)
                 }
             }
         } catch (e: TimeoutCancellationException) {
-            LanLog.error(context, "timeout", e)
+            LanLog.error(context, "timeout trigger=$trigger", e)
             store.recordSyncStatus("timeout", "превышено время ожидания")
             LanSyncOutcome(
                 ok = false,
@@ -286,7 +313,7 @@ class LanSyncClient(
             }
             throw e
         } catch (t: Throwable) {
-            LanLog.error(context, "sync", t)
+            LanLog.error(context, "sync trigger=$trigger", t)
             store.recordSyncStatus("error", t.message ?: t::class.java.simpleName)
             LanSyncOutcome(
                 ok = false,
@@ -294,7 +321,7 @@ class LanSyncClient(
                 message = "ошибка синка: ${t.message ?: t::class.java.simpleName}"
             )
         }
-        if (!outcome.ok) LanLog.error(context, "sync failed")
+        if (!outcome.ok) LanLog.error(context, "sync failed trigger=$trigger")
         deferred.complete(outcome)
         synchronized(inFlightLock) {
             if (inFlightSync === deferred) inFlightSync = null
@@ -302,7 +329,10 @@ class LanSyncClient(
         return outcome
     }
 
-    private suspend fun syncIncrementalLocked(includeVespianBridge: Boolean): LanSyncOutcome {
+    private suspend fun syncIncrementalLocked(
+        includeVespianBridge: Boolean,
+        trigger: String
+    ): LanSyncOutcome {
         val cfg = store.config.value
         if (!cfg.isPaired) {
             return LanSyncOutcome(false, message = "ПК не привязан")
@@ -310,11 +340,19 @@ class LanSyncClient(
         val pin = cfg.pinSha256 ?: return LanSyncOutcome(false, message = "нет TLS-пина")
         val secret = cfg.deviceSecret ?: return LanSyncOutcome(false, message = "нет секрета устройства")
 
+        LanLog.info(
+            context,
+            "sync start trigger=$trigger target=${cfg.host ?: "none"}:${cfg.port} acked=${cfg.lastSyncedEventId} wifi=${hasPhysicalWifi()} vpn=${isVpnCurrentlyActive()}"
+        )
+
         // Fast path: probe the saved LAN endpoint first (<= 1.2s) before spending 2.2s on mDNS.
         // Fall back to live mDNS discovery only if the saved IP is unreachable (e.g. DHCP change).
         val savedEndpoint = runCatching {
             LanAddressGuard.requireAllowedLanEndpoint(cfg.host, cfg.port)
         }.getOrNull()
+        if (savedEndpoint == null) {
+            LanLog.error(context, "saved_endpoint invalid")
+        }
 
         val savedReachable = savedEndpoint != null && probeHealth(
             host = savedEndpoint.first,
@@ -324,8 +362,13 @@ class LanSyncClient(
         )
 
         val resolvedEndpoint: Pair<String, Int> = if (savedReachable && savedEndpoint != null) {
+            LanLog.info(context, "health ok target=${savedEndpoint.first}:${savedEndpoint.second}")
             savedEndpoint
         } else {
+            LanLog.info(
+                context,
+                "health miss target=${savedEndpoint?.first ?: "none"}:${savedEndpoint?.second ?: 0} -> discovery"
+            )
             val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
             if (discovered == null) LanLog.error(context, "discovery no match")
             val rawHost = discovered?.host ?: cfg.host
@@ -333,15 +376,17 @@ class LanSyncClient(
             val checked = runCatching {
                 LanAddressGuard.requireAllowedLanEndpoint(rawHost, rawPort)
             }.getOrElse { err ->
+                LanLog.error(context, "blocked_host")
                 store.recordSyncStatus("blocked_host", err.message)
                 return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
             }
             if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
                 if (!probeHealth(checked.first, checked.second, pin, cfg.serverId)) {
-                    LanLog.error(context, "discovery verification failed")
+                    LanLog.error(context, "discovery verification failed target=${checked.first}:${checked.second}")
                     return LanSyncOutcome(false, unreachable = true, message = "Не удалось подтвердить ПК")
                 }
                 store.updateDiscoveredEndpoint(discovered.host, discovered.port)
+                LanLog.info(context, "discovery updated target=${discovered.host}:${discovered.port}")
             }
             checked
         }
@@ -500,6 +545,10 @@ class LanSyncClient(
 
             val bodyBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
             val bodySha = sha256Hex(bodyBytes)
+            LanLog.info(
+                context,
+                "ingest batch=${batches + 1} target=$host:$port events=${batchEvents.size} bytes=${bodyBytes.size} after=$cursorId"
+            )
 
             val resp = runCatching {
                 postPinnedHttps(
@@ -516,7 +565,7 @@ class LanSyncClient(
                 )
             }.getOrElse { err ->
                 store.recordSyncStatus("offline", err.message)
-                LanLog.error(context, "push", err)
+                LanLog.error(context, "push target=$host:$port", err)
                 return LanSyncOutcome(
                     ok = false,
                     unreachable = true,
@@ -530,6 +579,7 @@ class LanSyncClient(
                 val errJson = runCatching { json.parseToJsonElement(resp.second).jsonObject }.getOrNull()
                 val serverCkpt = errJson?.get("server_checkpoint_event_id")?.jsonPrimitive?.content?.toLongOrNull()
                 if (serverCkpt != null && serverCkpt != cursorId) {
+                    LanLog.info(context, "ingest 409 rewind from=$cursorId to=$serverCkpt")
                     conflictRewinds++
                     store.alignCursorToServer(serverCkpt)
                     cursorId = serverCkpt
@@ -550,6 +600,7 @@ class LanSyncClient(
             val respJson: JsonObject? = runCatching { json.parseToJsonElement(resp.second).jsonObject }.getOrNull()
             val acked = respJson?.get("acked_event_id")?.jsonPrimitive?.content?.toLongOrNull() ?: toId
             store.recordSyncSuccess(ackedEventId = acked, lastTsMs = maxTs)
+            LanLog.info(context, "ingest ok batch=${batches + 1} acked=$acked")
             cursorId = acked
             totalPushed += batchEvents.size
             batches++
@@ -623,6 +674,10 @@ class LanSyncClient(
             }.onFailure { LanLog.error(context, "geo pull", it) }.getOrDefault(false)
         } else false
 
+        LanLog.info(
+            context,
+            "sync ok trigger=$trigger pushed=$totalPushed acked=$cursorId pc=$pcPulled geo=$geoUpdated"
+        )
         val suffixes = buildList {
             if (pcPulled) add("ПК обновлён")
             if (geoUpdated) add("геозоны обновлены")
@@ -656,8 +711,15 @@ class LanSyncClient(
             if (expectedServerId.isNullOrBlank()) return true
             val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             val sid = parsed?.get("server_id")?.jsonPrimitive?.content
-            sid.isNullOrBlank() || sid == expectedServerId
+            val matches = sid.isNullOrBlank() || sid == expectedServerId
+            if (!matches) LanLog.error(context, "health server_id_mismatch target=$host:$port")
+            matches
         }.getOrDefault(false)
+    }
+
+    private fun hasPhysicalWifi(): Boolean {
+        val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        return DeviceSnapshotCollector.findPhysicalWifiNetwork(cm) != null
     }
 
     private fun isVpnCurrentlyActive(): Boolean {
@@ -674,6 +736,7 @@ class LanSyncClient(
     ): HttpsURLConnection {
         val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
         val wifi = cm?.let { DeviceSnapshotCollector.findPhysicalWifiNetwork(it) }
+        var wifiFailed = false
         fun connect(network: Network?): HttpsURLConnection {
             var conn: HttpsURLConnection? = null
             try {
@@ -683,8 +746,12 @@ class LanSyncClient(
                 opened.instanceFollowRedirects = false
                 opened.configure()
                 opened.connect()
+                if (network == null && wifiFailed) {
+                    LanLog.info(context, "connect fallback_ok default ${url.path} vpn=${isVpnCurrentlyActive()}")
+                }
                 return opened
             } catch (e: Exception) {
+                if (network != null) wifiFailed = true
                 val route = if (network == null) "default" else "wifi"
                 LanLog.error(context, "connect $route ${url.path} vpn=${isVpnCurrentlyActive()}", e)
                 conn?.disconnect()

@@ -61,13 +61,17 @@ class LanDiscoveryClient(private val context: Context) {
                                 val host = (resolved.host as? Inet4Address)?.hostAddress
                                 val port = resolved.port
                                 val sid = resolved.attributes["sid"]?.toString(Charsets.UTF_8)
+                                val sidMatches = expectedServerId.isNullOrBlank() || sid.isNullOrBlank() || sid == expectedServerId
                                 if (host != null &&
                                     LanAddressGuard.isAllowedLanIpv4(host) &&
                                     port in 1024..65535 &&
-                                    (expectedServerId.isNullOrBlank() || sid.isNullOrBlank() || sid == expectedServerId)
+                                    sidMatches
                                 ) {
+                                    LanLog.info(context, "discovery matched target=$host:$port")
                                     runCatching { nsd.stopServiceDiscovery(outerListener) }
                                     finish(DiscoveredLanServer(host, port, sid))
+                                } else if (host != null && !sidMatches) {
+                                    LanLog.info(context, "discovery ignored_sid target=$host:$port")
                                 }
                             }
                         }

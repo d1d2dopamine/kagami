@@ -24,8 +24,12 @@ class LanSyncWorker(
         }
 
         return runCatching {
+            dev.kagami.telemetry.sync.LanLog.info(app, "worker start")
             val includeVespian = app.prefsStore.settings.value.vespianBridgeEnabled
-            app.lanSyncClient.syncIfNeededInBackground(includeVespianBridge = includeVespian)
+            app.lanSyncClient.syncIfNeededInBackground(
+                includeVespianBridge = includeVespian,
+                trigger = "worker"
+            )
             Result.success()
         }.getOrElse {
             if (it is kotlinx.coroutines.CancellationException) throw it

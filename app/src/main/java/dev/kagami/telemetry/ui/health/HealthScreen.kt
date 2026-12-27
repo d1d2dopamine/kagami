@@ -126,6 +126,12 @@ fun HealthScreen(
     onPairLan: (String) -> Unit,
     onSyncLanNow: () -> Unit,
     onUnpairLan: () -> Unit,
+    onRefreshLanLog: () -> Unit,
+    onClearLanLog: () -> Unit,
+    onCopyLanLog: () -> Unit,
+    onShareLanLog: () -> Unit,
+    onExportLanLog: () -> Unit,
+    onOpenLanLogExternal: () -> Unit,
     onSyncVespianNow: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -148,12 +154,35 @@ fun HealthScreen(
     val profile = state.profile
     val stats = state.dbStats
     var showDetailsPage by rememberSaveable { mutableStateOf(false) }
+    var showLanLogPage by rememberSaveable { mutableStateOf(false) }
     var showRememberPlaceSheet by remember { mutableStateOf(false) }
     var showGeoMapSheet by remember { mutableStateOf(false) }
 
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val menuScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val pageScroll = key(page) { androidx.compose.foundation.lazy.rememberLazyListState() }
+
+    if (showLanLogPage) {
+        BackHandler(enabled = isActiveTab) { showLanLogPage = false }
+        LanSyncLogScreen(
+            lanConfig = state.lanSyncConfig,
+            log = state.lanLog,
+            lanSyncBusy = state.lanSyncBusy,
+            lanSyncFeedback = state.lanSyncFeedback,
+            lanLogFeedback = state.lanLogFeedback,
+            recordingMode = recordingMode,
+            onSyncLanNow = onSyncLanNow,
+            onRefreshLog = onRefreshLanLog,
+            onCopyLog = onCopyLanLog,
+            onShareLog = onShareLanLog,
+            onExportLog = onExportLanLog,
+            onOpenExternal = onOpenLanLogExternal,
+            onClearLog = onClearLanLog,
+            onBack = { showLanLogPage = false },
+            modifier = modifier
+        )
+        return
+    }
 
     if (showDetailsPage) {
         BackHandler(enabled = isActiveTab) { showDetailsPage = false }
@@ -202,6 +231,7 @@ fun HealthScreen(
             val extra=when(option){
                 SettingsPage.THEME -> "акцент сон сцена фон пейзаж пульс музыка цвет движение"
                 SettingsPage.SOURCES -> "проверка пропуски сверка шаги музыка сон Vespian"
+                SettingsPage.PC -> "лог ошибки hitaru вайфай wifi адрес"
                 else -> ""
             }
             (option.title+" "+option.hint+" "+extra).contains(searchTerm.trim(),ignoreCase=true)
@@ -782,6 +812,14 @@ fun HealthScreen(
                                 value = TelemetryFormatters.formatDateTimeShort(lan.lastSyncAtMs)
                             )
                         }
+                        if (!lan.lastSyncError.isNullOrBlank() && !recordingMode) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow(
+                                label = "Последняя ошибка",
+                                value = lan.lastSyncError,
+                                valueColor = colors.danger
+                            )
+                        }
                         Spacer(Modifier.height(KagamiSpace.xs))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -811,6 +849,21 @@ fun HealthScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    KagamiListDivider(verticalPadding = 2.dp)
+                    val logSubtitle = if (state.lanLog.totalLines > 0) {
+                        "${state.lanLog.totalLines} зап. · ${state.lanLog.pathLabel}"
+                    } else {
+                        "Пока пуст · ${state.lanLog.pathLabel}"
+                    }
+                    KagamiSettingsJumpRow(
+                        title = "Лог синхронизации",
+                        subtitle = logSubtitle,
+                        onClick = {
+                            onRefreshLanLog()
+                            showLanLogPage = true
+                        }
+                    )
                 }
             }
 
@@ -1557,7 +1610,7 @@ private fun PendingJobLine(
 }
 
 @Composable
-private fun SettingsHeader(title: String, onBack: (() -> Unit)? = null) {
+internal fun SettingsHeader(title: String, onBack: (() -> Unit)? = null) {
     val colors = LocalKagamiColors.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),

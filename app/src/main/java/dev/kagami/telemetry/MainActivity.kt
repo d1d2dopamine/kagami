@@ -1,6 +1,8 @@
 package dev.kagami.telemetry
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
@@ -63,6 +65,7 @@ import dev.kagami.telemetry.collector.MediaSessionLiveRegistry
 import dev.kagami.telemetry.data.music.PlaylistImporter
 import dev.kagami.telemetry.data.prefs.KagamiSettings
 import dev.kagami.telemetry.diagnostics.PermissionInspector
+import dev.kagami.telemetry.sync.LanLog
 import dev.kagami.telemetry.ui.components.KagamiGlyph
 import dev.kagami.telemetry.ui.components.KagamiGlyphIcon
 import dev.kagami.telemetry.ui.components.LocalRecordingMode
@@ -590,6 +593,9 @@ private fun SystemRoute(
     val exportGeoJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/geo+json")
     ) { uri -> if (uri != null) healthViewModel.exportGeoJson(uri) }
+    val exportLanLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> if (uri != null) healthViewModel.exportLanLog(uri) }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, ev ->
@@ -658,6 +664,42 @@ private fun SystemRoute(
         onPairLan = { healthViewModel.pairWithLanInvite(it) },
         onSyncLanNow = { healthViewModel.syncLanNow() },
         onUnpairLan = { healthViewModel.unpairLan() },
+        onRefreshLanLog = { healthViewModel.refreshLanLog() },
+        onClearLanLog = { healthViewModel.clearLanLog() },
+        onCopyLanLog = {
+            val raw = healthState.lanLog.rawText
+            if (raw.isBlank()) {
+                healthViewModel.setLanLogFeedback("лог пуст")
+            } else {
+                val textToCopy = if (settings.recordingModeEnabled) {
+                    raw.lines().joinToString("\n") { LanLog.maskForRecording(it) }
+                } else {
+                    raw
+                }
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Kagami LAN sync log", textToCopy))
+                healthViewModel.setLanLogFeedback("лог скопирован")
+            }
+        },
+        onShareLanLog = {
+            val chooser = LanLog.createShareIntent(context)
+            if (chooser != null) {
+                runCatching { context.startActivity(chooser) }
+                    .onFailure { healthViewModel.setLanLogFeedback("не удалось открыть отправку") }
+            } else {
+                healthViewModel.setLanLogFeedback("не удалось подготовить файл лога")
+            }
+        },
+        onExportLanLog = {
+            val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+            exportLanLogLauncher.launch("kagami-lan-sync-$stamp.log")
+        },
+        onOpenLanLogExternal = {
+            val opened = LanLog.openExternalViewer(context)
+            if (!opened) {
+                healthViewModel.setLanLogFeedback("нет приложения для просмотра .log")
+            }
+        },
         onSyncVespianNow = { healthViewModel.syncVespianBridgeNow() },
         onExportBackup = {
             val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)

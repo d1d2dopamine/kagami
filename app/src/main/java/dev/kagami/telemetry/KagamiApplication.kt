@@ -136,7 +136,10 @@ class KagamiApplication : Application() {
         appScope.launch {
             runCatching {
                 val includeVespian = prefsStore.settings.value.vespianBridgeEnabled
-                lanSyncClient.syncIfNeededInBackground(includeVespianBridge = includeVespian)
+                lanSyncClient.syncIfNeededInBackground(
+                    includeVespianBridge = includeVespian,
+                    trigger = "quiet"
+                )
             }
         }
     }

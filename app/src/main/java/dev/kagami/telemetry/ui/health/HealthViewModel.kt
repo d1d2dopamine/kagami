@@ -34,6 +34,8 @@ import dev.kagami.telemetry.geo.GeoTripTrackStore
 import dev.kagami.telemetry.geo.GeoZone
 import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.geo.StoredGeoTrip
+import dev.kagami.telemetry.sync.LanLog
+import dev.kagami.telemetry.sync.LanLogSnapshot
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncConfig
 import dev.kagami.telemetry.sync.LanSyncStore
@@ -79,6 +81,8 @@ data class HealthUiState(
     val lanSyncConfig: LanSyncConfig = LanSyncConfig(),
     val lanSyncBusy: Boolean = false,
     val lanSyncFeedback: String? = null,
+    val lanLog: LanLogSnapshot = LanLogSnapshot(),
+    val lanLogFeedback: String? = null,
     val updateState: UpdateUiState = UpdateUiState(),
     val mediaLiveState: MediaSessionLiveState = MediaSessionLiveState(),
     val isRefreshing: Boolean = false,
@@ -115,6 +119,8 @@ class HealthViewModel(
     private val vespianFeedbackFlow = MutableStateFlow<String?>(null)
     private val lanBusyFlow = MutableStateFlow(false)
     private val lanFeedbackFlow = MutableStateFlow<String?>(null)
+    private val lanLogFlow = MutableStateFlow(LanLogSnapshot())
+    private val lanLogFeedbackFlow = MutableStateFlow<String?>(null)
     private val refreshingFlow = MutableStateFlow(false)
     private val transferBusyFlow = MutableStateFlow(false)
     private val transferMsgFlow = MutableStateFlow<String?>(null)
@@ -135,7 +141,9 @@ class HealthViewModel(
         DiagBundle(perms, bg, stats, vespian, vespianNights)
     }
 
-    private val lanFlow = combine(
+    private val lanLogPairFlow = combine(lanLogFlow, lanLogFeedbackFlow) { log, fb -> log to fb }
+
+    private val lanCoreFlow = combine(
         lanSyncStore.config,
         lanBusyFlow,
         lanFeedbackFlow,
@@ -144,6 +152,10 @@ class HealthViewModel(
     ) { lanCfg, lanBusy, lanFb, vespianFb, packages ->
         val filteredPkgs = packages.filter { !UsageEventsCollector.isSystemNoisePackage(it.pkgName) }
         LanBundle(lanCfg, lanBusy, lanFb, vespianFb, filteredPkgs)
+    }
+
+    private val lanFlow = combine(lanCoreFlow, lanLogPairFlow) { base, (log, logFb) ->
+        base.copy(lanLog = log, lanLogFeedback = logFb)
     }
 
     private val actionFlow = combine(
@@ -193,6 +205,8 @@ class HealthViewModel(
             lanSyncConfig = lan.config,
             lanSyncBusy = lan.busy,
             lanSyncFeedback = lan.feedback,
+            lanLog = lan.lanLog,
+            lanLogFeedback = lan.lanLogFeedback,
             updateState = actions.updateState,
             mediaLiveState = mediaLive,
             isRefreshing = actions.isRefreshing,
@@ -222,6 +236,37 @@ class HealthViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            LanLog.revision.collect {
+                lanLogFlow.value = withContext(Dispatchers.IO) { LanLog.readSnapshot(appContext) }
+            }
+        }
+    }
+
+    fun refreshLanLog() {
+        viewModelScope.launch {
+            lanLogFeedbackFlow.value = null
+            lanLogFlow.value = withContext(Dispatchers.IO) { LanLog.readSnapshot(appContext) }
+        }
+    }
+
+    fun clearLanLog() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { LanLog.clear(appContext) }
+            lanLogFlow.value = withContext(Dispatchers.IO) { LanLog.readSnapshot(appContext) }
+            lanLogFeedbackFlow.value = "лог очищен"
+        }
+    }
+
+    fun exportLanLog(uri: Uri) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { LanLog.exportToUri(appContext, uri) }
+            lanLogFeedbackFlow.value = if (ok) "лог сохранён" else "не удалось сохранить лог"
+        }
+    }
+
+    fun setLanLogFeedback(message: String?) {
+        lanLogFeedbackFlow.value = message
     }
 
     fun refresh() {
@@ -654,7 +699,9 @@ private data class LanBundle(
     val busy: Boolean,
     val feedback: String?,
     val vespianFeedback: String?,
-    val knownPackages: List<PackageEntity>
+    val knownPackages: List<PackageEntity>,
+    val lanLog: LanLogSnapshot = LanLogSnapshot(),
+    val lanLogFeedback: String? = null
 )
 
 private data class ActionBundle(

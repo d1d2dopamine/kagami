@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.kagami.telemetry.collector.AppDayDeepDive
+import dev.kagami.telemetry.collector.AttentionSensorySummary
 import dev.kagami.telemetry.collector.DailyChargingSummary
 import dev.kagami.telemetry.collector.DailyNotificationSummary
 import dev.kagami.telemetry.collector.DayEnvironmentAnalyzer
@@ -424,9 +425,11 @@ fun DayEnvironmentSheet(
     charging: DailyChargingSummary? = null,
     network: DailyNetworkTraffic? = null,
     notifications: DailyNotificationSummary? = null,
+    attentionSensory: AttentionSensorySummary? = null,
     pkgLabels: Map<String, String> = emptyMap()
 ) {
     val colors = LocalKagamiColors.current
+    val recordingMode = LocalRecordingMode.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -545,6 +548,44 @@ fun DayEnvironmentSheet(
                 }
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("температура", tempText)
+                val thermalText = env.maxThermalStatus?.takeIf { it > 0 }?.let {
+                    DayEnvironmentAnalyzer.formatThermalStatusRu(it)
+                }
+                if (thermalText != null) {
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow(
+                        "нагрев системы",
+                        thermalText,
+                        valueColor = if ((env.maxThermalStatus ?: 0) >= 2) colors.accent else colors.ink
+                    )
+                }
+                val deepSleepPct = attentionSensory?.avgDeepSleepPct
+                if (deepSleepPct != null) {
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("глубокий сон CPU", "$deepSleepPct%")
+                }
+                val minRamMb = env.minRamAvailMb
+                if (minRamMb != null) {
+                    val ramText = if (minRamMb >= 1024) {
+                        String.format(Locale.US, "%.1f ГБ", minRamMb / 1024.0)
+                    } else {
+                        "$minRamMb МБ"
+                    }
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("свободная ОЗУ (мин.)", ramText)
+                }
+                val minHpa = attentionSensory?.minPressureHpa
+                val maxHpa = attentionSensory?.maxPressureHpa
+                if (minHpa != null && maxHpa != null) {
+                    val range = attentionSensory?.pressureRangeHpa ?: 0.0
+                    val pressureText = if (range >= 0.2) {
+                        String.format(Locale.US, "%.1f–%.1f гПа (Δ%.1f)", minHpa, maxHpa, range)
+                    } else {
+                        String.format(Locale.US, "%.1f гПа", maxHpa)
+                    }
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("атм. давление", pressureText)
+                }
 
                 if (charging != null && charging.sessions.isNotEmpty()) {
                     KagamiListDivider(verticalPadding = 4.dp)
@@ -587,8 +628,31 @@ fun DayEnvironmentSheet(
                     else -> "—"
                 }
                 KagamiKeyValueRow("Wi-Fi", wifiText, valueColor = if (wifiText != "—") colors.ink else colors.faint)
+                val wifiRadioParts = buildList {
+                    env.latestWifiRssiDbm?.let { add("$it дБм") }
+                    env.latestWifiFreqMhz?.let { mhz ->
+                        val band = when {
+                            mhz >= 5900 -> "6 ГГц"
+                            mhz >= 4900 -> "5 ГГц"
+                            else -> "2.4 ГГц"
+                        }
+                        add(band)
+                    }
+                    env.latestWifiLinkMbps?.let { add("$it Мбит/с") }
+                }
+                if (wifiRadioParts.isNotEmpty()) {
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("сигнал Wi-Fi", wifiRadioParts.joinToString(" · "))
+                }
                 KagamiListDivider(verticalPadding = 0.dp)
-                KagamiKeyValueRow("мобильная сеть", cellText, valueColor = if (cellText != "—") colors.ink else colors.faint)
+                val cellGenLabel = DayEnvironmentAnalyzer.formatCellGenRu(env.latestCellGen)
+                val cellDisplay = when {
+                    cellText != "—" && cellGenLabel != null -> "$cellText · $cellGenLabel"
+                    cellText != "—" -> cellText
+                    cellGenLabel != null -> cellGenLabel
+                    else -> "—"
+                }
+                KagamiKeyValueRow("мобильная сеть", cellDisplay, valueColor = if (cellDisplay != "—") colors.ink else colors.faint)
 
                 val topTrafficApps = network?.apps
                     ?.filter { it.totalBytes > 0L }
@@ -681,9 +745,18 @@ fun DayEnvironmentSheet(
                 val hzText = if (env.refreshRatesHz.isNotEmpty()) {
                     env.refreshRatesHz.joinToString(" / ") { "${it} Гц" }
                 } else "—"
+                val maskedAudioDev = RecordingMask.audioDevice(env.latestAudioDeviceName, recordingMode)
                 val audioText = buildString {
                     append(DayEnvironmentAnalyzer.formatAudioDetailRu(env.latestAudioDetail))
+                    if (maskedAudioDev != null) {
+                        append(" · $maskedAudioDev")
+                    }
+                    env.latestBtBatteryPct?.let { append(" ($it%)") }
                     env.latestMediaVolPct?.let { append(" · $it%") }
+                    val volDb = attentionSensory?.avgVolumeDb ?: env.latestMediaVolDb
+                    if (volDb != null) {
+                        append(String.format(Locale.US, " (%.1f дБ)", volDb))
+                    }
                 }
                 val landscapeText = if (env.landscapeMinutes > 0) "${env.landscapeMinutes} м" else "0 м"
 
@@ -692,6 +765,23 @@ fun DayEnvironmentSheet(
                 KagamiKeyValueRow("экран", hzText)
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("аудиовыход", audioText)
+                val audioContextParts = buildList {
+                    val activeAudioCount = attentionSensory?.activeAudioSnapshots ?: 0
+                    val voiceCallCount = attentionSensory?.voiceCallSnapshots ?: 0
+                    attentionSensory?.headphonesSharePct?.takeIf {
+                        activeAudioCount > 0 || it > 0
+                    }?.let { add("наушники $it%") }
+                    if (activeAudioCount > 0) {
+                        add("активно $activeAudioCount")
+                    }
+                    if (voiceCallCount > 0) {
+                        add("звонки $voiceCallCount")
+                    }
+                }
+                if (audioContextParts.isNotEmpty()) {
+                    KagamiListDivider(verticalPadding = 0.dp)
+                    KagamiKeyValueRow("аудиоконтекст", audioContextParts.joinToString(" · "))
+                }
                 KagamiListDivider(verticalPadding = 0.dp)
                 KagamiKeyValueRow("альбомная ориентация", landscapeText)
                 if (env.dndSamples > 0) {
@@ -714,6 +804,41 @@ fun DayEnvironmentSheet(
                         KagamiKeyValueRow(
                             label = stat.label.lowercase(Locale.getDefault()),
                             value = "${stat.receivedCount} · откр. ${stat.openedWithin60sCount}"
+                        )
+                    }
+                }
+            }
+
+            // 4. Attention & Night Glare block (only when read-only metrics exist)
+            if (attentionSensory != null && attentionSensory.hasAttentionData) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kagamiControlShape())
+                        .background(colors.background.copy(alpha = 0.55f))
+                        .padding(horizontal = KagamiSpace.md, vertical = KagamiSpace.sm)
+                ) {
+                    var rendered = false
+                    if (attentionSensory.totalScreenSessions > 0) {
+                        KagamiKeyValueRow("короткие взгляды (<15с)", "${attentionSensory.microPickups}")
+                        KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow("глубокие сессии (≥10м)", "${attentionSensory.deepSessions}")
+                        rendered = true
+                    }
+                    if (attentionSensory.fragmentationPerHour > 0.0) {
+                        if (rendered) KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow(
+                            "переключений в час",
+                            String.format(Locale.US, "%.1f / ч", attentionSensory.fragmentationPerHour)
+                        )
+                        rendered = true
+                    }
+                    if (attentionSensory.nightGlareSnapshots > 0) {
+                        if (rendered) KagamiListDivider(verticalPadding = 0.dp)
+                        KagamiKeyValueRow(
+                            "ночной блик (22–05)",
+                            formatSamplesRu(attentionSensory.nightGlareSnapshots),
+                            valueColor = colors.accent
                         )
                     }
                 }

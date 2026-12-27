@@ -3,6 +3,8 @@ package dev.kagami.telemetry.ui.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import dev.kagami.telemetry.collector.AttentionMetricsAnalyzer
+import dev.kagami.telemetry.collector.AttentionSensorySummary
 import dev.kagami.telemetry.data.db.KagamiDatabase
 import dev.kagami.telemetry.data.music.FavoriteTracksStore
 import dev.kagami.telemetry.data.music.ListeningStore
@@ -38,6 +40,7 @@ import java.time.ZoneId
 data class ProfileUiState(
     val range: ProfileRange? = null,
     val portrait: ProfilePortrait? = null,
+    val weekAttentionSensory: AttentionSensorySummary = AttentionSensorySummary(),
     val weekOverview: WeekOverviewSnapshot? = null,
     val badges: List<KagamiBadge> = emptyList(),
     val avgMusicVolumePct: Int? = null,
@@ -150,9 +153,17 @@ class ProfileViewModel(
             GeoDayOverview()
         }
 
+        val weekAttentionSensory = AttentionMetricsAnalyzer.analyze(
+            rows = base.week.weekRows,
+            rangeStartMs = base.week.weekStartMs,
+            rangeEndMs = base.week.weekEndMs,
+            zoneId = zone
+        )
+
         ProfileUiState(
             range = range,
             portrait = range.portrait,
+            weekAttentionSensory = weekAttentionSensory,
             weekOverview = base.week,
             badges = badges,
             avgMusicVolumePct = avgVol,

@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.kagami.telemetry.collector.AttentionSensorySummary
 import dev.kagami.telemetry.data.profile.KagamiBadge
 import dev.kagami.telemetry.data.profile.NA_LABEL
 import dev.kagami.telemetry.data.profile.ProfileInsightsEngine
@@ -293,6 +294,7 @@ fun ProfileScreen(
         PortraitInsightSheet(
             topic = topic,
             portrait = portrait,
+            weekAttentionSensory = state.weekAttentionSensory,
             onDismiss = { inspectedTopic = null }
         )
     }
@@ -313,6 +315,7 @@ fun ProfileScreen(
 private fun PortraitInsightSheet(
     topic: PortraitTopic,
     portrait: ProfilePortrait?,
+    weekAttentionSensory: AttentionSensorySummary = AttentionSensorySummary(),
     onDismiss: () -> Unit
 ) {
     val colors = LocalKagamiColors.current
@@ -387,6 +390,34 @@ private fun PortraitInsightSheet(
                         KagamiKeyValueRow("экранное время в день", a?.avgScreenTimeMs?.let { TelemetryFormatters.formatDurationCompact(it) } ?: NA_LABEL)
                         KagamiListDivider(verticalPadding = 0.dp)
                         KagamiKeyValueRow("доля ночью (00–06)", a?.nightSharePct?.let { "$it%" } ?: NA_LABEL)
+                        if (weekAttentionSensory.totalScreenSessions > 0) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow("короткие взгляды (7д, <15с)", "${weekAttentionSensory.microPickups}")
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow("глубокие сессии (7д, ≥10м)", "${weekAttentionSensory.deepSessions}")
+                        }
+                        if (weekAttentionSensory.nightGlareSnapshots > 0) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow(
+                                "ночной блик (7д, 22–05)",
+                                "${weekAttentionSensory.nightGlareSnapshots}",
+                                valueColor = colors.accent
+                            )
+                        }
+                        val audioInsightParts = buildList {
+                            weekAttentionSensory.headphonesSharePct?.let { add("наушники $it%") }
+                            weekAttentionSensory.avgVolumeDb?.let {
+                                add(String.format(Locale.US, "%.1f дБ", it))
+                            }
+                        }
+                        if (audioInsightParts.isNotEmpty()) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow("звук (7д)", audioInsightParts.joinToString(" · "))
+                        }
+                        weekAttentionSensory.avgDeepSleepPct?.let { ds ->
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow("глубокий сон CPU (7д)", "$ds%")
+                        }
                         KagamiListDivider(verticalPadding = 0.dp)
                         KagamiKeyValueRow("дней в расчёте", "${a?.sampleDays ?: 0}")
                     }

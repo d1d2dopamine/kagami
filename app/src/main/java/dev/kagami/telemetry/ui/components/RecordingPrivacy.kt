@@ -16,7 +16,13 @@ object RecordingMask {
     const val MASKED_HOST = "•••.•••.•••.•••:••••"
     const val MASKED_HASH = "#••••••"
     const val MASKED_DEVICE = "устройство скрыто"
+    const val MASKED_AUDIO_DEVICE = "аудио скрыто"
     const val MASKED_INVITE = "скрыто в режиме записи"
+
+    fun audioDevice(name: String?, recordingMode: Boolean): String? {
+        if (name.isNullOrBlank()) return null
+        return if (recordingMode) MASKED_AUDIO_DEVICE else name
+    }
 
     fun lanAddress(host: String?, port: Int, recordingMode: Boolean): String {
         if (recordingMode) return MASKED_HOST

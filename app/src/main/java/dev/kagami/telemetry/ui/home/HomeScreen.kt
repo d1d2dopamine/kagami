@@ -368,6 +368,7 @@ fun HomeScreen(
             charging = state.dayCharging,
             network = state.dayNetworkTraffic,
             notifications = state.dayNotifications,
+            attentionSensory = state.dayAttentionSensory,
             pkgLabels = pkgLabels
         )
     }

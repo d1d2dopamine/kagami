@@ -10,6 +10,8 @@ import dev.kagami.telemetry.collector.AppCategory
 import dev.kagami.telemetry.collector.AppCategoryClassifier
 import dev.kagami.telemetry.collector.AppDayDeepDive
 import dev.kagami.telemetry.collector.AppDeepDiveAnalyzer
+import dev.kagami.telemetry.collector.AttentionMetricsAnalyzer
+import dev.kagami.telemetry.collector.AttentionSensorySummary
 import dev.kagami.telemetry.collector.BaselineComparison
 import dev.kagami.telemetry.collector.CategoryBreakdownRow
 import dev.kagami.telemetry.collector.ChargingSessionAnalyzer
@@ -160,6 +162,7 @@ data class HomeUiState(
     val dualScreenSplit: DualScreenDaySplit? = null,
     val extraTelemetry: DayExtraTelemetry = DayExtraTelemetry(),
     val dayEnvironment: DayEnvironmentSummary = DayEnvironmentSummary(),
+    val dayAttentionSensory: AttentionSensorySummary = AttentionSensorySummary(),
     val dayNetworkTraffic: DailyNetworkTraffic? = null,
     val dayNotifications: DailyNotificationSummary = EMPTY_NOTIFICATION_SUMMARY,
     val dayCharging: DailyChargingSummary = EMPTY_CHARGING_SUMMARY,
@@ -384,6 +387,12 @@ class HomeViewModel(
             snapshots = summary.daySnapshots,
             extra = extra
         )
+        val dayAttentionSensory = AttentionMetricsAnalyzer.analyze(
+            rows = summary.dayRows,
+            rangeStartMs = summary.dayStartMs,
+            rangeEndMs = summary.dayEndMs,
+            snapshots = summary.daySnapshots
+        )
         val appCategories = personal.apps.associate { app ->
             val cat = settings.categoryOverrides[app.pkgName] ?: categoryCache.getOrPut(app.pkgName) {
                 AppCategoryClassifier.resolveForInstalledPackage(appContext, app.pkgName, app.label)
@@ -450,6 +459,7 @@ class HomeViewModel(
             dualScreenSplit = dualSplit,
             extraTelemetry = extra,
             dayEnvironment = dayEnvironment,
+            dayAttentionSensory = dayAttentionSensory,
             dayNetworkTraffic = dayNetworkTraffic,
             dayNotifications = dayNotifications,
             dayCharging = dayCharging,

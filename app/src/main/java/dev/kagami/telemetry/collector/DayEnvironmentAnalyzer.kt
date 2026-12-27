@@ -31,8 +31,17 @@ data class DayEnvironmentSummary(
     val dayWifiMb: Int = 0,
     val dayCellMb: Int = 0,
     val latestAudioDetail: String? = null,
+    val latestAudioDeviceName: String? = null,
+    val latestBtBatteryPct: Int? = null,
     val latestMediaVolPct: Int? = null,
+    val latestMediaVolDb: Double? = null,
     val latestRingVolPct: Int? = null,
+    val maxThermalStatus: Int? = null,
+    val minRamAvailMb: Int? = null,
+    val latestWifiRssiDbm: Int? = null,
+    val latestWifiFreqMhz: Int? = null,
+    val latestWifiLinkMbps: Int? = null,
+    val latestCellGen: String? = null,
     val dndSamples: Int = 0,
     val landscapeMinutes: Int = 0,
     val notificationPulses: Int = 0
@@ -67,6 +76,8 @@ object DayEnvironmentAnalyzer {
         val refreshSet = linkedSetOf<Int>()
         var maxCycle: Int? = null
         var maxTempDeci: Int? = null
+        var maxThermal: Int? = null
+        var minRamMb: Int? = null
         var maxWifiMb = 0
         var maxCellMb = 0
         var dndCount = 0
@@ -76,6 +87,12 @@ object DayEnvironmentAnalyzer {
             allBat += snap.batteryPct
             if (snap.tempDeciC > 0) {
                 maxTempDeci = maxOf(maxTempDeci ?: snap.tempDeciC, snap.tempDeciC)
+            }
+            snap.thermalStatus?.takeIf { it in 0..6 }?.let { t ->
+                maxThermal = maxOf(maxThermal ?: t, t)
+            }
+            snap.ramAvailMb?.takeIf { it >= 0 }?.let { mb ->
+                minRamMb = minOf(minRamMb ?: mb, mb)
             }
             snap.ambientLux?.let { lux ->
                 if (lux >= 0) {
@@ -135,12 +152,40 @@ object DayEnvironmentAnalyzer {
             dayWifiMb = maxWifiMb,
             dayCellMb = maxCellMb,
             latestAudioDetail = latest.audioDetail ?: latest.audioOutput,
+            latestAudioDeviceName = sorted.lastOrNull { !it.second.audioDeviceName.isNullOrBlank() }?.second?.audioDeviceName,
+            latestBtBatteryPct = sorted.lastOrNull { it.second.btBatteryPct != null }?.second?.btBatteryPct,
             latestMediaVolPct = latest.mediaVolumePct,
+            latestMediaVolDb = sorted.lastOrNull { it.second.mediaVolumeDb != null }?.second?.mediaVolumeDb,
             latestRingVolPct = latest.ringVolumePct,
+            maxThermalStatus = maxThermal,
+            minRamAvailMb = minRamMb,
+            latestWifiRssiDbm = sorted.lastOrNull { it.second.wifiRssiDbm != null }?.second?.wifiRssiDbm,
+            latestWifiFreqMhz = sorted.lastOrNull { it.second.wifiFreqMhz != null }?.second?.wifiFreqMhz,
+            latestWifiLinkMbps = sorted.lastOrNull { it.second.wifiLinkMbps != null }?.second?.wifiLinkMbps,
+            latestCellGen = sorted.lastOrNull { !it.second.cellGen.isNullOrBlank() }?.second?.cellGen,
             dndSamples = dndCount,
             landscapeMinutes = extra.landscapeMinutes,
             notificationPulses = extra.notificationPulses
         )
+    }
+
+    fun formatThermalStatusRu(level: Int?): String? = when (level) {
+        0 -> "норма"
+        1 -> "лёгкий"
+        2 -> "умеренный"
+        3 -> "сильный"
+        4 -> "критический"
+        5 -> "аварийный"
+        6 -> "отключение"
+        else -> null
+    }
+
+    fun formatCellGenRu(gen: String?): String? = when (gen?.lowercase()) {
+        "5g" -> "5G"
+        "lte" -> "LTE"
+        "3g" -> "3G"
+        "2g" -> "2G"
+        else -> null
     }
 
     fun formatAudioDetailRu(raw: String?): String = when (raw?.lowercase()) {

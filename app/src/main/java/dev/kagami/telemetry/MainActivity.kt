@@ -664,6 +664,9 @@ private fun SystemRoute(
         onPairLan = { healthViewModel.pairWithLanInvite(it) },
         onSyncLanNow = { healthViewModel.syncLanNow() },
         onUnpairLan = { healthViewModel.unpairLan() },
+        onUpdateLanEndpoint = { healthViewModel.updateLanEndpoint(it) },
+        onUpdateLanFallbackEndpoint = { healthViewModel.updateLanFallbackEndpoint(it) },
+        onSetLanSyncOutsideHomeWifi = { healthViewModel.setLanSyncOutsideHomeWifi(it) },
         onRefreshLanLog = { healthViewModel.refreshLanLog() },
         onClearLanLog = { healthViewModel.clearLanLog() },
         onCopyLanLog = {

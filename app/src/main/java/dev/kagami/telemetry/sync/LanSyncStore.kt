@@ -9,6 +9,9 @@ import java.util.UUID
 data class LanSyncConfig(
     val host: String? = null,
     val port: Int = 18443,
+    val fallbackHost: String? = null,
+    val fallbackPort: Int = 18443,
+    val syncOutsideHomeWifi: Boolean = false,
     val pinSha256: String? = null,
     val serverId: String? = null,
     val deviceId: String = "",
@@ -25,11 +28,14 @@ data class LanSyncConfig(
             !pinSha256.isNullOrBlank() &&
             !deviceSecret.isNullOrBlank() &&
             deviceId.isNotBlank()
+
+    val hasFallbackEndpoint: Boolean
+        get() = !fallbackHost.isNullOrBlank()
 }
 
 /**
- * Local-only store for LAN pairing credentials and contiguous checkpoint state.
- * Never included in BackupTransferManager ZIP exports.
+ * Local-only store for LAN pairing credentials, optional mesh-VPN fallback endpoint,
+ * and contiguous checkpoint state. Never included in BackupTransferManager ZIP exports.
  */
 class LanSyncStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -48,6 +54,9 @@ class LanSyncStore(context: Context) {
         return LanSyncConfig(
             host = prefs.getString(KEY_HOST, null)?.takeIf { it.isNotBlank() },
             port = prefs.getInt(KEY_PORT, 18443),
+            fallbackHost = prefs.getString(KEY_FALLBACK_HOST, null)?.takeIf { it.isNotBlank() },
+            fallbackPort = prefs.getInt(KEY_FALLBACK_PORT, 18443),
+            syncOutsideHomeWifi = prefs.getBoolean(KEY_SYNC_OUTSIDE_HOME_WIFI, false),
             pinSha256 = prefs.getString(KEY_PIN, null)?.takeIf { it.isNotBlank() },
             serverId = prefs.getString(KEY_SERVER_ID, null)?.takeIf { it.isNotBlank() },
             deviceId = devId,
@@ -69,9 +78,11 @@ class LanSyncStore(context: Context) {
         deviceId: String,
         deviceSecret: String
     ) = update {
+        val autoOutside = it.syncOutsideHomeWifi || LanAddressGuard.isCgnatMeshIpv4(host)
         it.copy(
             host = host,
             port = port,
+            syncOutsideHomeWifi = autoOutside,
             pinSha256 = pinSha256,
             serverId = serverId,
             deviceId = deviceId,
@@ -86,6 +97,27 @@ class LanSyncStore(context: Context) {
 
     fun updateDiscoveredEndpoint(host: String, port: Int) = update {
         it.copy(host = host, port = port)
+    }
+
+    fun updateManualEndpoint(host: String, port: Int) = update {
+        it.copy(
+            host = host,
+            port = port,
+            syncOutsideHomeWifi = it.syncOutsideHomeWifi || LanAddressGuard.isCgnatMeshIpv4(host)
+        )
+    }
+
+    fun updateFallbackEndpoint(host: String?, port: Int = 18443) = update {
+        val clean = host?.trim()?.takeIf { h -> h.isNotEmpty() }
+        it.copy(
+            fallbackHost = clean,
+            fallbackPort = port,
+            syncOutsideHomeWifi = if (clean != null) true else it.syncOutsideHomeWifi && LanAddressGuard.isCgnatMeshIpv4(it.host)
+        )
+    }
+
+    fun setSyncOutsideHomeWifi(enabled: Boolean) = update {
+        it.copy(syncOutsideHomeWifi = enabled)
     }
 
     fun recordSyncSuccess(ackedEventId: Long, lastTsMs: Long, nowMs: Long = System.currentTimeMillis()) = update {
@@ -143,6 +175,9 @@ class LanSyncStore(context: Context) {
         prefs.edit()
             .putString(KEY_HOST, next.host)
             .putInt(KEY_PORT, next.port)
+            .putString(KEY_FALLBACK_HOST, next.fallbackHost)
+            .putInt(KEY_FALLBACK_PORT, next.fallbackPort)
+            .putBoolean(KEY_SYNC_OUTSIDE_HOME_WIFI, next.syncOutsideHomeWifi)
             .putString(KEY_PIN, next.pinSha256)
             .putString(KEY_SERVER_ID, next.serverId)
             .putString(KEY_DEVICE_ID, next.deviceId)
@@ -160,6 +195,9 @@ class LanSyncStore(context: Context) {
         private const val PREFS_NAME = "kagami_lan_sync_secrets"
         private const val KEY_HOST = "host"
         private const val KEY_PORT = "port"
+        private const val KEY_FALLBACK_HOST = "fallback_host"
+        private const val KEY_FALLBACK_PORT = "fallback_port"
+        private const val KEY_SYNC_OUTSIDE_HOME_WIFI = "sync_outside_home_wifi"
         private const val KEY_PIN = "pin_sha256"
         private const val KEY_SERVER_ID = "server_id"
         private const val KEY_DEVICE_ID = "device_id"

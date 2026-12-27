@@ -34,7 +34,9 @@ import dev.kagami.telemetry.geo.GeoTripTrackStore
 import dev.kagami.telemetry.geo.GeoZone
 import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.geo.StoredGeoTrip
+import dev.kagami.telemetry.sync.LanAddressGuard
 import dev.kagami.telemetry.sync.LanLog
+import dev.kagami.telemetry.sync.LanAddressGuard
 import dev.kagami.telemetry.sync.LanLogSnapshot
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncConfig
@@ -447,6 +449,43 @@ class HealthViewModel(
     fun unpairLan() {
         lanSyncStore.clearPairing()
         lanFeedbackFlow.value = "связь с ПК удалена"
+    }
+
+    fun updateLanEndpoint(rawInput: String) {
+        val currentPort = lanSyncStore.config.value.port
+        val parsed = LanAddressGuard.parseHostPort(rawInput, defaultPort = currentPort)
+        if (parsed == null) {
+            lanFeedbackFlow.value = "нужен частный IPv4 (192.168.x.x, 10.x.x.x или 100.64–127.x.x)"
+            return
+        }
+        lanSyncStore.updateManualEndpoint(parsed.first, parsed.second)
+        lanFeedbackFlow.value = "адрес ПК обновлён: ${parsed.first}:${parsed.second}"
+    }
+
+    fun updateLanFallbackEndpoint(rawInput: String?) {
+        val trimmed = rawInput?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            lanSyncStore.updateFallbackEndpoint(null)
+            lanFeedbackFlow.value = "туннельный адрес удалён"
+            return
+        }
+        val currentPort = lanSyncStore.config.value.fallbackPort
+        val parsed = LanAddressGuard.parseHostPort(trimmed, defaultPort = currentPort)
+        if (parsed == null) {
+            lanFeedbackFlow.value = "нужен частный или туннельный IPv4 (100.64–127.x.x, 10.x.x.x, 172.16–31.x.x)"
+            return
+        }
+        lanSyncStore.updateFallbackEndpoint(parsed.first, parsed.second)
+        lanFeedbackFlow.value = "туннель сохранён: ${parsed.first}:${parsed.second}"
+    }
+
+    fun setLanSyncOutsideHomeWifi(enabled: Boolean) {
+        lanSyncStore.setSyncOutsideHomeWifi(enabled)
+        lanFeedbackFlow.value = if (enabled) {
+            "синк вне домашнего Wi-Fi включён"
+        } else {
+            "синк только в домашнем Wi-Fi"
+        }
     }
 
     fun syncVespianBridgeNow() {

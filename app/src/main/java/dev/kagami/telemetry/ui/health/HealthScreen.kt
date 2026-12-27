@@ -126,6 +126,9 @@ fun HealthScreen(
     onPairLan: (String) -> Unit,
     onSyncLanNow: () -> Unit,
     onUnpairLan: () -> Unit,
+    onUpdateLanEndpoint: (String) -> Unit,
+    onUpdateLanFallbackEndpoint: (String?) -> Unit,
+    onSetLanSyncOutsideHomeWifi: (Boolean) -> Unit,
     onRefreshLanLog: () -> Unit,
     onClearLanLog: () -> Unit,
     onCopyLanLog: () -> Unit,
@@ -231,7 +234,7 @@ fun HealthScreen(
             val extra=when(option){
                 SettingsPage.THEME -> "акцент сон сцена фон пейзаж пульс музыка цвет движение"
                 SettingsPage.SOURCES -> "проверка пропуски сверка шаги музыка сон Vespian"
-                SettingsPage.PC -> "лог ошибки hitaru вайфай wifi адрес"
+                SettingsPage.PC -> "лог ошибки hitaru вайфай wifi адрес туннель vpn tailscale wireguard мобильный"
                 else -> ""
             }
             (option.title+" "+option.hint+" "+extra).contains(searchTerm.trim(),ignoreCase=true)
@@ -744,6 +747,13 @@ fun HealthScreen(
             if (page == SettingsPage.PC) item(key = "lan_sync") {
                 val lan = state.lanSyncConfig
                 var inviteText by remember { mutableStateOf("") }
+                var showEndpointsEditor by rememberSaveable { mutableStateOf(false) }
+                var primaryDraft by remember(lan.host, lan.port) {
+                    mutableStateOf(if (!lan.host.isNullOrBlank()) "${lan.host}:${lan.port}" else "")
+                }
+                var fallbackDraft by remember(lan.fallbackHost, lan.fallbackPort) {
+                    mutableStateOf(if (!lan.fallbackHost.isNullOrBlank()) "${lan.fallbackHost}:${lan.fallbackPort}" else "")
+                }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -800,6 +810,13 @@ fun HealthScreen(
                             label = "Адрес ПК",
                             value = RecordingMask.lanAddress(lan.host, lan.port, recordingMode)
                         )
+                        if (!lan.fallbackHost.isNullOrBlank()) {
+                            KagamiListDivider(verticalPadding = 0.dp)
+                            KagamiKeyValueRow(
+                                label = "Туннель (VPN)",
+                                value = RecordingMask.lanAddress(lan.fallbackHost, lan.fallbackPort, recordingMode)
+                            )
+                        }
                         KagamiListDivider(verticalPadding = 0.dp)
                         KagamiKeyValueRow(
                             label = "Статус",
@@ -837,6 +854,132 @@ fun HealthScreen(
                                 enabled = !state.lanSyncBusy,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showEndpointsEditor = !showEndpointsEditor }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Адреса и туннель (мобильная сеть)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.accent
+                            )
+                            KagamiGlyphIcon(
+                                glyph = if (showEndpointsEditor) KagamiGlyph.CHEVRON_UP else KagamiGlyph.CHEVRON_DOWN,
+                                color = colors.accent,
+                                size = 16.dp
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showEndpointsEditor) {
+                            KagamiWell {
+                                Text(
+                                    text = "Адрес в домашней сети",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.muted
+                                )
+                                Spacer(Modifier.height(KagamiSpace.xs))
+                                OutlinedTextField(
+                                    value = if (recordingMode) RecordingMask.MASKED_HOST else primaryDraft,
+                                    onValueChange = { if (!recordingMode) primaryDraft = it },
+                                    enabled = !recordingMode,
+                                    singleLine = true,
+                                    placeholder = {
+                                        Text(
+                                            text = "192.168.x.x:18443",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.faint
+                                        )
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.accent,
+                                        unfocusedBorderColor = colors.line,
+                                        focusedTextColor = colors.ink,
+                                        unfocusedTextColor = colors.ink,
+                                        cursorColor = colors.accent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(KagamiSpace.xs))
+                                KagamiSecondaryButton(
+                                    label = "Обновить адрес ПК",
+                                    onClick = { onUpdateLanEndpoint(primaryDraft) },
+                                    enabled = !recordingMode && !state.lanSyncBusy && primaryDraft.isNotBlank(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                KagamiListDivider(verticalPadding = KagamiSpace.sm)
+
+                                Text(
+                                    text = "Запасной туннель (Tailscale / WireGuard / ZeroTier)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.muted
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Для синка через мобильный интернет или другой Wi-Fi установите mesh-VPN на ПК и телефон и укажите туннельный IP ПК.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.faint
+                                )
+                                Spacer(Modifier.height(KagamiSpace.xs))
+                                OutlinedTextField(
+                                    value = if (recordingMode) RecordingMask.MASKED_HOST else fallbackDraft,
+                                    onValueChange = { if (!recordingMode) fallbackDraft = it },
+                                    enabled = !recordingMode,
+                                    singleLine = true,
+                                    placeholder = {
+                                        Text(
+                                            text = "100.x.x.x:18443",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.faint
+                                        )
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = colors.accent,
+                                        unfocusedBorderColor = colors.line,
+                                        focusedTextColor = colors.ink,
+                                        unfocusedTextColor = colors.ink,
+                                        cursorColor = colors.accent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(KagamiSpace.xs))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(KagamiSpace.sm)
+                                ) {
+                                    KagamiSecondaryButton(
+                                        label = "Сохранить туннель",
+                                        onClick = { onUpdateLanFallbackEndpoint(fallbackDraft) },
+                                        enabled = !recordingMode && !state.lanSyncBusy && fallbackDraft.isNotBlank(),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (!lan.fallbackHost.isNullOrBlank()) {
+                                        KagamiSecondaryButton(
+                                            label = "Убрать",
+                                            onClick = {
+                                                fallbackDraft = ""
+                                                onUpdateLanFallbackEndpoint(null)
+                                            },
+                                            enabled = !recordingMode && !state.lanSyncBusy,
+                                            modifier = Modifier.weight(0.65f)
+                                        )
+                                    }
+                                }
+
+                                KagamiListDivider(verticalPadding = KagamiSpace.sm)
+                                ToggleSettingRow(
+                                    title = "Синк вне домашнего Wi-Fi",
+                                    subtitle = "Отправлять данные в фоне по мобильной сети через туннельный адрес",
+                                    checked = lan.syncOutsideHomeWifi,
+                                    onCheckedChange = onSetLanSyncOutsideHomeWifi
+                                )
+                            }
                         }
                     }
 

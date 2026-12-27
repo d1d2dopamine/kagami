@@ -154,7 +154,10 @@ class LanSyncClient(
 
     /**
      * Battery-safe background entry point:
-     * - skips with 0 network packets if not paired or not on home Wi-Fi;
+     * - skips with 0 network packets if not paired;
+     * - on home Wi-Fi: syncs over LAN (with mDNS + `/24` fallback);
+     * - outside home Wi-Fi (mobile data / away Wi-Fi): skips with 0 packets unless the user
+     *   configured a private mesh-VPN endpoint (Tailscale / WireGuard) and enabled off-home sync;
      * - skips if no new Room events exist since `lastSyncedEventId` (unless >= 4h since last PC pull).
      */
     suspend fun syncIfNeededInBackground(
@@ -170,12 +173,19 @@ class LanSyncClient(
             TelemetryRepository(context.applicationContext, database)
         ).readCurrentWifiState()
         val savedHomeHashes = prefsStore?.settings?.value?.allHomeNetworkHashes.orEmpty()
-        if (!onWifi) {
-            LanLog.info(context, "$trigger skip no_wifi vpn=${isVpnCurrentlyActive()}")
-            return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "вне домашнего Wi-Fi")
-        }
-        if (savedHomeHashes.isNotEmpty() && !currentHash.isNullOrBlank() && currentHash !in savedHomeHashes) {
-            LanLog.info(context, "$trigger skip away_wifi savedHome=${savedHomeHashes.size} vpn=${isVpnCurrentlyActive()}")
+        val onHomeWifi = onWifi && (
+            savedHomeHashes.isEmpty() ||
+                currentHash.isNullOrBlank() ||
+                currentHash in savedHomeHashes
+            )
+        val canUseRemoteMesh = cfg.syncOutsideHomeWifi &&
+            (cfg.hasFallbackEndpoint || LanAddressGuard.isCgnatMeshIpv4(cfg.host))
+        if (!onHomeWifi && !canUseRemoteMesh) {
+            val reason = if (!onWifi) "no_wifi" else "away_wifi"
+            LanLog.info(
+                context,
+                "$trigger skip $reason savedHome=${savedHomeHashes.size} vpn=${isVpnCurrentlyActive()}"
+            )
             return@withContext LanSyncOutcome(true, pushedEvents = 0, ackedEventId = cfg.lastSyncedEventId, message = "вне домашнего Wi-Fi")
         }
         val latestId = database.eventDao().latestId() ?: 0L
@@ -231,7 +241,8 @@ class LanSyncClient(
                 path = "/v1/pair",
                 expectedPinSha256 = invite.pin,
                 bodyBytes = reqBody,
-                headers = emptyMap()
+                headers = emptyMap(),
+                preferDefaultRoute = LanAddressGuard.isCgnatMeshIpv4(host)
             )
         }.getOrElse { err ->
             LanLog.error(context, "pair unreachable target=$host:$port", err)
@@ -340,57 +351,49 @@ class LanSyncClient(
         val pin = cfg.pinSha256 ?: return LanSyncOutcome(false, message = "нет TLS-пина")
         val secret = cfg.deviceSecret ?: return LanSyncOutcome(false, message = "нет секрета устройства")
 
-        LanLog.info(
-            context,
-            "sync start trigger=$trigger target=${cfg.host ?: "none"}:${cfg.port} acked=${cfg.lastSyncedEventId} wifi=${hasPhysicalWifi()} vpn=${isVpnCurrentlyActive()}"
-        )
-
-        // Fast path: probe the saved LAN endpoint first (<= 1.2s) before spending 2.2s on mDNS.
-        // Fall back to live mDNS discovery only if the saved IP is unreachable (e.g. DHCP change).
+        val onPhysicalWifi = hasPhysicalWifi()
+        val onHomeWifi = isOnHomeWifiForBackgroundSync()
         val savedEndpoint = runCatching {
             LanAddressGuard.requireAllowedLanEndpoint(cfg.host, cfg.port)
         }.getOrNull()
-        if (savedEndpoint == null) {
-            LanLog.error(context, "saved_endpoint invalid")
+        val fallbackEndpoint = cfg.fallbackHost?.let { fh ->
+            runCatching { LanAddressGuard.requireAllowedLanEndpoint(fh, cfg.fallbackPort) }.getOrNull()
         }
 
-        val savedReachable = savedEndpoint != null && probeHealth(
-            host = savedEndpoint.first,
-            port = savedEndpoint.second,
-            expectedPinSha256 = pin,
-            expectedServerId = cfg.serverId
+        LanLog.info(
+            context,
+            "sync start trigger=$trigger target=${cfg.host ?: "none"}:${cfg.port} fallback=${fallbackEndpoint != null} acked=${cfg.lastSyncedEventId} wifi=$onPhysicalWifi homeWifi=$onHomeWifi vpn=${isVpnCurrentlyActive()}"
         )
 
-        val resolvedEndpoint: Pair<String, Int> = if (savedReachable && savedEndpoint != null) {
-            LanLog.info(context, "health ok target=${savedEndpoint.first}:${savedEndpoint.second}")
-            savedEndpoint
-        } else {
-            LanLog.info(
-                context,
-                "health miss target=${savedEndpoint?.first ?: "none"}:${savedEndpoint?.second ?: 0} -> discovery"
-            )
-            val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
-            if (discovered == null) LanLog.error(context, "discovery no match")
-            val rawHost = discovered?.host ?: cfg.host
-            val rawPort = discovered?.port ?: cfg.port
-            val checked = runCatching {
-                LanAddressGuard.requireAllowedLanEndpoint(rawHost, rawPort)
-            }.getOrElse { err ->
-                LanLog.error(context, "blocked_host")
-                store.recordSyncStatus("blocked_host", err.message)
-                return LanSyncOutcome(false, message = err.message ?: "запрещённый адрес")
-            }
-            if (discovered != null && (discovered.host != cfg.host || discovered.port != cfg.port)) {
-                if (!probeHealth(checked.first, checked.second, pin, cfg.serverId)) {
-                    LanLog.error(context, "discovery verification failed target=${checked.first}:${checked.second}")
-                    return LanSyncOutcome(false, unreachable = true, message = "Не удалось подтвердить ПК")
-                }
-                store.updateDiscoveredEndpoint(discovered.host, discovered.port)
-                LanLog.info(context, "discovery updated target=${discovered.host}:${discovered.port}")
-            }
-            checked
+        if (savedEndpoint == null && fallbackEndpoint == null) {
+            LanLog.error(context, "saved_endpoint invalid")
+            store.recordSyncStatus("blocked_host", "некорректный адрес ПК")
+            return LanSyncOutcome(false, message = "некорректный адрес ПК")
         }
-        val (host, port) = resolvedEndpoint
+
+        val resolvedTarget = resolveReachableEndpoint(
+            cfg = cfg,
+            pin = pin,
+            savedEndpoint = savedEndpoint,
+            fallbackEndpoint = fallbackEndpoint,
+            onPhysicalWifi = onPhysicalWifi,
+            onHomeWifi = onHomeWifi,
+            trigger = trigger
+        ) ?: run {
+            val targetLabel = if (!onHomeWifi && fallbackEndpoint != null) {
+                "${fallbackEndpoint.first}:${fallbackEndpoint.second}"
+            } else {
+                "${cfg.host ?: "—"}:${cfg.port}"
+            }
+            store.recordSyncStatus("offline", "ПК недоступен ($targetLabel)")
+            return LanSyncOutcome(
+                ok = false,
+                unreachable = true,
+                ackedEventId = cfg.lastSyncedEventId,
+                message = "ПК недоступен ($targetLabel)"
+            )
+        }
+        val (host, port, viaTunnel) = resolvedTarget
 
         val nowMs = System.currentTimeMillis()
         val aggregator = SummaryAggregator(database)
@@ -561,7 +564,8 @@ class LanSyncClient(
                         "X-Kagami-Device-Id" to cfg.deviceId,
                         "X-Kagami-Device-Secret" to secret,
                         "X-Kagami-Payload-Sha256" to bodySha
-                    )
+                    ),
+                    preferDefaultRoute = viaTunnel
                 )
             }.getOrElse { err ->
                 store.recordSyncStatus("offline", err.message)
@@ -571,7 +575,7 @@ class LanSyncClient(
                     unreachable = true,
                     pushedEvents = totalPushed,
                     ackedEventId = cursorId,
-                    message = "ПК недоступен в Wi-Fi ($host:$port)"
+                    message = if (viaTunnel) "ПК недоступен по туннелю ($host:$port)" else "ПК недоступен в Wi-Fi ($host:$port)"
                 )
             }
 
@@ -607,23 +611,24 @@ class LanSyncClient(
             if (batchEvents.size < BATCH_SIZE) break
         }
 
-        // Cryptographic proof we are on the home LAN: reaching our pinned-TLS paired home PC
-        // lets us automatically learn the current physical Wi-Fi hash (e.g. after v0.18 VPN fix
-        // or 2.4/5 GHz band switch) so HomePresenceAnalyzer never shows false "вне дома".
-        prefsStore?.let { ps ->
-            runCatching {
-                val (onWifi, currentHash) = DeviceSnapshotCollector(
-                    context.applicationContext,
-                    TelemetryRepository(context.applicationContext, database)
-                ).readCurrentWifiState()
-                val existing = ps.settings.value.allHomeNetworkHashes
-                if (onWifi && !currentHash.isNullOrBlank() && existing.isNotEmpty() && currentHash !in existing) {
-                    ps.addHomeNetworkAlias(currentHash)
+        // Cryptographic proof we are on the home LAN: only learn the current physical Wi-Fi
+        // hash when we reached the paired PC directly over RFC1918 LAN (never via mesh-VPN tunnel!).
+        if (!viaTunnel && onPhysicalWifi && LanAddressGuard.isRfc1918Ipv4(host)) {
+            prefsStore?.let { ps ->
+                runCatching {
+                    val (onWifi, currentHash) = DeviceSnapshotCollector(
+                        context.applicationContext,
+                        TelemetryRepository(context.applicationContext, database)
+                    ).readCurrentWifiState()
+                    val existing = ps.settings.value.allHomeNetworkHashes
+                    if (onWifi && !currentHash.isNullOrBlank() && existing.isNotEmpty() && currentHash !in existing) {
+                        ps.addHomeNetworkAlias(currentHash)
+                    }
                 }
             }
         }
 
-        // Pull fresh PC activity intervals from hitaru over the same pinned-TLS LAN link
+        // Pull fresh PC activity intervals from hitaru over the same pinned-TLS link
         val pcStore = pcActivityStore
         val pcPulled = if (pcStore != null) {
             runCatching {
@@ -635,7 +640,8 @@ class LanSyncClient(
                     headers = mapOf(
                         "X-Kagami-Device-Id" to cfg.deviceId,
                         "X-Kagami-Device-Secret" to secret
-                    )
+                    ),
+                    preferDefaultRoute = viaTunnel
                 )
                 code == 200 && pcStore.saveFromRawJson(body).also { if (!it) LanLog.error(context, "pc import") }
             }.onFailure { LanLog.error(context, "pc pull", it) }.getOrDefault(false)
@@ -655,7 +661,8 @@ class LanSyncClient(
                     headers = mapOf(
                         "X-Kagami-Device-Id" to cfg.deviceId,
                         "X-Kagami-Device-Secret" to secret
-                    )
+                    ),
+                    preferDefaultRoute = viaTunnel
                 )
                 if (code == 200) {
                     val obj = json.parseToJsonElement(body).jsonObject
@@ -676,9 +683,10 @@ class LanSyncClient(
 
         LanLog.info(
             context,
-            "sync ok trigger=$trigger pushed=$totalPushed acked=$cursorId pc=$pcPulled geo=$geoUpdated"
+            "sync ok trigger=$trigger route=${if (viaTunnel) "tunnel" else "lan"} pushed=$totalPushed acked=$cursorId pc=$pcPulled geo=$geoUpdated"
         )
         val suffixes = buildList {
+            if (viaTunnel) add("туннель")
             if (pcPulled) add("ПК обновлён")
             if (geoUpdated) add("геозоны обновлены")
         }
@@ -691,11 +699,101 @@ class LanSyncClient(
         )
     }
 
+    private suspend fun resolveReachableEndpoint(
+        cfg: LanSyncConfig,
+        pin: String,
+        savedEndpoint: Pair<String, Int>?,
+        fallbackEndpoint: Pair<String, Int>?,
+        onPhysicalWifi: Boolean,
+        onHomeWifi: Boolean,
+        trigger: String
+    ): Triple<String, Int, Boolean>? {
+        val primaryIsMesh = savedEndpoint != null && LanAddressGuard.isCgnatMeshIpv4(savedEndpoint.first)
+        val shouldTryLanDiscovery = (onHomeWifi || (trigger == "manual" && onPhysicalWifi)) && !primaryIsMesh
+
+        // 1. Outside home Wi-Fi (mobile data / away Wi-Fi): try tunnel endpoint directly, never scan foreign LANs.
+        if (!shouldTryLanDiscovery) {
+            if (fallbackEndpoint != null &&
+                probeHealth(fallbackEndpoint.first, fallbackEndpoint.second, pin, cfg.serverId, preferDefaultRoute = true)
+            ) {
+                LanLog.info(context, "health ok tunnel target=${fallbackEndpoint.first}:${fallbackEndpoint.second}")
+                return Triple(fallbackEndpoint.first, fallbackEndpoint.second, true)
+            }
+            if (savedEndpoint != null &&
+                probeHealth(savedEndpoint.first, savedEndpoint.second, pin, cfg.serverId, preferDefaultRoute = true)
+            ) {
+                LanLog.info(context, "health ok remote target=${savedEndpoint.first}:${savedEndpoint.second}")
+                return Triple(savedEndpoint.first, savedEndpoint.second, true)
+            }
+            return null
+        }
+
+        // 2. Fast path on home Wi-Fi: probe the saved LAN endpoint first (<= 1.2s).
+        if (savedEndpoint != null &&
+            probeHealth(savedEndpoint.first, savedEndpoint.second, pin, cfg.serverId, preferDefaultRoute = false)
+        ) {
+            LanLog.info(context, "health ok target=${savedEndpoint.first}:${savedEndpoint.second}")
+            return Triple(savedEndpoint.first, savedEndpoint.second, false)
+        }
+
+        LanLog.info(
+            context,
+            "health miss target=${savedEndpoint?.first ?: "none"}:${savedEndpoint?.second ?: 0} -> discovery"
+        )
+
+        // 3. mDNS discovery (handles DHCP IP change when multicast reaches the phone).
+        val discovered = discovery.discover(expectedServerId = cfg.serverId, timeoutMs = 2_200L)
+        if (discovered != null) {
+            val checked = runCatching {
+                LanAddressGuard.requireAllowedLanEndpoint(discovered.host, discovered.port)
+            }.getOrNull()
+            if (checked != null &&
+                probeHealth(checked.first, checked.second, pin, cfg.serverId, preferDefaultRoute = false)
+            ) {
+                if (checked.first != cfg.host || checked.second != cfg.port) {
+                    store.updateDiscoveredEndpoint(checked.first, checked.second)
+                    LanLog.info(context, "discovery updated target=${checked.first}:${checked.second}")
+                }
+                return Triple(checked.first, checked.second, false)
+            }
+            LanLog.error(context, "discovery verification failed target=${discovered.host}:${discovered.port}")
+        } else {
+            LanLog.error(context, "discovery no match")
+        }
+
+        // 4. Fallback `/24` LAN scan on the phone's own Wi-Fi subnet (recovers from DHCP change even when router drops mDNS).
+        val scanPort = savedEndpoint?.second ?: cfg.port
+        val scanned = LanSubnetScanner.scanForVerifiedPeer(
+            context = context,
+            port = scanPort,
+            previousHost = savedEndpoint?.first
+        ) { candidateIp, candidatePort ->
+            probeHealth(candidateIp, candidatePort, pin, cfg.serverId, preferDefaultRoute = false)
+        }
+        if (scanned != null) {
+            if (scanned.first != cfg.host || scanned.second != cfg.port) {
+                store.updateDiscoveredEndpoint(scanned.first, scanned.second)
+                LanLog.info(context, "subnet updated target=${scanned.first}:${scanned.second}")
+            }
+            return Triple(scanned.first, scanned.second, false)
+        }
+
+        // 5. Final fallback: if a mesh-VPN tunnel endpoint is configured, try it over the default/VPN route.
+        if (fallbackEndpoint != null &&
+            probeHealth(fallbackEndpoint.first, fallbackEndpoint.second, pin, cfg.serverId, preferDefaultRoute = true)
+        ) {
+            LanLog.info(context, "health ok tunnel_fallback target=${fallbackEndpoint.first}:${fallbackEndpoint.second}")
+            return Triple(fallbackEndpoint.first, fallbackEndpoint.second, true)
+        }
+        return null
+    }
+
     private fun probeHealth(
         host: String,
         port: Int,
         expectedPinSha256: String,
-        expectedServerId: String?
+        expectedServerId: String?,
+        preferDefaultRoute: Boolean = false
     ): Boolean {
         return runCatching {
             val (code, body) = getPinnedHttps(
@@ -705,7 +803,8 @@ class LanSyncClient(
                 expectedPinSha256 = expectedPinSha256,
                 headers = emptyMap(),
                 connectTimeoutMs = HEALTH_CONNECT_TIMEOUT_MS,
-                readTimeoutMs = HEALTH_READ_TIMEOUT_MS
+                readTimeoutMs = HEALTH_READ_TIMEOUT_MS,
+                preferDefaultRoute = preferDefaultRoute
             )
             if (code != 200) return false
             if (expectedServerId.isNullOrBlank()) return true
@@ -732,10 +831,11 @@ class LanSyncClient(
 
     private fun openLanHttpsConnection(
         url: URL,
+        preferDefaultRoute: Boolean = false,
         configure: HttpsURLConnection.() -> Unit
     ): HttpsURLConnection {
         val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
-        val wifi = cm?.let { DeviceSnapshotCollector.findPhysicalWifiNetwork(it) }
+        val wifi = if (preferDefaultRoute) null else cm?.let { DeviceSnapshotCollector.findPhysicalWifiNetwork(it) }
         var wifiFailed = false
         fun connect(network: Network?): HttpsURLConnection {
             var conn: HttpsURLConnection? = null
@@ -768,12 +868,13 @@ class LanSyncClient(
         expectedPinSha256: String,
         headers: Map<String, String>,
         connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
-        readTimeoutMs: Int = READ_TIMEOUT_MS
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+        preferDefaultRoute: Boolean = false
     ): Pair<Int, String> {
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = openLanHttpsConnection(url) {
+        val conn = openLanHttpsConnection(url, preferDefaultRoute = preferDefaultRoute) {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }
             connectTimeout = connectTimeoutMs
@@ -802,12 +903,13 @@ class LanSyncClient(
         path: String,
         expectedPinSha256: String,
         bodyBytes: ByteArray,
-        headers: Map<String, String>
+        headers: Map<String, String>,
+        preferDefaultRoute: Boolean = false
     ): Pair<Int, String> {
         LanAddressGuard.requireAllowedLanEndpoint(host, port)
 
         val url = URL("https://$host:$port$path")
-        val conn = openLanHttpsConnection(url) {
+        val conn = openLanHttpsConnection(url, preferDefaultRoute = preferDefaultRoute) {
             sslSocketFactory = buildPinnedSslContext(expectedPinSha256).socketFactory
             // Certificate identity is cryptographically verified by exact SHA-256 pin above.
             hostnameVerifier = HostnameVerifier { h, _ -> LanAddressGuard.isAllowedLanIpv4(h) }

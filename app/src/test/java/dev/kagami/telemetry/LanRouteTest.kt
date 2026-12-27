@@ -74,4 +74,40 @@ class LanRouteTest {
         val line = File(temp.root, LanLog.LOG_FILE_NAME).readText().trimEnd('\n')
         assertTrue(line.endsWith("sync ok pushed=3"))
     }
+
+    @Test fun addressGuardAllowsMeshVpnCgnatAndParsesHostPort() {
+        assertTrue(LanAddressGuard.isAllowedLanIpv4("100.64.0.1"))
+        assertTrue(LanAddressGuard.isAllowedLanIpv4("100.100.20.5"))
+        assertTrue(LanAddressGuard.isAllowedLanIpv4("100.127.255.254"))
+        assertTrue(LanAddressGuard.isCgnatMeshIpv4("100.100.20.5"))
+        assertFalse(LanAddressGuard.isRfc1918Ipv4("100.100.20.5"))
+
+        assertFalse(LanAddressGuard.isAllowedLanIpv4("100.63.255.255"))
+        assertFalse(LanAddressGuard.isAllowedLanIpv4("100.128.0.1"))
+        assertFalse(LanAddressGuard.isAllowedLanIpv4("8.8.8.8"))
+
+        assertEquals("100.80.1.5" to 18443, LanAddressGuard.parseHostPort("100.80.1.5"))
+        assertEquals("192.168.1.20" to 19443, LanAddressGuard.parseHostPort("https://192.168.1.20:19443/v1/health"))
+        assertNull(LanAddressGuard.parseHostPort("8.8.8.8:18443"))
+        assertNull(LanAddressGuard.parseHostPort("example.com:18443"))
+        assertNull(LanAddressGuard.parseHostPort("192.168.1.20:80"))
+    }
+
+    @Test fun subnetScannerPrioritizesDhcpNeighborhoodAndRejectsNonRfc1918() {
+        val candidates = LanSubnetScanner.buildCandidateHosts(
+            localIpv4 = "192.168.50.42",
+            previousHost = "192.168.50.6"
+        )
+        assertEquals(252, candidates.size)
+        assertFalse("192.168.50.42" in candidates)
+        assertFalse("192.168.50.6" in candidates)
+        // Immediate DHCP neighbors around .6 should be probed in the very first wave.
+        assertTrue(candidates.take(10).contains("192.168.50.9"))
+        assertTrue(candidates.take(10).contains("192.168.50.7"))
+        assertTrue(candidates.take(10).contains("192.168.50.5"))
+
+        // Never scan CGNAT mesh or public subnets.
+        assertTrue(LanSubnetScanner.buildCandidateHosts("100.80.1.5", null).isEmpty())
+        assertTrue(LanSubnetScanner.buildCandidateHosts("8.8.8.8", null).isEmpty())
+    }
 }

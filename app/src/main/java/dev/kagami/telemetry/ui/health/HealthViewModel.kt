@@ -36,7 +36,6 @@ import dev.kagami.telemetry.geo.GeoZoneStore
 import dev.kagami.telemetry.geo.StoredGeoTrip
 import dev.kagami.telemetry.sync.LanAddressGuard
 import dev.kagami.telemetry.sync.LanLog
-import dev.kagami.telemetry.sync.LanAddressGuard
 import dev.kagami.telemetry.sync.LanLogSnapshot
 import dev.kagami.telemetry.sync.LanSyncClient
 import dev.kagami.telemetry.sync.LanSyncConfig

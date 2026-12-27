@@ -911,13 +911,12 @@ class DeviceSnapshotCollector(
             val cleaned = buildString(raw.length) {
                 var prevSpace = false
                 for (ch in raw) {
-                    if (ch.isISOControl()) continue
                     if (ch.isWhitespace()) {
                         if (!prevSpace && isNotEmpty()) {
                             append(' ')
                             prevSpace = true
                         }
-                    } else {
+                    } else if (!ch.isISOControl()) {
                         append(ch)
                         prevSpace = false
                     }

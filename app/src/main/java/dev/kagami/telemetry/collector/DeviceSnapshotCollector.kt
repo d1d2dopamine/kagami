@@ -376,11 +376,11 @@ class DeviceSnapshotCollector(
 
     private fun resolveActiveMediaOutputDevice(audioManager: AudioManager): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val routed = runCatching {
+            val routed: List<AudioDeviceInfo> = runCatching {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
-                audioManager.getDevicesForAttributes(attrs)
+                audioManager.getAudioDevicesForAttributes(attrs)
             }.getOrDefault(emptyList())
             if (routed.isNotEmpty()) {
                 return routed.firstOrNull { isExternalAudioDeviceType(it.type) } ?: routed.first()
